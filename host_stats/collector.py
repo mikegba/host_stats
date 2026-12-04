@@ -19,6 +19,7 @@ import json
 from collections import deque
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
+from .pcp_catalog import PCP_METRIC_CATALOG, compute_psi_impact_themes, evaluate_pmie_rules
 
 # ---------------------------------------------------------------------------
 # Win32 / NT Native Structure Definitions (ctypes)
@@ -399,12 +400,14 @@ class HostTelemetryCollector:
         total_r_bytes = 0
         total_w_bytes = 0
         procs: List[Dict] = []
+        pid_map: Dict[int, str] = {0: "Idle", 4: "System"}
         new_proc_cpu: Dict[int, int] = {}
 
         if snap != -1 and self.kernel32.Process32FirstW(snap, ctypes.byref(pe)):
             while True:
                 pid = int(pe.th32ProcessID)
                 name = pe.szExeFile
+                pid_map[pid] = name
                 if pid > 4:
                     # PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
                     hproc = self.kernel32.OpenProcess(0x1000, False, pid)
@@ -480,7 +483,7 @@ class HostTelemetryCollector:
                 "write_mb_s": w_mb_s,
                 "volumes": volumes,
             },
-            {"top_cpu": top_cpu, "top_mem": top_mem, "pid_map": {p["pid"]: p["name"] for p in procs}},
+            {"top_cpu": top_cpu, "top_mem": top_mem, "pid_map": pid_map},
         )
 
     def _query_network_and_sockets(self, pid_map: Dict[int, str]) -> Dict:
@@ -534,6 +537,7 @@ class HostTelemetryCollector:
         sockets_list = []
         state_counts: Dict[str, int] = {"ESTAB": 0, "LISTEN": 0, "TIME-WAIT": 0, "CLOSE-WAIT": 0}
         if tcp_size.value > 0:
+            tcp_size.value += 8192
             tbuf = ctypes.create_string_buffer(tcp_size.value)
             if (
                 self.iphlpapi.GetExtendedTcpTable(
@@ -618,7 +622,7 @@ class HostTelemetryCollector:
         self.net_rx_history.append(net["rx_kb_s"])
         self.net_tx_history.append(net["tx_kb_s"])
 
-        return {
+        result = {
             "timestamp": time.strftime("%H:%M:%S"),
             "hostname": socket.gethostname(),
             "ncpu": self.ncpu,
@@ -648,3 +652,7 @@ class HostTelemetryCollector:
                 "top_mem": proc_info["top_mem"],
             },
         }
+        result["pmie_rules"] = evaluate_pmie_rules(result)
+        result["psi_themes"] = compute_psi_impact_themes(result)
+        result["pcp_catalog"] = PCP_METRIC_CATALOG
+        return result

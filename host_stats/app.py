@@ -1,19 +1,24 @@
 """
 Native Windows Desktop Pill Bar & Diagnostic Popover Flyout App (tkinter).
-Provides a frameless, always-on-top menu-bar widget strip (CPU, RAM, DISK, NET, PSI)
-that docks at the top-right or bottom-right of the screen, with click-to-expand
-diagnostic popover cards.
+Features:
+- Glanceable 6-module menu-bar pill (CPU, RAM, DISK, NET+SOCKETS, PSI, PMIE ALERTS)
+- PSI-driven dynamic color schemes highlighting resource stall impact (Nominal / Contention / Impact)
+- Canonical PCP metric names on every gauge/chart/row
+- Interactive mouseover PCP Help Text (-T) inspector card in every popover
+- Live windows.pmie alerting rule evaluation & alert badge
 """
 
 from __future__ import annotations
 
 import tkinter as tk
-from typing import Dict, Optional
+from typing import Dict, List, Optional, Tuple
 from .collector import HostTelemetryCollector
+from .pcp_catalog import PCP_METRIC_CATALOG
 
 BG_PILL = "#0f141d"
 BG_CARD = "#131924"
 BG_PANEL = "#1b2333"
+BG_TOOLTIP = "#0b0f17"
 BORDER_COLOR = "#2a354b"
 TEXT_MAIN = "#f0f4f8"
 TEXT_MUTED = "#8b9bb4"
@@ -33,26 +38,27 @@ def _status_color(pct: float, warn: float = 70.0, crit: float = 88.0) -> str:
 
 
 class HostStatsDesktopApp:
-    """Frameless menu-bar micro-widget pill + click-to-expand popover flyouts."""
+    """Frameless menu-bar micro-widget pill + PCP-aware popover flyouts."""
 
-    PILL_W = 540
-    PILL_H = 38
-    POP_W = 390
-    POP_H = 420
+    PILL_W = 630
+    PILL_H = 40
+    POP_W = 430
+    POP_H = 510
 
     def __init__(self) -> None:
         self.collector = HostTelemetryCollector(history_len=60)
         self.latest: Dict = self.collector.sample()
         self.active_module: Optional[str] = None
+        self.hovered_metric: Optional[str] = None
+        self._hover_zones: List[Tuple[int, int, int, int, str]] = []
 
         self.root = tk.Tk()
-        self.root.title("host_stats")
+        self.root.title("host_stats (PCP Windows)")
         self.root.overrideredirect(True)
         self.root.attributes("-topmost", True)
         self.root.attributes("-alpha", 0.96)
         self.root.configure(bg=BG_PILL)
 
-        # Position at top-right of primary screen by default
         sw = self.root.winfo_screenwidth()
         self.pill_x = sw - self.PILL_W - 24
         self.pill_y = 12
@@ -68,21 +74,18 @@ class HostStatsDesktopApp:
         )
         self.canvas.pack(fill=tk.BOTH, expand=True)
 
-        # Drag support & module click regions
         self._drag_start_x = 0
         self._drag_start_y = 0
         self.canvas.bind("<ButtonPress-1>", self._on_pill_press)
         self.canvas.bind("<B1-Motion>", self._on_pill_drag)
         self.canvas.bind("<Button-3>", self._show_context_menu)
 
-        # Context menu
         self.menu = tk.Menu(self.root, tearoff=0, bg=BG_CARD, fg=TEXT_MAIN)
         self.menu.add_command(label="Dock Top-Right", command=self._dock_top_right)
         self.menu.add_command(label="Dock Bottom-Right (Taskbar)", command=self._dock_bottom_right)
         self.menu.add_separator()
         self.menu.add_command(label="Quit host_stats", command=self.root.destroy)
 
-        # Popover window (created once, shown/hidden on module click)
         self.popover = tk.Toplevel(self.root)
         self.popover.overrideredirect(True)
         self.popover.attributes("-topmost", True)
@@ -99,6 +102,7 @@ class HostStatsDesktopApp:
             highlightbackground=BORDER_COLOR,
         )
         self.pop_canvas.pack(fill=tk.BOTH, expand=True)
+        self.pop_canvas.bind("<Motion>", self._on_popover_motion)
 
         self._module_bounds = {
             "cpu": (24, 132),
@@ -106,6 +110,7 @@ class HostStatsDesktopApp:
             "disk": (229, 328),
             "network": (329, 438),
             "psi": (439, 536),
+            "pmie": (537, 628),
         }
 
         self._render_all()
@@ -141,6 +146,7 @@ class HostStatsDesktopApp:
                     self.popover.withdraw()
                 else:
                     self.active_module = mod
+                    self.hovered_metric = None
                     self._reposition_popover()
                     self.popover.deiconify()
                 self._render_all()
@@ -154,6 +160,20 @@ class HostStatsDesktopApp:
             self.pill_y += dy
             self.root.geometry(f"{self.PILL_W}x{self.PILL_H}+{self.pill_x}+{self.pill_y}")
             self._reposition_popover()
+
+    def _on_popover_motion(self, event: tk.Event) -> None:
+        found = None
+        for x0, y0, x1, y1, metric_name in self._hover_zones:
+            if x0 <= event.x <= x1 and y0 <= event.y <= y1:
+                found = metric_name
+                break
+        if found != self.hovered_metric:
+            self.hovered_metric = found
+            if self.active_module:
+                self._render_popover(self.active_module)
+
+    def _register_hover(self, x0: int, y0: int, x1: int, y1: int, metric: str) -> None:
+        self._hover_zones.append((x0, y0, x1, y1, metric))
 
     def _reposition_popover(self) -> None:
         if not self.active_module:
@@ -182,6 +202,7 @@ class HostStatsDesktopApp:
         c = self.canvas
         c.delete("all")
         d = self.latest
+        themes = d["psi_themes"]
 
         # Drag handle grip
         for row in range(3):
@@ -190,70 +211,82 @@ class HostStatsDesktopApp:
                 gy = 12 + row * 6
                 c.create_oval(gx, gy, gx + 2, gy + 2, fill=TEXT_MUTED, outline="")
 
-        # Highlight active module tab
-        if self.active_module in self._module_bounds:
-            x0, x1 = self._module_bounds[self.active_module]
-            c.create_rectangle(x0, 2, x1, self.PILL_H - 2, fill=BG_PANEL, outline="")
-            c.create_line(x0 + 6, self.PILL_H - 2, x1 - 6, self.PILL_H - 2, fill=ACCENT_BLUE, width=2)
+        # Render PSI-driven background tint on any module experiencing contention/impact
+        for mod, (x0, x1) in self._module_bounds.items():
+            th = themes.get(mod)
+            if th and th["level"] in ("elevated", "impact"):
+                c.create_rectangle(x0 + 1, 2, x1 - 1, self.PILL_H - 2, fill=th["bg"], outline="")
+                c.create_line(x0 + 2, 2, x1 - 2, 2, fill=th["border"], width=2)
+            if self.active_module == mod:
+                c.create_rectangle(x0 + 1, 3, x1 - 1, self.PILL_H - 2, fill=BG_PANEL, outline="")
+                c.create_line(x0 + 4, self.PILL_H - 2, x1 - 4, self.PILL_H - 2, fill=ACCENT_BLUE, width=2)
 
-        # 1. CPU Module (Sparkline + Per-Core Mini Bars + %)
+        # 1. CPU Module
         cpu_pct = d["cpu"]["total_pct"]
-        cpu_col = _status_color(cpu_pct)
+        cpu_fg = themes["cpu"]["fg"]
         c.create_text(30, 11, text="CPU", fill=TEXT_MUTED, font=("Segoe UI", 7, "bold"), anchor="w")
-        c.create_text(30, 25, text=f"{cpu_pct:.0f}%", fill=TEXT_MAIN, font=("Consolas", 9, "bold"), anchor="w")
+        c.create_text(30, 26, text=f"{cpu_pct:.0f}%", fill=cpu_fg, font=("Consolas", 9, "bold"), anchor="w")
         cores = d["cpu"]["cores"][:12]
         bx = 68
         for cp in cores:
             bh = max(2, int((cp / 100.0) * 22))
-            c.create_rectangle(bx, 30 - bh, bx + 3, 30, fill=_status_color(cp), outline="")
+            c.create_rectangle(bx, 31 - bh, bx + 3, 31, fill=_status_color(cp), outline="")
             bx += 4
-        c.create_line(132, 6, 132, 32, fill=BORDER_COLOR)
+        c.create_line(132, 6, 132, 34, fill=BORDER_COLOR)
 
-        # 2. Memory Module (Ring Gauge + %)
+        # 2. Memory Module (Ring Gauge + PSI color)
         mem_pct = d["memory"]["used_pct"]
-        mem_col = _status_color(mem_pct, 78.0, 90.0)
-        c.create_oval(140, 8, 162, 30, outline=BG_PANEL, width=3)
-        c.create_arc(140, 8, 162, 30, start=90, extent=-int(mem_pct * 3.59), style=tk.ARC, outline=mem_col, width=3)
+        mem_fg = themes["memory"]["fg"]
+        c.create_oval(140, 9, 162, 31, outline=BG_PANEL, width=3)
+        c.create_arc(140, 9, 162, 31, start=90, extent=-int(mem_pct * 3.59), style=tk.ARC, outline=mem_fg, width=3)
         c.create_text(170, 11, text="RAM", fill=TEXT_MUTED, font=("Segoe UI", 7, "bold"), anchor="w")
-        c.create_text(170, 25, text=f"{mem_pct:.0f}%", fill=TEXT_MAIN, font=("Consolas", 9, "bold"), anchor="w")
-        c.create_line(228, 6, 228, 32, fill=BORDER_COLOR)
+        c.create_text(170, 26, text=f"{mem_pct:.0f}%", fill=mem_fg, font=("Consolas", 9, "bold"), anchor="w")
+        c.create_line(228, 6, 228, 34, fill=BORDER_COLOR)
 
-        # 3. Disk Module (R/W Speeds)
+        # 3. Disk Module
         r_mb = d["disk"]["read_mb_s"]
         w_mb = d["disk"]["write_mb_s"]
-        c.create_text(236, 11, text="DISK", fill=TEXT_MUTED, font=("Segoe UI", 7, "bold"), anchor="w")
-        c.create_text(236, 25, text=f"R {r_mb:.1f}", fill=ACCENT_GREEN, font=("Consolas", 8), anchor="w")
-        c.create_text(282, 25, text=f"W {w_mb:.1f}", fill=ACCENT_AMBER, font=("Consolas", 8), anchor="w")
-        c.create_line(328, 6, 328, 32, fill=BORDER_COLOR)
+        disk_fg = themes["disk"]["fg"]
+        c.create_text(236, 11, text="DISK", fill=disk_fg if themes["disk"]["level"] != "nominal" else TEXT_MUTED, font=("Segoe UI", 7, "bold"), anchor="w")
+        c.create_text(236, 26, text=f"R {r_mb:.1f}", fill=ACCENT_GREEN, font=("Consolas", 8), anchor="w")
+        c.create_text(282, 26, text=f"W {w_mb:.1f}", fill=ACCENT_AMBER, font=("Consolas", 8), anchor="w")
+        c.create_line(328, 6, 328, 34, fill=BORDER_COLOR)
 
-        # 4. Network Module (RX / TX)
+        # 4. Network & Sockets Module
         rx = d["network"]["rx_kb_s"]
         tx = d["network"]["tx_kb_s"]
         rx_s = f"{rx/1024:.1f}M" if rx >= 1000 else f"{rx:.0f}K"
         tx_s = f"{tx/1024:.1f}M" if tx >= 1000 else f"{tx:.0f}K"
         c.create_text(336, 11, text=f"▼ {rx_s}/s", fill=ACCENT_BLUE, font=("Consolas", 8, "bold"), anchor="w")
-        c.create_text(336, 25, text=f"▲ {tx_s}/s", fill=ACCENT_PURPLE, font=("Consolas", 8, "bold"), anchor="w")
+        c.create_text(336, 26, text=f"▲ {tx_s}/s", fill=ACCENT_PURPLE, font=("Consolas", 8, "bold"), anchor="w")
         estab = d["network"]["state_counts"].get("ESTAB", 0)
-        c.create_text(404, 18, text=f"{estab}sk", fill=TEXT_MUTED, font=("Consolas", 8), anchor="w")
-        c.create_line(438, 6, 438, 32, fill=BORDER_COLOR)
+        c.create_text(404, 19, text=f"{estab}sk", fill=TEXT_MUTED, font=("Consolas", 8), anchor="w")
+        c.create_line(438, 6, 438, 34, fill=BORDER_COLOR)
 
-        # 5. PSI Pressure Module (4-channel Stall Equalizer)
+        # 5. PSI Pressure Module
         psi = d["psi"]
-        p_vals = [
-            psi["cpu.some"][0],
-            psi["memory.some"][0],
-            psi["io.some"][0],
-            psi["irq.full"][0],
-        ]
+        p_vals = [psi["cpu.some"][0], psi["memory.some"][0], psi["io.some"][0], psi["irq.full"][0]]
         max_psi = max(p_vals)
-        p_col = ACCENT_GREEN if max_psi < 10 else (ACCENT_AMBER if max_psi < 35 else ACCENT_RED)
+        p_col = themes["psi"]["fg"]
         c.create_text(446, 11, text="PSI", fill=TEXT_MUTED, font=("Segoe UI", 7, "bold"), anchor="w")
-        c.create_text(446, 25, text=f"{max_psi:.1f}%", fill=p_col, font=("Consolas", 8, "bold"), anchor="w")
+        c.create_text(446, 26, text=f"{max_psi:.1f}%", fill=p_col, font=("Consolas", 8, "bold"), anchor="w")
         px = 496
         for pv in p_vals:
             ph = max(3, int(min(100.0, pv) / 100.0 * 22))
-            c.create_rectangle(px, 30 - ph, px + 6, 30, fill=_status_color(pv, 15.0, 40.0), outline="")
+            c.create_rectangle(px, 31 - ph, px + 6, 31, fill=_status_color(pv, 10.0, 35.0), outline="")
             px += 9
+        c.create_line(536, 6, 536, 34, fill=BORDER_COLOR)
+
+        # 6. PMIE Alerts Badge
+        fired = [r for r in d["pmie_rules"] if r["fired"]]
+        n_fired = len(fired)
+        has_crit = any(r["severity"] == "CRIT" for r in fired)
+        pmie_col = ACCENT_RED if has_crit else (ACCENT_AMBER if n_fired > 0 else ACCENT_GREEN)
+        if n_fired > 0:
+            c.create_rectangle(538, 2, 627, self.PILL_H - 2, fill="#2d1219" if has_crit else "#292011", outline="")
+        c.create_text(546, 11, text="PMIE", fill=TEXT_MUTED, font=("Segoe UI", 7, "bold"), anchor="w")
+        c.create_oval(546, 21, 554, 29, fill=pmie_col, outline="")
+        c.create_text(560, 25, text=f"{n_fired} ALERT{'S' if n_fired != 1 else ''}", fill=pmie_col, font=("Consolas", 8, "bold"), anchor="w")
 
     def _draw_sparkline(self, c: tk.Canvas, x: int, y: int, w: int, h: int, series: list, color: str, max_val: float = 100.0) -> None:
         c.create_rectangle(x, y, x + w, y + h, fill=BG_PANEL, outline=BORDER_COLOR)
@@ -269,165 +302,278 @@ class HostStatsDesktopApp:
         if len(pts) >= 4:
             c.create_line(*pts, fill=color, width=2, smooth=True)
 
+    def _draw_pcp_tooltip_footer(self, c: tk.Canvas, default_metric: str) -> None:
+        """Renders the bottom PCP Metric & Help Text (-T) mouseover inspector panel."""
+        fy = self.POP_H - 96
+        c.create_rectangle(0, fy, self.POP_W, self.POP_H, fill=BG_TOOLTIP, outline=BORDER_COLOR)
+        metric_key = self.hovered_metric or default_metric
+        meta = PCP_METRIC_CATALOG.get(metric_key, {})
+        c.create_text(
+            14,
+            fy + 14,
+            text=f"PCP Metric: {metric_key}",
+            fill=ACCENT_BLUE,
+            font=("Consolas", 9, "bold"),
+            anchor="w",
+        )
+        c.create_text(
+            self.POP_W - 14,
+            fy + 14,
+            text=meta.get("pmid", ""),
+            fill=ACCENT_PURPLE,
+            font=("Consolas", 7),
+            anchor="e",
+        )
+        c.create_text(
+            14,
+            fy + 31,
+            text=f"{meta.get('type', '')} • {meta.get('sem', '')} • Units: {meta.get('units', '')}",
+            fill=ACCENT_GREEN,
+            font=("Consolas", 7),
+            anchor="w",
+        )
+        c.create_text(
+            14,
+            fy + 48,
+            text=meta.get("helptext", meta.get("oneline", "Hover over any metric to inspect its PCP help text.")),
+            fill=TEXT_MUTED,
+            font=("Segoe UI", 8),
+            anchor="nw",
+            width=self.POP_W - 28,
+        )
+
     def _render_popover(self, mod: str) -> None:
         c = self.pop_canvas
         c.delete("all")
+        self._hover_zones.clear()
         d = self.latest
+        th = d["psi_themes"].get(mod, {"level": "nominal", "label": "NOMINAL", "fg": ACCENT_BLUE, "bg": BG_CARD, "border": BORDER_COLOR})
+        self.pop_canvas.configure(highlightbackground=th["border"])
+
+        # Top PSI-aware header strip
+        c.create_rectangle(0, 0, self.POP_W, 38, fill=th["bg"], outline="")
+        c.create_rectangle(self.POP_W - 118, 9, self.POP_W - 14, 29, fill=BG_PANEL, outline=th["border"])
+        c.create_text(self.POP_W - 66, 19, text=th["label"], fill=th["fg"], font=("Consolas", 7, "bold"))
 
         if mod == "cpu":
             cpu = d["cpu"]
-            c.create_text(16, 18, text=f"CPU — {d['ncpu']} Logical Cores", fill=TEXT_MAIN, font=("Segoe UI", 11, "bold"), anchor="w")
-            c.create_text(self.POP_W - 16, 18, text=f"{cpu['total_pct']:.1f}%", fill=ACCENT_BLUE, font=("Consolas", 13, "bold"), anchor="e")
+            c.create_text(14, 19, text=f"CPU • kernel.all.cpu.util.total ({cpu['total_pct']:.1f}%)", fill=TEXT_MAIN, font=("Segoe UI", 10, "bold"), anchor="w")
+            self._register_hover(0, 0, self.POP_W, 38, "kernel.all.cpu.util.total")
+
             c.create_text(
-                16,
-                40,
-                text=f"User {cpu['user_pct']:.1f}%  •  Sys {cpu['sys_pct']:.1f}%  •  DPC/ISR {cpu['dpc_pct']+cpu['intr_pct']:.2f}%  •  Timer {cpu['timer_ms']}ms",
+                14,
+                50,
+                text=f"user: {cpu['user_pct']:.1f}%  |  sys: {cpu['sys_pct']:.1f}%  |  dpc: {cpu['dpc_pct']:.2f}%  |  intr: {cpu['intr_pct']:.2f}%  |  timer: {cpu['timer_ms']}ms",
                 fill=TEXT_MUTED,
                 font=("Consolas", 8),
                 anchor="w",
             )
-            self._draw_sparkline(c, 16, 54, self.POP_W - 32, 68, cpu["history"], ACCENT_BLUE, 100.0)
+            self._register_hover(14, 42, 110, 60, "kernel.all.cpu.user")
+            self._register_hover(111, 42, 200, 60, "kernel.all.cpu.sys")
+            self._register_hover(201, 42, 285, 60, "kernel.all.cpu.dpc")
+            self._register_hover(286, 42, 355, 60, "kernel.all.cpu.intr")
+            self._register_hover(356, 42, 425, 60, "kernel.windows.timer.current_ms")
+
+            self._draw_sparkline(c, 14, 64, self.POP_W - 28, 66, cpu["history"], th["fg"], 100.0)
+            self._register_hover(14, 64, self.POP_W - 14, 130, "kernel.all.cpu.util.total")
+
             c.create_text(
-                16,
-                134,
-                text=f"Load Avg (1m / 5m / 15m):  {cpu['load'][0]:.2f}  /  {cpu['load'][1]:.2f}  /  {cpu['load'][2]:.2f}",
+                14,
+                144,
+                text=f"kernel.all.load (1m / 5m / 15m):   {cpu['load'][0]:.2f}   /   {cpu['load'][1]:.2f}   /   {cpu['load'][2]:.2f}",
                 fill=TEXT_MAIN,
-                font=("Consolas", 8),
+                font=("Consolas", 8, "bold"),
                 anchor="w",
             )
-            # Per-core bars
-            c.create_text(16, 156, text="PER-CORE UTILIZATION & CLOCK", fill=TEXT_MUTED, font=("Segoe UI", 8, "bold"), anchor="w")
+            self._register_hover(14, 134, self.POP_W - 14, 154, "kernel.all.load")
+
+            c.create_text(14, 168, text="PER-CORE UTILIZATION & CLOCK (kernel.percpu.cpu.freq_mhz)", fill=TEXT_MUTED, font=("Segoe UI", 8, "bold"), anchor="w")
+            self._register_hover(14, 160, self.POP_W - 14, 290, "kernel.percpu.cpu.freq_mhz")
             cores = cpu["cores"][:12]
             freqs = cpu["freqs_mhz"][:12]
             for idx, cp in enumerate(cores):
                 col = idx % 2
                 row = idx // 2
-                cx = 16 + col * 184
-                cy = 172 + row * 18
-                c.create_text(cx, cy, text=f"C{idx:<2}", fill=TEXT_MUTED, font=("Consolas", 8), anchor="w")
-                c.create_rectangle(cx + 28, cy - 5, cx + 118, cy + 5, fill=BG_PANEL, outline="")
+                cx = 14 + col * 202
+                cy = 186 + row * 18
+                c.create_text(cx, cy, text=f"cpu{idx:<2}", fill=TEXT_MUTED, font=("Consolas", 8), anchor="w")
+                c.create_rectangle(cx + 38, cy - 5, cx + 128, cy + 5, fill=BG_PANEL, outline="")
                 bw = int((cp / 100.0) * 90)
-                c.create_rectangle(cx + 28, cy - 5, cx + 28 + bw, cy + 5, fill=_status_color(cp), outline="")
+                c.create_rectangle(cx + 38, cy - 5, cx + 38 + bw, cy + 5, fill=_status_color(cp), outline="")
                 mhz = freqs[idx] if idx < len(freqs) else 0
-                c.create_text(cx + 124, cy, text=f"{cp:4.0f}% {mhz}M", fill=TEXT_MAIN, font=("Consolas", 7), anchor="w")
+                c.create_text(cx + 134, cy, text=f"{cp:3.0f}% {mhz}M", fill=TEXT_MAIN, font=("Consolas", 7), anchor="w")
 
-            c.create_text(16, 290, text="TOP CPU PROCESSES", fill=TEXT_MUTED, font=("Segoe UI", 8, "bold"), anchor="w")
+            c.create_text(14, 304, text="TOP PROCESSES (process.psinfo.cpu_time)", fill=TEXT_MUTED, font=("Segoe UI", 8, "bold"), anchor="w")
             for idx, p in enumerate(d["processes"]["top_cpu"][:5]):
-                py = 310 + idx * 20
-                c.create_text(16, py, text=f"{p['name'][:24]}", fill=TEXT_MAIN, font=("Consolas", 8), anchor="w")
-                c.create_text(240, py, text=f"PID {p['pid']}", fill=TEXT_MUTED, font=("Consolas", 8), anchor="w")
-                c.create_text(self.POP_W - 16, py, text=f"{p['cpu_pct']:5.1f}%", fill=ACCENT_BLUE, font=("Consolas", 8, "bold"), anchor="e")
+                py = 322 + idx * 18
+                c.create_text(14, py, text=f"{p['name'][:26]}", fill=TEXT_MAIN, font=("Consolas", 8), anchor="w")
+                c.create_text(250, py, text=f"PID {p['pid']}", fill=TEXT_MUTED, font=("Consolas", 8), anchor="w")
+                c.create_text(self.POP_W - 14, py, text=f"{p['cpu_pct']:5.1f}%", fill=ACCENT_BLUE, font=("Consolas", 8, "bold"), anchor="e")
+
+            self._draw_pcp_tooltip_footer(c, "kernel.all.cpu.util.total")
 
         elif mod == "memory":
             mem = d["memory"]
-            c.create_text(16, 18, text="Memory & Windows Page Lists", fill=TEXT_MAIN, font=("Segoe UI", 11, "bold"), anchor="w")
-            c.create_text(self.POP_W - 16, 18, text=f"{mem['used_gb']}/{mem['total_gb']} GB ({mem['used_pct']:.0f}%)", fill=ACCENT_GREEN, font=("Consolas", 11, "bold"), anchor="e")
+            c.create_text(14, 19, text=f"RAM • mem.util.used ({mem['used_gb']}/{mem['total_gb']} GB)", fill=TEXT_MAIN, font=("Segoe UI", 10, "bold"), anchor="w")
+            self._register_hover(0, 0, self.POP_W, 38, "mem.util.used")
+
             c.create_text(
-                16,
-                40,
-                text=f"Avail {mem['avail_gb']} GB  •  Standby/Cache {mem['cache_gb']} GB  •  Commit {mem['commit_gb']}/{mem['commit_limit_gb']} GB ({mem['commit_pct']:.0f}%)",
+                14,
+                50,
+                text=f"avail: {mem['avail_gb']}G  |  cached: {mem['cache_gb']}G  |  commit_pct: {mem['commit_pct']:.1f}% ({mem['commit_gb']}/{mem['commit_limit_gb']}G)",
                 fill=TEXT_MUTED,
                 font=("Consolas", 8),
                 anchor="w",
             )
-            self._draw_sparkline(c, 16, 54, self.POP_W - 32, 68, mem["history"], ACCENT_GREEN, 100.0)
+            self._register_hover(14, 42, 115, 60, "mem.util.available")
+            self._register_hover(116, 42, 225, 60, "mem.util.cached")
+            self._register_hover(226, 42, 420, 60, "mem.util.commit_pct")
+
+            self._draw_sparkline(c, 14, 64, self.POP_W - 28, 66, mem["history"], th["fg"], 100.0)
+            self._register_hover(14, 64, self.POP_W - 14, 130, "mem.util.used")
+
             c.create_text(
-                16,
-                138,
-                text=f"Nonpaged Pool: {mem['nonpaged_mb']:.0f} MB   •   Paged Pool: {mem['paged_mb']:.0f} MB   •   Handles: {mem['handles']:,}",
+                14,
+                146,
+                text=f"mem.pool.nonpaged_bytes: {mem['nonpaged_mb']:.0f} MB   |   handles: {mem['handles']:,}",
                 fill=TEXT_MAIN,
-                font=("Consolas", 8),
+                font=("Consolas", 8, "bold"),
                 anchor="w",
             )
-            c.create_text(16, 168, text="TOP MEMORY WORKING SET (RSS)", fill=TEXT_MUTED, font=("Segoe UI", 8, "bold"), anchor="w")
+            self._register_hover(14, 136, 250, 156, "mem.pool.nonpaged_bytes")
+            self._register_hover(251, 136, 420, 156, "kernel.windows.objects.handles")
+
+            c.create_text(
+                14,
+                168,
+                text=f"PSI Memory Stall (10s/1m/5m): some={d['psi']['memory.some'][0]:.1f}%/{d['psi']['memory.some'][1]:.1f}%  full={d['psi']['memory.full'][0]:.1f}%",
+                fill=th["fg"],
+                font=("Consolas", 8, "bold"),
+                anchor="w",
+            )
+            self._register_hover(14, 160, 420, 180, "kernel.all.pressure.memory.some.avg")
+
+            c.create_text(14, 198, text="TOP WORKING SET PROCESSES (process.memory.rss)", fill=TEXT_MUTED, font=("Segoe UI", 8, "bold"), anchor="w")
             for idx, p in enumerate(d["processes"]["top_mem"][:6]):
-                py = 190 + idx * 22
-                c.create_text(16, py, text=f"{p['name'][:24]}", fill=TEXT_MAIN, font=("Consolas", 8), anchor="w")
-                c.create_text(220, py, text=f"PID {p['pid']} ({p['threads']}t)", fill=TEXT_MUTED, font=("Consolas", 8), anchor="w")
-                c.create_text(self.POP_W - 16, py, text=f"{p['rss_mb']:6.1f} MB", fill=ACCENT_GREEN, font=("Consolas", 8, "bold"), anchor="e")
+                py = 218 + idx * 20
+                c.create_text(14, py, text=f"{p['name'][:26]}", fill=TEXT_MAIN, font=("Consolas", 8), anchor="w")
+                c.create_text(240, py, text=f"PID {p['pid']} ({p['threads']}t)", fill=TEXT_MUTED, font=("Consolas", 8), anchor="w")
+                c.create_text(self.POP_W - 14, py, text=f"{p['rss_mb']:6.1f} MB", fill=ACCENT_GREEN, font=("Consolas", 8, "bold"), anchor="e")
+
+            self._draw_pcp_tooltip_footer(c, "mem.util.commit_pct")
 
         elif mod == "disk":
             dk = d["disk"]
-            c.create_text(16, 18, text="Disk Throughput & Mounted Volumes", fill=TEXT_MAIN, font=("Segoe UI", 11, "bold"), anchor="w")
+            c.create_text(14, 19, text="Storage • disk.all.{read,write}_bytes", fill=TEXT_MAIN, font=("Segoe UI", 10, "bold"), anchor="w")
+            self._register_hover(0, 0, self.POP_W, 38, "disk.all.read_bytes")
+
             c.create_text(
-                16,
-                42,
-                text=f"Read: {dk['read_mb_s']:.2f} MB/s    •    Write: {dk['write_mb_s']:.2f} MB/s",
-                fill=ACCENT_GREEN,
-                font=("Consolas", 9, "bold"),
+                14,
+                50,
+                text=f"read_bytes: {dk['read_mb_s']:.2f} MB/s   |   write_bytes: {dk['write_mb_s']:.2f} MB/s   |   PSI io.some: {d['psi']['io.some'][0]:.1f}%",
+                fill=TEXT_MUTED,
+                font=("Consolas", 8),
                 anchor="w",
             )
-            self._draw_sparkline(c, 16, 58, self.POP_W - 32, 70, dk["r_history"], ACCENT_GREEN, 50.0)
-            c.create_text(16, 146, text="MOUNTED FILESYSTEM VOLUMES", fill=TEXT_MUTED, font=("Segoe UI", 8, "bold"), anchor="w")
+            self._register_hover(14, 42, 160, 60, "disk.all.read_bytes")
+            self._register_hover(161, 42, 310, 60, "disk.all.write_bytes")
+            self._register_hover(311, 42, 425, 60, "kernel.all.pressure.io.some.avg")
+
+            self._draw_sparkline(c, 14, 64, self.POP_W - 28, 68, dk["r_history"], th["fg"], 50.0)
+            c.create_text(14, 150, text="MOUNTED FILESYSTEMS (filesys.full / filesys.avail)", fill=TEXT_MUTED, font=("Segoe UI", 8, "bold"), anchor="w")
+            self._register_hover(14, 142, self.POP_W - 14, 320, "filesys.full")
             for idx, v in enumerate(dk["volumes"]):
-                vy = 172 + idx * 48
-                c.create_text(16, vy, text=f"Volume {v['mount']} (NTFS)", fill=TEXT_MAIN, font=("Segoe UI", 9, "bold"), anchor="w")
-                c.create_text(self.POP_W - 16, vy, text=f"{v['used_gb']} / {v['total_gb']} GB ({v['pct']}%)", fill=TEXT_MUTED, font=("Consolas", 8), anchor="e")
-                c.create_rectangle(16, vy + 14, self.POP_W - 16, vy + 24, fill=BG_PANEL, outline="")
-                vw = int((v["pct"] / 100.0) * (self.POP_W - 32))
-                c.create_rectangle(16, vy + 14, 16 + vw, vy + 24, fill=_status_color(v["pct"], 75, 90), outline="")
+                vy = 176 + idx * 52
+                c.create_text(14, vy, text=f"filesys [{v['mount']}] (NTFS)", fill=TEXT_MAIN, font=("Consolas", 9, "bold"), anchor="w")
+                c.create_text(self.POP_W - 14, vy, text=f"{v['used_gb']} / {v['total_gb']} GB ({v['pct']}%)", fill=TEXT_MUTED, font=("Consolas", 8), anchor="e")
+                c.create_rectangle(14, vy + 14, self.POP_W - 14, vy + 24, fill=BG_PANEL, outline="")
+                vw = int((v["pct"] / 100.0) * (self.POP_W - 28))
+                c.create_rectangle(14, vy + 14, 14 + vw, vy + 24, fill=_status_color(v["pct"], 75, 90), outline="")
+
+            self._draw_pcp_tooltip_footer(c, "filesys.full")
 
         elif mod == "network":
             net = d["network"]
-            c.create_text(16, 18, text="Network & Per-Socket TCP Telemetry", fill=TEXT_MAIN, font=("Segoe UI", 11, "bold"), anchor="w")
+            c.create_text(14, 19, text="Network & Per-Socket (pmda_sockets Domain 154)", fill=TEXT_MAIN, font=("Segoe UI", 10, "bold"), anchor="w")
+            self._register_hover(0, 0, self.POP_W, 38, "network.persocket.state")
+
             c.create_text(
-                16,
-                40,
-                text=f"▼ RX: {net['rx_kb_s']:.1f} KB/s   •   ▲ TX: {net['tx_kb_s']:.1f} KB/s   •   ESTAB: {net['state_counts']['ESTAB']}  LISTEN: {net['state_counts']['LISTEN']}",
+                14,
+                50,
+                text=f"in.bytes: {net['rx_kb_s']:.1f} KB/s  |  out.bytes: {net['tx_kb_s']:.1f} KB/s  |  ESTAB: {net['state_counts']['ESTAB']}  LISTEN: {net['state_counts']['LISTEN']}",
                 fill=ACCENT_BLUE,
                 font=("Consolas", 8, "bold"),
                 anchor="w",
             )
-            self._draw_sparkline(c, 16, 54, self.POP_W - 32, 64, net["rx_history"], ACCENT_BLUE, 500.0)
-            c.create_text(16, 134, text="ACTIVE INTERFACES", fill=TEXT_MUTED, font=("Segoe UI", 8, "bold"), anchor="w")
-            for idx, nic in enumerate(net["interfaces"][:2]):
-                ny = 152 + idx * 18
-                c.create_text(16, ny, text=f"{nic['name'][:28]}", fill=TEXT_MAIN, font=("Consolas", 8), anchor="w")
-                c.create_text(self.POP_W - 16, ny, text=f"{nic['speed_mbps']} Mbps • MTU {nic['mtu']} • Drops {nic['drops']}", fill=TEXT_MUTED, font=("Consolas", 7), anchor="e")
+            self._register_hover(14, 42, 145, 60, "network.interface.in.bytes")
+            self._register_hover(146, 42, 285, 60, "network.interface.out.bytes")
+            self._register_hover(286, 42, 425, 60, "network.persocket.state")
 
-            c.create_text(16, 198, text="LIVE PER-SOCKET TCP CONNECTIONS (Domain 154)", fill=TEXT_MUTED, font=("Segoe UI", 8, "bold"), anchor="w")
+            self._draw_sparkline(c, 14, 64, self.POP_W - 28, 60, net["rx_history"], ACCENT_BLUE, 500.0)
+            c.create_text(14, 138, text="ACTIVE INTERFACES (network.interface.*)", fill=TEXT_MUTED, font=("Segoe UI", 8, "bold"), anchor="w")
+            for idx, nic in enumerate(net["interfaces"][:2]):
+                ny = 156 + idx * 18
+                c.create_text(14, ny, text=f"{nic['name'][:30]}", fill=TEXT_MAIN, font=("Consolas", 8), anchor="w")
+                c.create_text(self.POP_W - 14, ny, text=f"{nic['speed_mbps']} Mbps • MTU {nic['mtu']} • Drops {nic['drops']}", fill=TEXT_MUTED, font=("Consolas", 7), anchor="e")
+
+            c.create_text(14, 198, text="PER-SOCKET TCP ENDPOINTS (network.persocket.process_name)", fill=TEXT_MUTED, font=("Segoe UI", 8, "bold"), anchor="w")
+            self._register_hover(14, 192, self.POP_W - 14, 395, "network.persocket.process_name")
             for idx, sk in enumerate(net["sockets"][:8]):
-                sy = 218 + idx * 22
-                c.create_text(16, sy, text=f"{sk['process'][:14]} ({sk['pid']})", fill=TEXT_MAIN, font=("Consolas", 8, "bold"), anchor="w")
-                c.create_text(155, sy, text=f"→ {sk['remote'][:21]}", fill=TEXT_MUTED, font=("Consolas", 8), anchor="w")
-                c.create_text(self.POP_W - 16, sy, text=sk["state"], fill=ACCENT_GREEN if sk["state"] == "ESTAB" else ACCENT_AMBER, font=("Consolas", 7, "bold"), anchor="e")
+                sy = 218 + idx * 21
+                c.create_text(14, sy, text=f"{sk['process'][:16]} ({sk['pid']})", fill=TEXT_MAIN, font=("Consolas", 8, "bold"), anchor="w")
+                c.create_text(175, sy, text=f"→ {sk['remote'][:22]}", fill=TEXT_MUTED, font=("Consolas", 8), anchor="w")
+                c.create_text(self.POP_W - 14, sy, text=sk["state"], fill=ACCENT_GREEN if sk["state"] == "ESTAB" else ACCENT_AMBER, font=("Consolas", 7, "bold"), anchor="e")
+
+            self._draw_pcp_tooltip_footer(c, "network.persocket.process_name")
 
         elif mod == "psi":
             psi = d["psi"]
-            c.create_text(16, 18, text="PSI — Pressure Stall Information", fill=TEXT_MAIN, font=("Segoe UI", 11, "bold"), anchor="w")
-            c.create_text(
-                16,
-                40,
-                text="Linux-Parity EWMA Resource Stall % (10s / 1m / 5m Windows)",
-                fill=TEXT_MUTED,
-                font=("Segoe UI", 8),
-                anchor="w",
-            )
+            c.create_text(14, 19, text="Linux PSI Parity • kernel.all.pressure.*", fill=TEXT_MAIN, font=("Segoe UI", 10, "bold"), anchor="w")
             rows = [
-                ("cpu.some", "CPU Stall (some)", "Runnable threads delayed by CPU saturation"),
-                ("memory.some", "Memory Stall (some)", "Hard page-in / transition fault delay"),
-                ("memory.full", "Memory Thrash (full)", "All active threads stalled on memory"),
-                ("io.some", "Disk I/O Stall (some)", "Threads waiting on PhysicalDisk queue"),
-                ("io.full", "Disk I/O Bound (full)", "Host I/O queue stall across active work"),
-                ("irq.full", "IRQ / DPC Stall (full)", "Hardware interrupt + DPC storm overhead"),
+                ("cpu.some", "kernel.all.pressure.cpu.some.avg", "Runnable threads delayed by CPU / DPC"),
+                ("memory.some", "kernel.all.pressure.memory.some.avg", "Threads stalled on synchronous page-ins"),
+                ("memory.full", "kernel.all.pressure.memory.full.avg", "All active threads thrashing on memory"),
+                ("io.some", "kernel.all.pressure.io.some.avg", "Threads waiting on PhysicalDisk queue"),
+                ("io.full", "kernel.all.pressure.io.full.avg", "Host I/O-bound across active work"),
+                ("irq.full", "kernel.all.pressure.irq.full.avg", "CPU preempted by hardware ISRs & DPCs"),
             ]
-            for idx, (key, title, desc) in enumerate(rows):
-                ry = 72 + idx * 54
+            for idx, (key, mname, desc) in enumerate(rows):
+                ry = 56 + idx * 56
                 vals = psi[key]
-                col = _status_color(vals[0], 15.0, 40.0)
-                c.create_text(16, ry, text=title, fill=TEXT_MAIN, font=("Segoe UI", 9, "bold"), anchor="w")
+                col = _status_color(vals[0], 10.0, 35.0)
+                self._register_hover(10, ry - 8, self.POP_W - 10, ry + 42, mname)
+                c.create_text(14, ry, text=mname, fill=TEXT_MAIN, font=("Consolas", 8, "bold"), anchor="w")
                 c.create_text(
-                    self.POP_W - 16,
+                    self.POP_W - 14,
                     ry,
-                    text=f"10s: {vals[0]:4.1f}%  1m: {vals[1]:4.1f}%  5m: {vals[2]:4.1f}%",
+                    text=f"10s:{vals[0]:4.1f}%  1m:{vals[1]:4.1f}%  5m:{vals[2]:4.1f}%",
                     fill=col,
                     font=("Consolas", 8, "bold"),
                     anchor="e",
                 )
-                c.create_text(16, ry + 15, text=desc, fill=TEXT_MUTED, font=("Segoe UI", 7), anchor="w")
-                c.create_rectangle(16, ry + 27, self.POP_W - 16, ry + 34, fill=BG_PANEL, outline="")
-                bw = int(min(100.0, vals[0]) / 100.0 * (self.POP_W - 32))
-                c.create_rectangle(16, ry + 27, 16 + bw, ry + 34, fill=col, outline="")
+                c.create_text(14, ry + 15, text=desc, fill=TEXT_MUTED, font=("Segoe UI", 7), anchor="w")
+                c.create_rectangle(14, ry + 27, self.POP_W - 14, ry + 34, fill=BG_PANEL, outline="")
+                bw = int(min(100.0, vals[0]) / 100.0 * (self.POP_W - 28))
+                c.create_rectangle(14, ry + 27, 14 + bw, ry + 34, fill=col, outline="")
+
+            self._draw_pcp_tooltip_footer(c, "kernel.all.pressure.io.some.avg")
+
+        elif mod == "pmie":
+            rules = d["pmie_rules"]
+            fired_count = sum(1 for r in rules if r["fired"])
+            c.create_text(14, 19, text=f"pmie Alert Engine • windows.pmie ({fired_count} Active)", fill=TEXT_MAIN, font=("Segoe UI", 10, "bold"), anchor="w")
+            for idx, r in enumerate(rules[:10]):
+                ry = 54 + idx * 35
+                self._register_hover(10, ry - 6, self.POP_W - 10, ry + 26, r["metric"])
+                badge_col = (ACCENT_RED if r["severity"] == "CRIT" else ACCENT_AMBER) if r["fired"] else ACCENT_GREEN
+                state_txt = r["severity"] if r["fired"] else "OK"
+                c.create_rectangle(14, ry - 2, 54, ry + 14, fill=BG_PANEL, outline=badge_col)
+                c.create_text(34, ry + 6, text=state_txt, fill=badge_col, font=("Consolas", 7, "bold"))
+                c.create_text(62, ry + 6, text=f"{r['id']} {r['name']}", fill=TEXT_MAIN, font=("Consolas", 8, "bold"), anchor="w")
+                c.create_text(self.POP_W - 14, ry + 6, text=r["value"], fill=badge_col if r["fired"] else TEXT_MUTED, font=("Consolas", 8, "bold"), anchor="e")
+                c.create_text(62, ry + 20, text=r["expr"][:52], fill=TEXT_MUTED, font=("Consolas", 7), anchor="w")
+
+            self._draw_pcp_tooltip_footer(c, "kernel.all.pressure.memory.full.avg")
 
     def run(self) -> None:
         self.root.mainloop()
