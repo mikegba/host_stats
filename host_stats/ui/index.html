@@ -1,0 +1,650 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>host_stats — PCP Windows Live Telemetry, PSI &amp; Per-Socket Monitor</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body {
+      background-color: #0b0f17;
+      color: #f0f4f8;
+      font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+    .glass-card {
+      background: #131924;
+      border-color: #263147;
+    }
+    .glass-panel {
+      background: #0f141d;
+      border-color: #1f293d;
+    }
+  </style>
+</head>
+<body class="min-h-screen p-4 sm:p-6 select-none antialiased">
+  <div class="max-w-6xl mx-auto space-y-5">
+
+    <!-- Top Status & Mode Bar -->
+    <div class="glass-card border rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-lg">
+      <div class="flex items-center gap-3">
+        <span id="live-dot" class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse"></span>
+        <span class="px-2.5 py-0.5 rounded text-xs font-mono font-bold bg-sky-500/15 text-sky-400 border border-sky-500/30">
+          PCP Domain 90 + 154
+        </span>
+        <div>
+          <span class="text-sm font-bold" id="host-title">host_stats — Live Windows Telemetry</span>
+          <span id="host-clock" class="ml-2 text-xs font-mono text-slate-400"></span>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2 text-xs">
+        <span class="text-slate-400">Telemetry Source:</span>
+        <button onclick="setSource('live')" id="src-live" class="px-2.5 py-1 rounded-lg font-mono border transition"></button>
+        <button onclick="setSource('io_stall')" id="src-io_stall" class="px-2.5 py-1 rounded-lg font-mono border transition"></button>
+        <button onclick="setSource('mem_thrash')" id="src-mem_thrash" class="px-2.5 py-1 rounded-lg font-mono border transition"></button>
+        <button onclick="setSource('dpc_storm')" id="src-dpc_storm" class="px-2.5 py-1 rounded-lg font-mono border transition"></button>
+      </div>
+    </div>
+
+    <!-- TIER 1: The Menu-Bar Micro-Widget Pill (exelban/stats visual spirit + PSI Impact Color Theming) -->
+    <div class="flex flex-col items-center">
+      <div class="text-xs text-slate-400 mb-2 flex flex-wrap items-center justify-center gap-2">
+        <span>Click any micro-widget in the pill below to switch the anchored diagnostic popover</span>
+        <span>•</span>
+        <span>Hover over any metric to inspect its canonical PCP name, PMID, units &amp; <code class="font-mono text-sky-400">-T</code> help text</span>
+      </div>
+
+      <div id="pill-bar" class="w-full max-w-5xl glass-card border-2 rounded-2xl p-2 shadow-2xl grid grid-cols-2 sm:grid-cols-6 gap-2">
+        <!-- Populated dynamically -->
+      </div>
+    </div>
+
+    <!-- TIER 2: Main Split (Anchored Popover Flyout + PCP Mouseover Help Inspector & pmie Alerts) -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+
+      <!-- Left: Anchored Diagnostic Popover Card (7 cols) -->
+      <div id="popover-card" class="lg:col-span-7 glass-card border-2 rounded-2xl overflow-hidden shadow-2xl transition-colors duration-200">
+        <!-- Populated dynamically -->
+      </div>
+
+      <!-- Right: PCP Mouseover Help Text Inspector + Live pmie Alert Evaluator (5 cols) -->
+      <div class="lg:col-span-5 space-y-4">
+
+        <!-- PCP Metric Mouseover Help Inspector -->
+        <div class="glass-card border rounded-2xl p-4 space-y-2.5 shadow-xl">
+          <div class="flex items-center justify-between border-b border-slate-800 pb-2">
+            <span class="text-xs font-bold uppercase tracking-wider text-slate-400">
+              PCP Metric Help Inspector (Mouseover)
+            </span>
+            <span id="tt-pmid" class="text-xs font-mono px-2 py-0.5 rounded bg-purple-500/15 text-purple-300 border border-purple-500/30">
+              90.6.0 (WINDOWS:6:0)
+            </span>
+          </div>
+          <div id="tt-name" class="font-mono text-sm font-bold text-sky-400 break-all">
+            kernel.all.cpu.util.total
+          </div>
+          <div class="flex flex-wrap gap-1.5 text-xs font-mono">
+            <span id="tt-type" class="px-2 py-0.5 rounded glass-panel border text-slate-300">DOUBLE</span>
+            <span id="tt-sem" class="px-2 py-0.5 rounded glass-panel border text-slate-300">PM_SEM_INSTANT</span>
+            <span id="tt-units" class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">% (0..100)</span>
+          </div>
+          <div id="tt-oneline" class="text-xs font-semibold text-slate-100 pt-1"></div>
+          <p id="tt-help" class="text-xs text-slate-400 leading-relaxed"></p>
+        </div>
+
+        <!-- Live windows.pmie Alerting Engine -->
+        <div class="glass-card border rounded-2xl p-4 space-y-2.5 shadow-xl">
+          <div class="flex items-center justify-between border-b border-slate-800 pb-2">
+            <span class="text-xs font-bold uppercase tracking-wider text-slate-400">
+              Live <code class="font-mono text-sky-400">windows.pmie</code> Rule Evaluator
+            </span>
+            <span id="pmie-summary-badge" class="text-xs font-mono font-bold px-2.5 py-0.5 rounded"></span>
+          </div>
+          <div id="pmie-list" class="space-y-2 max-h-72 overflow-y-auto pr-1"></div>
+        </div>
+
+        <!-- PSI Color Scheme Legend -->
+        <div class="glass-card border rounded-2xl p-3.5 space-y-2 text-xs shadow-xl">
+          <div class="font-bold uppercase tracking-wider text-slate-400">
+            PSI-Driven System Impact Color Scheme
+          </div>
+          <div class="grid grid-cols-3 gap-2 pt-1">
+            <div class="p-2.5 rounded-xl border border-sky-500/30 bg-sky-500/10">
+              <div class="font-mono font-bold text-sky-400">NOMINAL</div>
+              <div class="text-slate-400 mt-0.5">PSI &lt; 10% (Zero thread stalls)</div>
+            </div>
+            <div class="p-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10">
+              <div class="font-mono font-bold text-amber-400">CONTENTION</div>
+              <div class="text-slate-400 mt-0.5">PSI some ≥ 10% (Queue delay)</div>
+            </div>
+            <div class="p-2.5 rounded-xl border border-rose-500/50 bg-rose-500/15">
+              <div class="font-mono font-bold text-rose-400">PSI IMPACT</div>
+              <div class="text-slate-400 mt-0.5">PSI full ≥ 10% / some ≥ 35%</div>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+  </div>
+
+  <script>
+    let activeSource = "live";
+    let activeModule = "cpu";
+    let liveData = null;
+    let catalog = {};
+
+    const SIM_PRESETS = {
+      io_stall: {
+        label: "Simulate I/O Stall (PSI-03)",
+        override: (d) => {
+          const c = JSON.parse(JSON.stringify(d));
+          c.disk.read_mb_s = 88.4;
+          c.disk.write_mb_s = 64.2;
+          c.psi["io.some"] = [46.2, 43.1, 48.5];
+          c.psi["io.full"] = [38.7, 35.4, 41.2];
+          c.psi_themes.disk = { level: "impact", label: "PSI IMPACT", fg: "#f87171", bg: "#2d1219", border: "#ef4444" };
+          c.psi_themes.psi = { level: "impact", label: "PSI IMPACT", fg: "#f87171", bg: "#2d1219", border: "#ef4444" };
+          c.pmie_rules.forEach(r => {
+            if (r.id === "PSI-03") { r.fired = true; r.value = "10s=46.2%, 1m=43.1%"; }
+          });
+          return c;
+        }
+      },
+      mem_thrash: {
+        label: "Simulate Mem Thrash (PSI-02)",
+        override: (d) => {
+          const c = JSON.parse(JSON.stringify(d));
+          c.memory.used_pct = 96.8;
+          c.memory.commit_pct = 95.2;
+          c.memory.avail_gb = 0.5;
+          c.psi["memory.some"] = [54.8, 38.4, 19.2];
+          c.psi["memory.full"] = [24.6, 16.8, 7.4];
+          c.psi_themes.memory = { level: "impact", label: "PSI IMPACT", fg: "#f87171", bg: "#2d1219", border: "#ef4444" };
+          c.psi_themes.psi = { level: "impact", label: "PSI IMPACT", fg: "#f87171", bg: "#2d1219", border: "#ef4444" };
+          c.pmie_rules.forEach(r => {
+            if (r.id === "PSI-02") { r.fired = true; r.value = "full=16.8%, some=54.8%"; }
+            if (r.id === "MEM-01" || r.id === "MEM-02") { r.fired = true; }
+          });
+          return c;
+        }
+      },
+      dpc_storm: {
+        label: "Simulate DPC Storm (PSI-04)",
+        override: (d) => {
+          const c = JSON.parse(JSON.stringify(d));
+          c.cpu.total_pct = 89.4;
+          c.cpu.sys_pct = 64.2;
+          c.cpu.dpc_pct = 19.8;
+          c.cpu.intr_pct = 6.4;
+          c.psi["cpu.some"] = [42.0, 31.5, 18.4];
+          c.psi["irq.full"] = [26.2, 21.4, 15.8];
+          c.psi_themes.cpu = { level: "impact", label: "PSI IMPACT", fg: "#f87171", bg: "#2d1219", border: "#ef4444" };
+          c.psi_themes.psi = { level: "impact", label: "PSI IMPACT", fg: "#f87171", bg: "#2d1219", border: "#ef4444" };
+          c.pmie_rules.forEach(r => {
+            if (r.id === "PSI-01" || r.id === "PSI-04" || r.id === "CPU-02") { r.fired = true; }
+          });
+          return c;
+        }
+      }
+    };
+
+    function themeClasses(th) {
+      if (!th || th.level === "nominal") {
+        return {
+          pill: "border-slate-800 bg-[#0f141d]",
+          text: "text-sky-400",
+          badge: "border-sky-500/30 bg-sky-500/10 text-sky-400",
+          popBorder: "border-slate-800"
+        };
+      }
+      if (th.level === "elevated") {
+        return {
+          pill: "border-amber-500/60 bg-amber-500/10",
+          text: "text-amber-400",
+          badge: "border-amber-500/50 bg-amber-500/15 text-amber-300",
+          popBorder: "border-amber-500/70"
+        };
+      }
+      return {
+        pill: "border-rose-500/70 bg-rose-500/15",
+        text: "text-rose-400",
+        badge: "border-rose-500/60 bg-rose-500/20 text-rose-300",
+        popBorder: "border-rose-500/80"
+      };
+    }
+
+    function showTooltip(metricKey) {
+      const m = catalog[metricKey];
+      if (!m) return;
+      document.getElementById("tt-name").textContent = metricKey;
+      document.getElementById("tt-pmid").textContent = m.pmid || "";
+      document.getElementById("tt-type").textContent = m.type || "";
+      document.getElementById("tt-sem").textContent = m.sem || "";
+      document.getElementById("tt-units").textContent = m.units || "";
+      document.getElementById("tt-oneline").textContent = m.oneline || "";
+      document.getElementById("tt-help").textContent = m.helptext || "";
+    }
+
+    function setSource(src) {
+      activeSource = src;
+      if (src === "io_stall" || src === "mem_thrash") activeModule = "psi";
+      if (src === "dpc_storm") activeModule = "cpu";
+      if (liveData) renderDashboard(getEffectiveData());
+    }
+
+    function selectModule(mod) {
+      activeModule = mod;
+      if (liveData) renderDashboard(getEffectiveData());
+    }
+
+    function getEffectiveData() {
+      if (!liveData) return null;
+      if (activeSource !== "live" && SIM_PRESETS[activeSource]) {
+        return SIM_PRESETS[activeSource].override(liveData);
+      }
+      return liveData;
+    }
+
+    function svgSparkline(series, strokeHex, maxVal = 100) {
+      if (!series || series.length < 2) return "";
+      const w = 520, h = 68;
+      const top = Math.max(maxVal, ...series, 1);
+      const pts = series.map((v, i) => {
+        const x = (i / (series.length - 1)) * w;
+        const y = h - Math.min(1, v / top) * (h - 10) - 5;
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      }).join(" ");
+      return `
+        <svg viewBox="0 0 ${w} ${h}" class="w-full h-16 glass-panel border rounded-xl overflow-hidden">
+          <polyline fill="none" stroke="${strokeHex}" stroke-width="2.2" points="${pts}" />
+        </svg>
+      `;
+    }
+
+    function renderDashboard(d) {
+      if (!d) return;
+      catalog = d.pcp_catalog || catalog;
+
+      document.getElementById("host-title").textContent = `host_stats — ${d.hostname} (${d.ncpu} Logical Cores)`;
+      document.getElementById("host-clock").textContent = `Updated ${d.timestamp}`;
+
+      const srcs = [
+        ["live", "LIVE 1s (Native + PCP)"],
+        ["io_stall", "Sim: I/O Stall (PSI-03)"],
+        ["mem_thrash", "Sim: Mem Thrash (PSI-02)"],
+        ["dpc_storm", "Sim: DPC Storm (PSI-04)"]
+      ];
+      srcs.forEach(([k, label]) => {
+        const b = document.getElementById(`src-${k}`);
+        b.textContent = label;
+        b.className = k === activeSource
+          ? "px-2.5 py-1 rounded-lg font-mono text-xs border border-sky-400 bg-sky-500/20 text-sky-300 font-bold"
+          : "px-2.5 py-1 rounded-lg font-mono text-xs border border-slate-800 bg-[#0f141d] text-slate-400 hover:text-slate-200";
+      });
+
+      const themes = d.psi_themes;
+      const firedRules = d.pmie_rules.filter(r => r.fired);
+
+      // Pill rendering
+      const coreBars = d.cpu.cores.slice(0, 12).map(c => {
+        const h = Math.max(12, Math.min(100, c));
+        const col = c > 85 ? "bg-rose-400" : (c > 65 ? "bg-amber-400" : "bg-sky-400");
+        return `<div class="w-1 bg-slate-800 h-6 rounded-sm flex items-end overflow-hidden"><div class="w-full ${col}" style="height:${h}%"></div></div>`;
+      }).join("");
+
+      const psiVals = [d.psi["cpu.some"][0], d.psi["memory.some"][0], d.psi["io.some"][0], d.psi["irq.full"][0]];
+      const maxPsi = Math.max(...psiVals);
+      const psiBars = psiVals.map(v => {
+        const h = Math.max(15, Math.min(100, v));
+        const col = v >= 35 ? "bg-rose-400" : (v >= 10 ? "bg-amber-400" : "bg-emerald-400");
+        return `<div class="w-1.5 bg-slate-800 h-6 rounded-sm flex items-end overflow-hidden"><div class="w-full ${col}" style="height:${h}%"></div></div>`;
+      }).join("");
+
+      const pillMods = [
+        {
+          id: "cpu",
+          title: "CPU",
+          metric: "kernel.all.cpu.util.total",
+          th: themeClasses(themes.cpu),
+          val: `${d.cpu.total_pct.toFixed(0)}%`,
+          right: `<div class="flex items-end gap-0.5">${coreBars}</div>`
+        },
+        {
+          id: "memory",
+          title: "RAM",
+          metric: "mem.util.used",
+          th: themeClasses(themes.memory),
+          val: `${d.memory.used_pct.toFixed(0)}%`,
+          right: `<div class="text-xs font-mono text-slate-400">C:${d.memory.commit_pct.toFixed(0)}%</div>`
+        },
+        {
+          id: "disk",
+          title: "DISK",
+          metric: "disk.all.read_bytes",
+          th: themeClasses(themes.disk),
+          val: `${(d.disk.read_mb_s + d.disk.write_mb_s).toFixed(1)}M/s`,
+          right: `<div class="text-xs font-mono text-emerald-400">R:${d.disk.read_mb_s.toFixed(1)}</div>`
+        },
+        {
+          id: "network",
+          title: "NET+SOCK",
+          metric: "network.persocket.state",
+          th: themeClasses(themes.network),
+          val: `${d.network.state_counts.ESTAB || 0} sk`,
+          right: `<div class="text-xs font-mono text-sky-400">▼${d.network.rx_kb_s.toFixed(0)}K</div>`
+        },
+        {
+          id: "psi",
+          title: "PSI",
+          metric: "kernel.all.pressure.io.some.avg",
+          th: themeClasses(themes.psi),
+          val: `${maxPsi.toFixed(1)}%`,
+          right: `<div class="flex items-end gap-0.5">${psiBars}</div>`
+        },
+        {
+          id: "pmie",
+          title: "PMIE",
+          metric: "kernel.all.pressure.memory.full.avg",
+          th: themeClasses(
+            firedRules.some(r => r.severity === "CRIT")
+              ? { level: "impact" }
+              : (firedRules.length > 0 ? { level: "elevated" } : { level: "nominal" })
+          ),
+          val: `${firedRules.length} Alert${firedRules.length === 1 ? "" : "s"}`,
+          right: `<span class="w-2.5 h-2.5 rounded-full ${firedRules.length > 0 ? "bg-rose-400 animate-ping" : "bg-emerald-400"}"></span>`
+        }
+      ];
+
+      document.getElementById("pill-bar").innerHTML = pillMods.map(m => {
+        const ring = m.id === activeModule ? "ring-2 ring-sky-400" : "";
+        return `
+          <button
+            onclick="selectModule('${m.id}')"
+            onmouseenter="showTooltip('${m.metric}')"
+            class="flex items-center justify-between px-3 py-2 rounded-xl border ${m.th.pill} ${ring} transition text-left hover:border-sky-500/50">
+            <div>
+              <div class="text-xs font-bold tracking-wider text-slate-400">${m.title}</div>
+              <div class="text-sm font-mono font-bold ${m.th.text}">${m.val}</div>
+            </div>
+            ${m.right}
+          </button>
+        `;
+      }).join("");
+
+      // pmie list
+      const badge = document.getElementById("pmie-summary-badge");
+      if (firedRules.length === 0) {
+        badge.textContent = "0 ALERTS (HEALTHY)";
+        badge.className = "text-xs font-mono font-bold px-2.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30";
+      } else {
+        badge.textContent = `${firedRules.length} ACTIVE ALERT${firedRules.length > 1 ? "S" : ""}`;
+        badge.className = "text-xs font-mono font-bold px-2.5 py-0.5 rounded bg-rose-500/20 text-rose-400 border border-rose-500/50";
+      }
+
+      document.getElementById("pmie-list").innerHTML = d.pmie_rules.map(r => {
+        const cls = r.fired
+          ? (r.severity === "CRIT" ? "border-rose-500/50 bg-rose-500/15 text-rose-200" : "border-amber-500/50 bg-amber-500/15 text-amber-200")
+          : "border-slate-800 glass-panel text-slate-400";
+        return `
+          <div onmouseenter="showTooltip('${r.metric}')" class="p-2.5 rounded-xl border ${cls} space-y-1 cursor-pointer">
+            <div class="flex items-center justify-between text-xs font-mono">
+              <span class="font-bold">${r.id} • ${r.name}</span>
+              <span class="font-bold">${r.fired ? `[${r.severity}] ${r.value}` : `OK (${r.value})`}</span>
+            </div>
+            <div class="text-xs font-mono opacity-75 truncate">${r.expr}</div>
+          </div>
+        `;
+      }).join("");
+
+      renderPopover(d, themes);
+    }
+
+    function renderPopover(d, themes) {
+      const pop = document.getElementById("popover-card");
+      const rawTh = themes[activeModule] || themes.psi || { level: "nominal", label: "NOMINAL", fg: "#38bdf8" };
+      const th = themeClasses(rawTh);
+      pop.className = `lg:col-span-7 glass-card border-2 ${th.popBorder} rounded-2xl overflow-hidden shadow-2xl transition-colors duration-200`;
+
+      if (activeModule === "cpu") {
+        const c = d.cpu;
+        pop.innerHTML = `
+          <div class="p-4 border-b border-slate-800 flex items-center justify-between ${th.pill}">
+            <div>
+              <div class="text-base font-bold">CPU &amp; NT Kernel Scheduler</div>
+              <div class="text-xs font-mono text-slate-400">kernel.all.cpu.util.total • ${c.total_pct.toFixed(1)}%</div>
+            </div>
+            <span class="px-2.5 py-1 rounded-lg text-xs font-mono font-bold border ${th.badge}">${rawTh.label}</span>
+          </div>
+          <div class="p-4 space-y-4 text-xs">
+            <div onmouseenter="showTooltip('kernel.all.cpu.util.total')" class="cursor-pointer">
+              ${svgSparkline(c.history, rawTh.fg || "#38bdf8", 100)}
+            </div>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <div onmouseenter="showTooltip('kernel.all.cpu.user')" class="p-2.5 rounded-xl glass-panel border cursor-pointer">
+                <div class="font-mono text-slate-400">cpu.user</div>
+                <div class="text-base font-mono font-bold text-sky-400 mt-0.5">${c.user_pct.toFixed(1)}%</div>
+              </div>
+              <div onmouseenter="showTooltip('kernel.all.cpu.sys')" class="p-2.5 rounded-xl glass-panel border cursor-pointer">
+                <div class="font-mono text-slate-400">cpu.sys</div>
+                <div class="text-base font-mono font-bold text-purple-400 mt-0.5">${c.sys_pct.toFixed(1)}%</div>
+              </div>
+              <div onmouseenter="showTooltip('kernel.all.cpu.dpc')" class="p-2.5 rounded-xl glass-panel border cursor-pointer">
+                <div class="font-mono text-slate-400">cpu.dpc + intr</div>
+                <div class="text-base font-mono font-bold ${c.dpc_pct > 10 ? 'text-rose-400' : 'text-emerald-400'} mt-0.5">${(c.dpc_pct + c.intr_pct).toFixed(2)}%</div>
+              </div>
+              <div onmouseenter="showTooltip('kernel.windows.timer.current_ms')" class="p-2.5 rounded-xl glass-panel border cursor-pointer">
+                <div class="font-mono text-slate-400">timer.current_ms</div>
+                <div class="text-base font-mono font-bold text-amber-400 mt-0.5">${c.timer_ms} ms</div>
+              </div>
+            </div>
+
+            <div onmouseenter="showTooltip('kernel.all.load')" class="p-3 rounded-xl glass-panel border flex items-center justify-between font-mono cursor-pointer">
+              <span class="text-slate-400">kernel.all.load (1m / 5m / 15m)</span>
+              <span class="font-bold text-sm">${c.load[0].toFixed(2)}  /  ${c.load[1].toFixed(2)}  /  ${c.load[2].toFixed(2)}</span>
+            </div>
+
+            <div onmouseenter="showTooltip('kernel.percpu.cpu.freq_mhz')" class="space-y-2 cursor-pointer">
+              <div class="font-bold uppercase tracking-wider text-slate-400">Per-Core Utilization &amp; Clock (kernel.percpu.cpu.freq_mhz)</div>
+              <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                ${c.cores.slice(0, 12).map((cp, i) => `
+                  <div class="p-2 rounded-lg glass-panel border">
+                    <div class="flex justify-between font-mono mb-1">
+                      <span class="text-slate-400">cpu${i} (${c.freqs_mhz[i] || 0}MHz)</span>
+                      <span class="font-bold">${cp.toFixed(0)}%</span>
+                    </div>
+                    <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                      <div class="h-full ${cp > 85 ? 'bg-rose-400' : (cp > 65 ? 'bg-amber-400' : 'bg-sky-400')}" style="width:${cp}%"></div>
+                    </div>
+                  </div>
+                `).join("")}
+              </div>
+            </div>
+
+            <div class="space-y-1.5">
+              <div class="font-bold uppercase tracking-wider text-slate-400">Top CPU Processes (process.psinfo.cpu_time)</div>
+              ${d.processes.top_cpu.slice(0, 5).map(p => `
+                <div class="px-3 py-1.5 rounded-lg glass-panel border flex justify-between font-mono">
+                  <span class="font-semibold text-slate-200">${p.name} <span class="text-slate-500">(PID ${p.pid})</span></span>
+                  <span class="font-bold text-sky-400">${p.cpu_pct.toFixed(1)}% • ${p.rss_mb.toFixed(0)} MB</span>
+                </div>
+              `).join("")}
+            </div>
+          </div>
+        `;
+      } else if (activeModule === "memory") {
+        const m = d.memory;
+        pop.innerHTML = `
+          <div class="p-4 border-b border-slate-800 flex items-center justify-between ${th.pill}">
+            <div>
+              <div class="text-base font-bold">Memory, Page Lists &amp; Commit Charge</div>
+              <div class="text-xs font-mono text-slate-400">mem.util.used • ${m.used_gb} / ${m.total_gb} GB (${m.used_pct.toFixed(1)}%)</div>
+            </div>
+            <span class="px-2.5 py-1 rounded-lg text-xs font-mono font-bold border ${th.badge}">${rawTh.label}</span>
+          </div>
+          <div class="p-4 space-y-4 text-xs">
+            <div onmouseenter="showTooltip('mem.util.used')" class="cursor-pointer">
+              ${svgSparkline(m.history, rawTh.fg || "#34d399", 100)}
+            </div>
+            <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+              <div onmouseenter="showTooltip('mem.util.available')" class="p-2.5 rounded-xl glass-panel border cursor-pointer">
+                <div class="font-mono text-slate-400">mem.util.available</div>
+                <div class="text-base font-mono font-bold text-emerald-400 mt-0.5">${m.avail_gb} GB</div>
+              </div>
+              <div onmouseenter="showTooltip('mem.util.cached')" class="p-2.5 rounded-xl glass-panel border cursor-pointer">
+                <div class="font-mono text-slate-400">mem.util.cached</div>
+                <div class="text-base font-mono font-bold text-sky-400 mt-0.5">${m.cache_gb} GB</div>
+              </div>
+              <div onmouseenter="showTooltip('mem.util.commit_pct')" class="p-2.5 rounded-xl glass-panel border cursor-pointer">
+                <div class="font-mono text-slate-400">mem.util.commit_pct</div>
+                <div class="text-base font-mono font-bold ${m.commit_pct > 88 ? 'text-rose-400' : 'text-amber-400'} mt-0.5">${m.commit_pct.toFixed(1)}% (${m.commit_gb}/${m.commit_limit_gb}G)</div>
+              </div>
+            </div>
+            <div onmouseenter="showTooltip('mem.pool.nonpaged_bytes')" class="p-3 rounded-xl glass-panel border flex justify-between font-mono cursor-pointer">
+              <span>mem.pool.nonpaged_bytes: <strong>${m.nonpaged_mb} MB</strong></span>
+              <span>kernel.windows.objects.handles: <strong>${m.handles.toLocaleString()}</strong></span>
+            </div>
+            <div class="space-y-1.5">
+              <div class="font-bold uppercase tracking-wider text-slate-400">Top Memory Working Set (process.memory.rss)</div>
+              ${d.processes.top_mem.slice(0, 6).map(p => `
+                <div class="px-3 py-1.5 rounded-lg glass-panel border flex justify-between font-mono">
+                  <span class="font-semibold text-slate-200">${p.name} <span class="text-slate-500">(PID ${p.pid} • ${p.threads}t)</span></span>
+                  <span class="font-bold text-emerald-400">${p.rss_mb.toFixed(1)} MB</span>
+                </div>
+              `).join("")}
+            </div>
+          </div>
+        `;
+      } else if (activeModule === "network") {
+        const n = d.network;
+        pop.innerHTML = `
+          <div class="p-4 border-b border-slate-800 flex items-center justify-between ${th.pill}">
+            <div>
+              <div class="text-base font-bold">Network &amp; Per-Socket TCP Telemetry (Domain 154)</div>
+              <div class="text-xs font-mono text-slate-400">network.persocket.* • ESTAB: ${n.state_counts.ESTAB} | LISTEN: ${n.state_counts.LISTEN} | CLOSE-WAIT: ${n.state_counts["CLOSE-WAIT"]}</div>
+            </div>
+            <span class="px-2.5 py-1 rounded-lg text-xs font-mono font-bold border ${th.badge}">${rawTh.label}</span>
+          </div>
+          <div class="p-4 space-y-4 text-xs">
+            <div onmouseenter="showTooltip('network.interface.in.bytes')" class="cursor-pointer">
+              ${svgSparkline(n.rx_history, "#38bdf8", 500)}
+            </div>
+            <div class="grid grid-cols-2 gap-2.5 font-mono">
+              <div onmouseenter="showTooltip('network.interface.in.bytes')" class="p-2.5 rounded-xl glass-panel border cursor-pointer">
+                <span class="text-slate-400">▼ network.interface.in.bytes:</span>
+                <span class="font-bold text-sky-400 ml-1">${n.rx_kb_s.toFixed(1)} KB/s</span>
+              </div>
+              <div onmouseenter="showTooltip('network.interface.out.bytes')" class="p-2.5 rounded-xl glass-panel border cursor-pointer">
+                <span class="text-slate-400">▲ network.interface.out.bytes:</span>
+                <span class="font-bold text-purple-400 ml-1">${n.tx_kb_s.toFixed(1)} KB/s</span>
+              </div>
+            </div>
+            <div class="space-y-1.5">
+              <div class="font-bold uppercase tracking-wider text-slate-400">Live Per-Socket TCP Connections (network.persocket.process_name)</div>
+              ${n.sockets.map(sk => `
+                <div onmouseenter="showTooltip('network.persocket.process_name')" class="px-3 py-2 rounded-lg glass-panel border flex items-center justify-between font-mono cursor-pointer hover:border-sky-500/40">
+                  <span class="font-bold text-sky-400">${sk.process} <span class="text-slate-500">(${sk.pid})</span></span>
+                  <span class="text-slate-300">${sk.local} → ${sk.remote}</span>
+                  <span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-bold">${sk.state}</span>
+                </div>
+              `).join("")}
+            </div>
+          </div>
+        `;
+      } else if (activeModule === "disk") {
+        const dk = d.disk;
+        pop.innerHTML = `
+          <div class="p-4 border-b border-slate-800 flex items-center justify-between ${th.pill}">
+            <div>
+              <div class="text-base font-bold">Disk Throughput &amp; Mounted Filesystems</div>
+              <div class="text-xs font-mono text-slate-400">disk.all.{read,write}_bytes • filesys.full</div>
+            </div>
+            <span class="px-2.5 py-1 rounded-lg text-xs font-mono font-bold border ${th.badge}">${rawTh.label}</span>
+          </div>
+          <div class="p-4 space-y-4 text-xs">
+            <div onmouseenter="showTooltip('disk.all.read_bytes')" class="cursor-pointer">
+              ${svgSparkline(dk.r_history, rawTh.fg || "#34d399", 50)}
+            </div>
+            <div class="grid grid-cols-2 gap-2.5 font-mono">
+              <div onmouseenter="showTooltip('disk.all.read_bytes')" class="p-3 rounded-xl glass-panel border cursor-pointer">
+                <div class="text-slate-400">disk.all.read_bytes</div>
+                <div class="text-base font-bold text-emerald-400 mt-0.5">${dk.read_mb_s.toFixed(2)} MB/s</div>
+              </div>
+              <div onmouseenter="showTooltip('disk.all.write_bytes')" class="p-3 rounded-xl glass-panel border cursor-pointer">
+                <div class="text-slate-400">disk.all.write_bytes</div>
+                <div class="text-base font-bold text-amber-400 mt-0.5">${dk.write_mb_s.toFixed(2)} MB/s</div>
+              </div>
+            </div>
+            <div class="space-y-2">
+              <div class="font-bold uppercase tracking-wider text-slate-400">Mounted Fixed Volumes (filesys.full)</div>
+              ${dk.volumes.map(v => `
+                <div onmouseenter="showTooltip('filesys.full')" class="p-3 rounded-xl glass-panel border space-y-2 cursor-pointer">
+                  <div class="flex justify-between font-mono">
+                    <span class="font-bold text-slate-200">Volume ${v.mount} (NTFS)</span>
+                    <span>${v.used_gb} / ${v.total_gb} GB (${v.pct}%) • ${v.free_gb} GB Avail</span>
+                  </div>
+                  <div class="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden">
+                    <div class="h-full ${v.pct > 85 ? 'bg-rose-400' : 'bg-sky-400'}" style="width:${v.pct}%"></div>
+                  </div>
+                </div>
+              `).join("")}
+            </div>
+          </div>
+        `;
+      } else {
+        // PSI or PMIE module
+        const rows = [
+          ["cpu.some", "kernel.all.pressure.cpu.some.avg", "CPU Stall (some)", "Runnable threads delayed waiting for CPU or preempted by DPC/ISR"],
+          ["memory.some", "kernel.all.pressure.memory.some.avg", "Memory Stall (some)", "Threads stalled waiting on synchronous page-in reads"],
+          ["memory.full", "kernel.all.pressure.memory.full.avg", "Memory Thrash (full)", "All active threads stalled on memory reclaim / LowMemoryWatermark"],
+          ["io.some", "kernel.all.pressure.io.some.avg", "Disk I/O Stall (some)", "Threads waiting on PhysicalDisk I/O completion"],
+          ["io.full", "kernel.all.pressure.io.full.avg", "Disk I/O Bound (full)", "Host I/O-bound across active work"],
+          ["irq.full", "kernel.all.pressure.irq.full.avg", "IRQ / DPC Stall (full)", "CPU capacity preempted by hardware interrupts & DPCs"]
+        ];
+        pop.innerHTML = `
+          <div class="p-4 border-b border-slate-800 flex items-center justify-between ${th.pill}">
+            <div>
+              <div class="text-base font-bold">Linux PSI Parity — Pressure Stall Information</div>
+              <div class="text-xs font-mono text-slate-400">kernel.all.pressure.{cpu,memory,io,irq}.{some,full}.avg</div>
+            </div>
+            <span class="px-2.5 py-1 rounded-lg text-xs font-mono font-bold border ${th.badge}">${rawTh.label}</span>
+          </div>
+          <div class="p-4 space-y-3 text-xs">
+            ${rows.map(([k, m, title, desc]) => {
+              const v = d.psi[k];
+              const col = v[0] >= 35 ? "bg-rose-400" : (v[0] >= 10 ? "bg-amber-400" : "bg-sky-400");
+              const tCol = v[0] >= 35 ? "text-rose-400" : (v[0] >= 10 ? "text-amber-400" : "text-sky-400");
+              return `
+                <div onmouseenter="showTooltip('${m}')" class="p-3 rounded-xl glass-panel border hover:border-sky-500/50 cursor-pointer space-y-1.5">
+                  <div class="flex items-center justify-between">
+                    <span class="font-bold text-slate-200">${title} <code class="font-mono text-slate-400">(${m})</code></span>
+                    <span class="font-mono font-bold ${tCol}">10s: ${v[0].toFixed(1)}% | 1m: ${v[1].toFixed(1)}% | 5m: ${v[2].toFixed(1)}%</span>
+                  </div>
+                  <div class="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
+                    <div class="h-full ${col} transition-all duration-300" style="width:${Math.min(100, v[0])}%"></div>
+                  </div>
+                  <div class="text-slate-400">${desc}</div>
+                </div>
+              `;
+            }).join("")}
+          </div>
+        `;
+      }
+    }
+
+    async function pollStats() {
+      try {
+        const res = await fetch("/api/stats");
+        if (res.ok) {
+          liveData = await res.json();
+          renderDashboard(getEffectiveData());
+        }
+      } catch (e) {}
+    }
+
+    pollStats().then(() => showTooltip("kernel.all.cpu.util.total"));
+    setInterval(pollStats, 1000);
+  </script>
+</body>
+</html>
