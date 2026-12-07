@@ -449,7 +449,7 @@
             c.slo.lens_a.bad_minutes = 6;
             c.slo.lens_a.minute_bars = [...c.slo.lens_a.minute_bars.slice(0, -4), 0, 0, 0, 0];
             c.slo.slis.forEach(s => {
-              if (s.id === "SLI-A2") { s.good = false; s.compliance_pct = 93.3; s.detail = "Commit 95.4% (>92%), Mem Full PSI 16.4% (>10%)"; }
+              if (s.id === "SLI-A5") { s.good = false; s.compliance_pct = 93.3; s.detail = "Commit 95.4% (>92%), Mem Full PSI 16.4% (>10%)"; }
             });
           }
           return c;
@@ -477,7 +477,7 @@
             c.slo.lens_a.budget_left_min = 160;
             c.slo.lens_a.bad_minutes = 4;
             c.slo.slis.forEach(s => {
-              if (s.id === "SLI-A3") { s.good = false; s.compliance_pct = 93.3; s.detail = "CPU PSI 34.5%, DPC+ISR 27.6% (>15% ceiling)"; }
+              if (s.id === "SLI-A4") { s.good = false; s.compliance_pct = 93.3; s.detail = "CPU PSI 34.5%, DPC+ISR 27.6% (>15% ceiling)"; }
             });
           }
           return c;
@@ -528,7 +528,14 @@
     }
 
     function inspectMetric(metricKey) {
-      const m = catalog[metricKey];
+      let m = catalog[metricKey];
+      if (!m) {
+        const matchKey = Object.keys(catalog).find(k => metricKey.includes(k) || k.includes(metricKey));
+        if (matchKey) {
+          metricKey = matchKey;
+          m = catalog[matchKey];
+        }
+      }
       if (!m) return;
       document.getElementById("insp-name").textContent = metricKey;
       document.getElementById("insp-pmid").textContent = m.pmid || "";
@@ -615,7 +622,7 @@
 
     function renderAll(d) {
       window._lastRenderedData = d;
-      catalog = d.catalog || catalog;
+      catalog = d.pcp_catalog || d.catalog || catalog;
       const isStale = Boolean(d._simulated_stale);
 
       // BAND 0: Clocks & Freshness
@@ -714,8 +721,10 @@
       `;
 
       // Panel 1B: Error Budget Remaining in Integer Minutes (Separate Panel, No Dual Y-Axis)
-      const laBudgetPct = Math.max(0, Math.min(100, (la.budget_left_min / la.budget_total_min) * 100));
-      const lbBudgetPct = Math.max(0, Math.min(100, (lb.budget_left_min / lb.budget_total_min) * 100));
+      const laBudgetTotal = la.budget_total_min || la.budget_28d_min || 201;
+      const lbBudgetTotal = lb.budget_total_min || lb.budget_28d_min || 201;
+      const laBudgetPct = Math.max(0, Math.min(100, (la.budget_left_min / laBudgetTotal) * 100));
+      const lbBudgetPct = Math.max(0, Math.min(100, (lb.budget_left_min / lbBudgetTotal) * 100));
       document.getElementById("panel-1b").innerHTML = `
         <div class="flex items-center justify-between">
           <span class="text-xs font-bold text-slate-200">1B. 28-Day Error Budget Remaining (Minutes)</span>
@@ -725,7 +734,7 @@
           <div>
             <div class="flex justify-between mb-1">
               <span class="text-slate-300">Lens A Budget Left:</span>
-              <span class="font-bold text-emerald-300">${la.budget_left_min}m / ${la.budget_total_min}m (${la.bad_minutes}m burned)</span>
+              <span class="font-bold text-emerald-300">${la.budget_left_min}m / ${laBudgetTotal}m (${la.bad_minutes}m burned)</span>
             </div>
             <div class="w-full h-3 rounded-full bg-slate-900 border border-slate-800 overflow-hidden">
               <div class="h-full ${laBudgetPct > 50 ? 'bg-emerald-500' : 'bg-amber-500'}" style="width:${laBudgetPct}%"></div>
@@ -734,16 +743,16 @@
           <div>
             <div class="flex justify-between mb-1">
               <span class="text-slate-300">Lens B Budget Left:</span>
-              <span class="font-bold text-sky-300">${lb.budget_left_min}m / ${lb.budget_total_min}m (${lb.bad_minutes}m burned)</span>
+              <span class="font-bold text-sky-300">${lb.budget_left_min}m / ${lbBudgetTotal}m (${lb.bad_minutes}m burned)</span>
             </div>
             <div class="w-full h-3 rounded-full bg-slate-900 border border-slate-800 overflow-hidden">
               <div class="h-full bg-sky-500" style="width:${lbBudgetPct}%"></div>
             </div>
           </div>
           <div class="pt-1 border-t border-slate-800/80">
-            <div class="text-[10px] text-slate-400 mb-1">LAST 60 MINUTES TIMELINE (1 BAR = 1 MINUTE, GREEN=GOOD, RED=BAD)</div>
-            <div class="grid grid-cols-30 gap-0.5 h-4">
-              ${la.minute_bars.slice(-30).map(b => `<div class="rounded-sm ${isStale ? 'bg-slate-600' : (b ? 'bg-emerald-500/80' : 'bg-rose-500')}"></div>`).join("")}
+            <div class="text-[10px] text-slate-400 mb-1">LAST 30 JUDGED MINUTES TIMELINE (1 BAR = 1 MINUTE, GREEN=GOOD, RED=BAD)</div>
+            <div class="flex items-center gap-0.5 h-4">
+              ${(la.minute_bars || []).slice(-30).map(b => `<div class="flex-1 h-full rounded-sm ${isStale ? 'bg-slate-600' : (b ? 'bg-emerald-500/80' : 'bg-rose-500')}"></div>`).join("")}
             </div>
           </div>
         </div>
@@ -791,7 +800,7 @@
       // Panel 1D: Worst-First SLI Table
       const sortedSlis = [...slo.slis].sort((a, b) => {
         if (a.good !== b.good) return a.good ? 1 : -1;
-        return a.compliance_pct - b.compliance_pct;
+        return (a.compliance_pct ?? 100) - (b.compliance_pct ?? 100);
       });
       const unknownShareBadge = document.getElementById("unknown-share-badge");
       if (isStale) {
@@ -803,17 +812,20 @@
       }
 
       document.getElementById("sli-table-body").innerHTML = sortedSlis.map(s => {
+        const compPct = s.compliance_pct ?? (s.good ? 100.0 : 95.0);
         const badgeCls = isStale ? "verdict-unknown" : (s.good ? "verdict-ok" : "verdict-crit");
         const badgeTxt = isStale ? "UNKNOWN" : (s.good ? "GOOD MINUTE" : "BAD MINUTE");
-        const lensCls = s.lens === "A" ? "text-emerald-300 bg-emerald-500/10 border-emerald-500/30" : "text-sky-300 bg-sky-500/10 border-sky-500/30";
+        const isLensA = s.lens === "Availability" || s.lens === "A";
+        const lensCls = isLensA ? "text-emerald-300 bg-emerald-500/10 border-emerald-500/30" : "text-sky-300 bg-sky-500/10 border-sky-500/30";
+        const lensLabel = isLensA ? "Lens A (Avail)" : "Lens B (Intent)";
         return `
           <tr class="hover:bg-slate-900/90 cursor-pointer transition" onmouseenter="inspectMetric('${s.metric}')">
             <td class="py-1.5 pr-2 font-bold text-slate-200">${s.id}</td>
-            <td class="py-1.5 px-2"><span class="px-1.5 py-0.5 rounded text-[10px] border ${lensCls}">Lens ${s.lens}</span></td>
+            <td class="py-1.5 px-2"><span class="px-1.5 py-0.5 rounded text-[10px] border ${lensCls}">${lensLabel}</span></td>
             <td class="py-1.5 px-2 text-slate-200">${s.name}</td>
             <td class="py-1.5 px-2 text-sky-400">${s.metric}</td>
             <td class="py-1.5 px-2 text-slate-300">${s.detail}</td>
-            <td class="py-1.5 px-2 text-right font-bold ${s.compliance_pct >= 99.5 ? 'text-emerald-300' : 'text-rose-400'}">${s.compliance_pct.toFixed(1)}%</td>
+            <td class="py-1.5 px-2 text-right font-bold ${compPct >= 99.5 ? 'text-emerald-300' : 'text-rose-400'}">${compPct.toFixed(1)}%</td>
             <td class="py-1.5 pl-2 text-right"><span class="px-2 py-0.5 rounded text-[10px] font-bold border ${badgeCls}">${badgeTxt}</span></td>
           </tr>
         `;

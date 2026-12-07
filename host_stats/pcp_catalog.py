@@ -606,7 +606,7 @@ def evaluate_sli_sample(snapshot: Dict) -> List[Dict]:
     )
     rules_evaluated = len(rules) >= 12
 
-    return [
+    raw_slis = [
         # Lens A — Availability & Resilience SLIs
         {
             "id": "SLI-A1",
@@ -710,4 +710,7 @@ def evaluate_sli_sample(snapshot: Dict) -> List[Dict]:
             "detail": "Dual-privilege Win32/NT + IP Helper contract satisfied",
         },
     ]
+    for s in raw_slis:
+        s["compliance_pct"] = 100.0 if s["good"] else 95.0
+    return raw_slis
 

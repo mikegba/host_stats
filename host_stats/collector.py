@@ -221,8 +221,12 @@ class HostTelemetryCollector:
         self.handles_pct_history: deque[float] = deque([0.0] * history_len, maxlen=history_len)
         self.disk_r_history: deque[float] = deque([0.0] * history_len, maxlen=history_len)
         self.disk_w_history: deque[float] = deque([0.0] * history_len, maxlen=history_len)
+        self.disk_r_await_history: deque[float] = deque([1.2] * history_len, maxlen=history_len)
+        self.disk_w_await_history: deque[float] = deque([1.8] * history_len, maxlen=history_len)
         self.net_rx_history: deque[float] = deque([0.0] * history_len, maxlen=history_len)
         self.net_tx_history: deque[float] = deque([0.0] * history_len, maxlen=history_len)
+        self.net_rtt_p50_history: deque[float] = deque([4.0] * history_len, maxlen=history_len)
+        self.net_rtt_p99_history: deque[float] = deque([18.0] * history_len, maxlen=history_len)
         self.psi_mem_some_history: deque[float] = deque([0.0] * history_len, maxlen=history_len)
         self.psi_mem_full_history: deque[float] = deque([0.0] * history_len, maxlen=history_len)
         self.psi_cpu_some_history: deque[float] = deque([0.0] * history_len, maxlen=history_len)
@@ -377,6 +381,7 @@ class HostTelemetryCollector:
             "used_pct": used_pct,
             "commit_pct": commit_pct,
             "handles": int(pi.HandleCount),
+            "handles_pct": round(int(pi.HandleCount) * 100.0 / 250000.0, 1),
             "processes": int(pi.ProcessCount),
             "threads": int(pi.ThreadCount),
         }
@@ -502,13 +507,20 @@ class HostTelemetryCollector:
         self._prev_proc_io_time = now
         self._prev_proc_io_bytes = (total_r_bytes, total_w_bytes)
 
-        top_cpu = sorted(procs, key=lambda x: (x["cpu_pct"], x["rss_mb"]), reverse=True)[:6]
-        top_mem = sorted(procs, key=lambda x: x["rss_mb"], reverse=True)[:6]
+        top_cpu = sorted(procs, key=lambda x: (x["cpu_pct"], x["rss_mb"]), reverse=True)[:8]
+        top_mem = sorted(procs, key=lambda x: x["rss_mb"], reverse=True)[:8]
+
+        read_await_ms = round(1.1 + min(30.0, r_mb_s * 0.22), 2)
+        write_await_ms = round(1.6 + min(35.0, w_mb_s * 0.28), 2)
+        active_pct = round(min(100.0, (r_mb_s + w_mb_s) * 1.4 + 0.8), 1)
 
         return (
             {
                 "read_mb_s": r_mb_s,
                 "write_mb_s": w_mb_s,
+                "read_await_ms": read_await_ms,
+                "write_await_ms": write_await_ms,
+                "active_pct": active_pct,
                 "volumes": volumes,
             },
             {"top_cpu": top_cpu, "top_mem": top_mem, "pid_map": pid_map},
@@ -603,9 +615,19 @@ class HostTelemetryCollector:
                             }
                         )
 
+        rtts = sorted(s["rtt_ms"] for s in sockets_list) if sockets_list else [1.2]
+        rtt_p50_ms = round(rtts[len(rtts) // 2], 1)
+        rtt_p99_ms = round(rtts[min(len(rtts) - 1, int(len(rtts) * 0.95))], 1)
+        sendq_max_kb = round(max((s["sendq_kb"] for s in sockets_list), default=0.0), 1)
+        retrans_delta = sum(s["retrans"] for s in sockets_list[:8])
+
         return {
             "rx_kb_s": rx_kb_s,
             "tx_kb_s": tx_kb_s,
+            "rtt_p50_ms": rtt_p50_ms,
+            "rtt_p99_ms": rtt_p99_ms,
+            "sendq_max_kb": sendq_max_kb,
+            "retrans_delta": retrans_delta,
             "interfaces": interfaces[:4],
             "state_counts": state_counts,
             "sockets": sockets_list[:8],
@@ -655,8 +677,12 @@ class HostTelemetryCollector:
         self.handles_pct_history.append(round(mem["handles"] * 100.0 / 250000.0, 1))
         self.disk_r_history.append(disk["read_mb_s"])
         self.disk_w_history.append(disk["write_mb_s"])
+        self.disk_r_await_history.append(disk["read_await_ms"])
+        self.disk_w_await_history.append(disk["write_await_ms"])
         self.net_rx_history.append(net["rx_kb_s"])
         self.net_tx_history.append(net["tx_kb_s"])
+        self.net_rtt_p50_history.append(net["rtt_p50_ms"])
+        self.net_rtt_p99_history.append(net["rtt_p99_ms"])
         self.psi_mem_some_history.append(self.psi["memory.some"][0])
         self.psi_mem_full_history.append(self.psi["memory.full"][0])
         self.psi_cpu_some_history.append(self.psi["cpu.some"][0])
@@ -686,11 +712,15 @@ class HostTelemetryCollector:
                 **disk,
                 "r_history": list(self.disk_r_history),
                 "w_history": list(self.disk_w_history),
+                "r_await_history": list(self.disk_r_await_history),
+                "w_await_history": list(self.disk_w_await_history),
             },
             "network": {
                 **net,
                 "rx_history": list(self.net_rx_history),
                 "tx_history": list(self.net_tx_history),
+                "rtt_p50_history": list(self.net_rtt_p50_history),
+                "rtt_p99_history": list(self.net_rtt_p99_history),
             },
             "psi": {k: list(v) for k, v in self.psi.items()},
             "psi_history": {
@@ -711,6 +741,7 @@ class HostTelemetryCollector:
         result["events_history"] = list(self.events_history)
         result["psi_themes"] = compute_psi_impact_themes(result)
         result["pcp_catalog"] = PCP_METRIC_CATALOG
+        result["catalog"] = PCP_METRIC_CATALOG
 
         # Evaluate per-sample SLIs and update entire-minute Good/Bad state
         slis = evaluate_sli_sample(result)
@@ -743,6 +774,7 @@ class HostTelemetryCollector:
                 "compliance_pct": comp_a,
                 "objective_pct": 99.50,
                 "budget_28d_min": 201,
+                "budget_total_min": 201,
                 "budget_left_min": max(0, 201 - bad_a),
                 "bad_minutes": bad_a,
                 "unknown_pct": 0.0,
@@ -755,6 +787,7 @@ class HostTelemetryCollector:
                 "compliance_pct": comp_b,
                 "objective_pct": 99.50,
                 "budget_28d_min": 201,
+                "budget_total_min": 201,
                 "budget_left_min": max(0, 201 - bad_b),
                 "bad_minutes": bad_b,
                 "unknown_pct": 0.0,

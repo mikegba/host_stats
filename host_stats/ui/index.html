@@ -682,6 +682,43 @@
             </div>
           </div>
         `;
+      } else if (activeModule === "slo" && d.slo) {
+        const slis = d.slo.slis || [];
+        pop.innerHTML = `
+          <div class="p-4 border-b border-slate-800 flex items-center justify-between ${th.pill}">
+            <div>
+              <div class="text-base font-bold">Customer-Centric SLI &amp; Good-Minute SLO Matrix (Lens A &amp; Lens B)</div>
+              <div class="text-xs font-mono text-slate-400">Measure: % of judged minutes where expectations were met for the entire 60s minute</div>
+            </div>
+            <span class="px-2.5 py-1 rounded-lg text-xs font-mono font-bold border ${th.badge}">28d = 40,320m</span>
+          </div>
+          <div class="p-4 space-y-2.5 text-xs max-h-[520px] overflow-y-auto">
+            ${slis.map(s => {
+              const cls = s.good
+                ? "border-slate-800 glass-panel text-slate-200"
+                : "border-rose-500/60 bg-rose-500/15 text-rose-200";
+              const lensBadge = (s.lens === "Availability" || s.lens === "A")
+                ? "bg-sky-500/15 text-sky-300 border-sky-500/30"
+                : "bg-purple-500/15 text-purple-300 border-purple-500/30";
+              return `
+                <div class="p-3 rounded-xl border ${cls} space-y-1">
+                  <div class="flex flex-wrap items-center justify-between gap-2 font-mono">
+                    <div class="flex items-center gap-2">
+                      <span class="font-bold text-sky-400">${s.id}</span>
+                      <span class="font-semibold">${s.name}</span>
+                      <span class="px-2 py-0.5 rounded text-[11px] border ${lensBadge}">Lens: ${s.lens}</span>
+                    </div>
+                    <span class="font-bold ${s.good ? 'text-emerald-400' : 'text-rose-400'}">
+                      ${s.good ? 'GOOD MINUTE (PASS)' : 'BAD MINUTE (BREACH)'} • Obj: ${s.objective_pct}% (${s.budget_28d_min}m/28d)
+                    </span>
+                  </div>
+                  <div class="font-mono text-[11px] text-slate-400">Rule: ${s.metric}</div>
+                  <div class="text-slate-300">${s.detail}</div>
+                </div>
+              `;
+            }).join("")}
+          </div>
+        `;
       } else {
         // PSI or PMIE module
         const rows = [
@@ -715,43 +752,6 @@
                     <div class="h-full ${col} transition-all duration-300" style="width:${Math.min(100, v[0])}%"></div>
                   </div>
                   <div class="text-slate-400">${desc}</div>
-                </div>
-              `;
-            }).join("")}
-          </div>
-        `;
-      } else if (activeModule === "slo" && d.slo) {
-        const slis = d.slo.slis || [];
-        pop.innerHTML = `
-          <div class="p-4 border-b border-slate-800 flex items-center justify-between ${th.pill}">
-            <div>
-              <div class="text-base font-bold">Customer-Centric SLI &amp; Good-Minute SLO Matrix (Lens A &amp; Lens B)</div>
-              <div class="text-xs font-mono text-slate-400">Measure: % of judged minutes where expectations were met for the entire 60s minute</div>
-            </div>
-            <span class="px-2.5 py-1 rounded-lg text-xs font-mono font-bold border ${th.badge}">28d = 40,320m</span>
-          </div>
-          <div class="p-4 space-y-2.5 text-xs max-h-[520px] overflow-y-auto">
-            ${slis.map(s => {
-              const cls = s.good
-                ? "border-slate-800 glass-panel text-slate-200"
-                : "border-rose-500/60 bg-rose-500/15 text-rose-200";
-              const lensBadge = s.lens === "Availability"
-                ? "bg-sky-500/15 text-sky-300 border-sky-500/30"
-                : "bg-purple-500/15 text-purple-300 border-purple-500/30";
-              return `
-                <div class="p-3 rounded-xl border ${cls} space-y-1">
-                  <div class="flex flex-wrap items-center justify-between gap-2 font-mono">
-                    <div class="flex items-center gap-2">
-                      <span class="font-bold text-sky-400">${s.id}</span>
-                      <span class="font-semibold">${s.name}</span>
-                      <span class="px-2 py-0.5 rounded text-[11px] border ${lensBadge}">Lens: ${s.lens}</span>
-                    </div>
-                    <span class="font-bold ${s.good ? 'text-emerald-400' : 'text-rose-400'}">
-                      ${s.good ? 'GOOD MINUTE (PASS)' : 'BAD MINUTE (BREACH)'} • Obj: ${s.objective_pct}% (${s.budget_28d_min}m/28d)
-                    </span>
-                  </div>
-                  <div class="font-mono text-[11px] text-slate-400">Rule: ${s.metric}</div>
-                  <div class="text-slate-300">${s.detail}</div>
                 </div>
               `;
             }).join("")}
