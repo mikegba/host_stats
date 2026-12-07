@@ -51,3 +51,32 @@ python -m host_stats.app
 python -m host_stats.web_server --port 8765
 ```
 Open `http://127.0.0.1:8765` in any browser (or launch as a frameless Edge/Chrome `--app=http://127.0.0.1:8765` window).
+
+---
+
+## 3. Customer-Centric Good-Minute SLOs & Grafana Dashboard
+
+`host_stats` includes a complete **Dashboards-as-Code Grafana Suite** and **Good-Minute SLI/SLO Architecture** built to Lachlan Ness's *"Host and Platform Health Dashboards: Design and Layout Guide"* (Nov 2026) and John O'Shea's operational visibility principles:
+
+- **SLI/SLO & Runbook Design Guide:** [`docs/SLO_AND_DASHBOARD_DESIGN.md`](docs/SLO_AND_DASHBOARD_DESIGN.md)
+- **Import-Ready Grafana Dashboard JSON (41 Panels, 9 Canonical Bands):** [`grafana/pcp_windows_host_and_socket_health_dashboard.json`](grafana/pcp_windows_host_and_socket_health_dashboard.json)
+- **VictoriaMetrics / Prometheus Recording & Multi-Window Burn-Rate Alert Rules:** [`grafana/pcp_windows_slo_recording_and_alert_rules.yml`](grafana/pcp_windows_slo_recording_and_alert_rules.yml)
+- **Dashboard Generator & CI Linter:** [`grafana/generate_dashboard.py`](grafana/generate_dashboard.py)
+
+### Two-Lens Good-Minute SLO Model (`% of Minutes Where Expectations Were Met for the Entire Minute`)
+
+SLO compliance is measured over a rolling 28-day window (`40,320` minutes) as the percentage of judged minutes where **every sample in the 60-second minute** met user expectations:
+
+1. **Lens A — Availability & Resilience Lens (`99.50%` Objective = `201` Bad Minutes / 28d):**
+   - **Telemetry Service Availability (`SLI-A1..A3`, `99.90%` / `40m`):** Pipeline liveness (`pmcd.agent.status == 0`), freshness (`age <= 30s`, preventing stale green tiles), and low overhead (`<2%` host CPU, `<256 MiB` RSS).
+   - **Windows Host & Socket Platform Availability (`SLI-A4..A7`, `99.50%` / `201m`):** Freedom from CPU/IRQ/DPC stalls (`PSI-01`, `PSI-04`), Memory Commit/PTE/Pool exhaustion (`MEM-02`, `PSI-02`), Storage I/O stalls & volume exhaustion (`PSI-03`, `DSK-01`), and TCP retransmission/RTT/backoff anomalies (`NET-03`, `SCK-01..04`).
+2. **Lens B — Functional / Intent / Value Lens (`99.50%` Composite / `99.90%` Coverage):**
+   - **Complete 6-Domain Coverage (`SLI-B1`):** All 6 telemetry domains (CPU/DPC/Freq/Timer, Memory/Commit/Page Lists, PSI, Disk/Volumes, Network/Per-Socket TCP, and Process/SCM/Handles) delivered every minute with zero blind spots.
+   - **Same-Minute Culprit Attribution (`SLI-B2`):** Every resource stall or socket anomaly is attributed within the same minute to its owning `PID`, `process_name`, `cgroup`/service tag, and `windows.pmie` rule.
+   - **Dual-Privilege & RFC 4898 ESTATS Contract (`SLI-B3`):** Zero-error unprivileged baseline in non-admin mode (`pmda.elevated == 0`) and $\ge 99\%$ RFC 4898 TCP ESTATS (`round_trip.rtt`, `cwnd`, `rto`) coverage on external `ESTAB` sockets when elevated (`pmda.elevated == 1`).
+
+### Regenerating & Linting the Grafana Dashboard
+
+```powershell
+python grafana/generate_dashboard.py
+```

@@ -46,6 +46,11 @@
       </div>
     </div>
 
+    <!-- BAND 1: Good-Minute SLO Compliance Strip (Availability Lens A + Functional Intent Lens B) -->
+    <div id="slo-band" class="grid grid-cols-1 md:grid-cols-2 gap-3">
+      <!-- Populated dynamically -->
+    </div>
+
     <!-- TIER 1: The Menu-Bar Micro-Widget Pill (exelban/stats visual spirit + PSI Impact Color Theming) -->
     <div class="flex flex-col items-center">
       <div class="text-xs text-slate-400 mb-2 flex flex-wrap items-center justify-center gap-2">
@@ -54,7 +59,7 @@
         <span>Hover over any metric to inspect its canonical PCP name, PMID, units &amp; <code class="font-mono text-sky-400">-T</code> help text</span>
       </div>
 
-      <div id="pill-bar" class="w-full max-w-5xl glass-card border-2 rounded-2xl p-2 shadow-2xl grid grid-cols-2 sm:grid-cols-6 gap-2">
+      <div id="pill-bar" class="w-full max-w-5xl glass-card border-2 rounded-2xl p-2 shadow-2xl grid grid-cols-2 sm:grid-cols-7 gap-2">
         <!-- Populated dynamically -->
       </div>
     </div>
@@ -149,6 +154,14 @@
           c.pmie_rules.forEach(r => {
             if (r.id === "PSI-03") { r.fired = true; r.value = "10s=46.2%, 1m=43.1%"; }
           });
+          if (c.slo) {
+            c.slo.lens_a.cur_minute_good = false;
+            c.slo.lens_a.compliance_pct = 98.36;
+            c.slo.lens_a.budget_left_min = 197;
+            c.slo.lens_a.bad_minutes = 4;
+            c.slo.lens_a.minute_bars = [...c.slo.lens_a.minute_bars.slice(0, -2), 0, 0];
+            c.slo.slis.forEach(s => { if (s.id === "SLI-A6") { s.good = false; s.detail = "I/O PSI 46.2% (>40% threshold breached)"; } });
+          }
           return c;
         }
       },
@@ -167,6 +180,14 @@
             if (r.id === "PSI-02") { r.fired = true; r.value = "full=16.8%, some=54.8%"; }
             if (r.id === "MEM-01" || r.id === "MEM-02") { r.fired = true; }
           });
+          if (c.slo) {
+            c.slo.lens_a.cur_minute_good = false;
+            c.slo.lens_a.compliance_pct = 96.72;
+            c.slo.lens_a.budget_left_min = 195;
+            c.slo.lens_a.bad_minutes = 6;
+            c.slo.lens_a.minute_bars = [...c.slo.lens_a.minute_bars.slice(0, -3), 0, 0, 0];
+            c.slo.slis.forEach(s => { if (s.id === "SLI-A5") { s.good = false; s.detail = "Commit 95.2% (>=92%), Mem Full PSI 24.6% (>10%)"; } });
+          }
           return c;
         }
       },
@@ -185,6 +206,14 @@
           c.pmie_rules.forEach(r => {
             if (r.id === "PSI-01" || r.id === "PSI-04" || r.id === "CPU-02") { r.fired = true; }
           });
+          if (c.slo) {
+            c.slo.lens_a.cur_minute_good = false;
+            c.slo.lens_a.compliance_pct = 98.36;
+            c.slo.lens_a.budget_left_min = 198;
+            c.slo.lens_a.bad_minutes = 3;
+            c.slo.lens_a.minute_bars = [...c.slo.lens_a.minute_bars.slice(0, -2), 0, 0];
+            c.slo.slis.forEach(s => { if (s.id === "SLI-A4") { s.good = false; s.detail = "CPU PSI 42.0% (>25%), IRQ Full PSI 26.2% (>15%)"; } });
+          }
           return c;
         }
       }
@@ -354,8 +383,65 @@
           ),
           val: `${firedRules.length} Alert${firedRules.length === 1 ? "" : "s"}`,
           right: `<span class="w-2.5 h-2.5 rounded-full ${firedRules.length > 0 ? "bg-rose-400 animate-ping" : "bg-emerald-400"}"></span>`
+        },
+        {
+          id: "slo",
+          title: "SLO %",
+          metric: "kernel.all.pressure.cpu.some.avg",
+          th: themeClasses(
+            d.slo && (!d.slo.lens_a.cur_minute_good || !d.slo.lens_b.cur_minute_good)
+              ? { level: "impact" }
+              : { level: "nominal" }
+          ),
+          val: d.slo ? `${Math.min(d.slo.lens_a.compliance_pct, d.slo.lens_b.compliance_pct).toFixed(1)}%` : "100%",
+          right: `<span class="text-xs font-mono ${d.slo && d.slo.lens_a.cur_minute_good && d.slo.lens_b.cur_minute_good ? "text-emerald-400" : "text-rose-400"}">${d.slo && d.slo.lens_a.cur_minute_good && d.slo.lens_b.cur_minute_good ? "GOOD" : "BURN"}</span>`
         }
       ];
+
+      // Band 1: SLO Compliance Strip (% of Good Minutes across Lens A & Lens B)
+      if (d.slo) {
+        const renderLensCard = (lens, key) => {
+          const met = lens.compliance_pct >= lens.objective_pct && lens.cur_minute_good;
+          const borderCls = met ? "border-emerald-500/30 bg-[#101823]" : "border-rose-500/60 bg-rose-500/10";
+          const badgeCls = lens.cur_minute_good
+            ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+            : "bg-rose-500/20 text-rose-300 border-rose-500/50";
+          const barsHtml = (lens.minute_bars || []).map(b =>
+            `<div class="h-3.5 flex-1 rounded-xs ${b ? 'bg-emerald-400/80' : 'bg-rose-500'}" title="${b ? 'Good Minute (100% expectations met)' : 'Bad Minute (Expectation breached)'}"></div>`
+          ).join("");
+          return `
+            <div onclick="selectModule('slo')" class="glass-card border ${borderCls} rounded-2xl p-3.5 cursor-pointer hover:border-sky-400/60 transition space-y-2 shadow-lg">
+              <div class="flex items-center justify-between gap-2">
+                <div>
+                  <div class="text-xs font-bold uppercase tracking-wider text-sky-400">${lens.name}</div>
+                  <div class="text-xs text-slate-400">${lens.subtitle}</div>
+                </div>
+                <span class="px-2 py-0.5 rounded text-xs font-mono font-bold border ${badgeCls}">
+                  ${lens.cur_minute_good ? "MINUTE: GOOD" : "MINUTE: BAD (BURNING)"}
+                </span>
+              </div>
+              <div class="flex flex-wrap items-baseline justify-between gap-2 pt-0.5 font-mono">
+                <div>
+                  <span class="text-xl font-bold ${met ? 'text-emerald-400' : 'text-rose-400'}">${lens.compliance_pct.toFixed(2)}%</span>
+                  <span class="text-xs text-slate-400 ml-1">good mins (Target ≥ ${lens.objective_pct.toFixed(2)}%)</span>
+                </div>
+                <div class="text-xs text-slate-300">
+                  Budget Left: <strong class="${lens.budget_left_min < 40 ? 'text-rose-400' : 'text-emerald-400'}">${lens.budget_left_min}m</strong> / ${lens.budget_28d_min}m (28d) · Unknown: ${lens.unknown_pct.toFixed(1)}%
+                </div>
+              </div>
+              <div class="space-y-1">
+                <div class="flex justify-between text-[11px] font-mono text-slate-400">
+                  <span>Last 30 Judged Minutes (Green = Entire Minute Met Expectations)</span>
+                  <span>Bad Mins: ${lens.bad_minutes}m</span>
+                </div>
+                <div class="flex items-center gap-0.5">${barsHtml}</div>
+              </div>
+            </div>
+          `;
+        };
+        document.getElementById("slo-band").innerHTML =
+          renderLensCard(d.slo.lens_a, "a") + renderLensCard(d.slo.lens_b, "b");
+      }
 
       document.getElementById("pill-bar").innerHTML = pillMods.map(m => {
         const ring = m.id === activeModule ? "ring-2 ring-sky-400" : "";
@@ -625,6 +711,43 @@
                     <div class="h-full ${col} transition-all duration-300" style="width:${Math.min(100, v[0])}%"></div>
                   </div>
                   <div class="text-slate-400">${desc}</div>
+                </div>
+              `;
+            }).join("")}
+          </div>
+        `;
+      } else if (activeModule === "slo" && d.slo) {
+        const slis = d.slo.slis || [];
+        pop.innerHTML = `
+          <div class="p-4 border-b border-slate-800 flex items-center justify-between ${th.pill}">
+            <div>
+              <div class="text-base font-bold">Customer-Centric SLI &amp; Good-Minute SLO Matrix (Lens A &amp; Lens B)</div>
+              <div class="text-xs font-mono text-slate-400">Measure: % of judged minutes where expectations were met for the entire 60s minute</div>
+            </div>
+            <span class="px-2.5 py-1 rounded-lg text-xs font-mono font-bold border ${th.badge}">28d = 40,320m</span>
+          </div>
+          <div class="p-4 space-y-2.5 text-xs max-h-[520px] overflow-y-auto">
+            ${slis.map(s => {
+              const cls = s.good
+                ? "border-slate-800 glass-panel text-slate-200"
+                : "border-rose-500/60 bg-rose-500/15 text-rose-200";
+              const lensBadge = s.lens === "Availability"
+                ? "bg-sky-500/15 text-sky-300 border-sky-500/30"
+                : "bg-purple-500/15 text-purple-300 border-purple-500/30";
+              return `
+                <div class="p-3 rounded-xl border ${cls} space-y-1">
+                  <div class="flex flex-wrap items-center justify-between gap-2 font-mono">
+                    <div class="flex items-center gap-2">
+                      <span class="font-bold text-sky-400">${s.id}</span>
+                      <span class="font-semibold">${s.name}</span>
+                      <span class="px-2 py-0.5 rounded text-[11px] border ${lensBadge}">Lens: ${s.lens}</span>
+                    </div>
+                    <span class="font-bold ${s.good ? 'text-emerald-400' : 'text-rose-400'}">
+                      ${s.good ? 'GOOD MINUTE (PASS)' : 'BAD MINUTE (BREACH)'} • Obj: ${s.objective_pct}% (${s.budget_28d_min}m/28d)
+                    </span>
+                  </div>
+                  <div class="font-mono text-[11px] text-slate-400">Rule: ${s.metric}</div>
+                  <div class="text-slate-300">${s.detail}</div>
                 </div>
               `;
             }).join("")}

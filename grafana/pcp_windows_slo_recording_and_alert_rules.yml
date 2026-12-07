@@ -1,0 +1,539 @@
+# =============================================================================
+# PCP Windows Host & Per-Socket Observability — SLI/SLO Recording & Burn-Rate Rules
+# Compatible with VictoriaMetrics (vmalert) and Prometheus (promtool check rules)
+#
+# Implements the "% of Good Minutes" SLO Architecture from:
+# "Host and Platform Health Dashboards: Design and Layout Guide" (Lachlan Ness)
+#
+# Two-Lens SLI/SLO Taxonomy:
+#   - Lens A (Availability & Resilience Lens):
+#       Is the observability service and the underlying Windows host/network
+#       platform available, fresh, low-overhead, and responsive without severe
+#       resource stalls or hard-limit exhaustion?
+#   - Lens B (Functional / Intent / Value Lens):
+#       Did the system fulfill the functional criteria it was built to deliver:
+#       (B1) Complete 6-domain telemetry coverage with zero blind spots,
+#       (B2) Same-minute culprit attribution (PID, process, socket, pmie rule),
+#       (B3) Dual-privilege graceful operation & RFC 4898 TCP ESTATS fidelity?
+# =============================================================================
+
+groups:
+  # ---------------------------------------------------------------------------
+  # Group 1: Per-Minute SLI Classification (1m Evaluation Interval)
+  # Each SLI emits mutually exclusive {good_min, bad_min, unknown_min} in {0, 1}
+  # ---------------------------------------------------------------------------
+  - name: pcp_windows_sli_minute_classification
+    interval: 1m
+    rules:
+      # =======================================================================
+      # LENS A: AVAILABILITY & RESILIENCE SLIs
+      # =======================================================================
+
+      # SLI-A1: Telemetry Pipeline Liveness & Agent Attachment (Target: 99.9%)
+      - record: sli:pcp_win_avail_pipeline:good_min
+        labels:
+          sli_id: "SLI-A1"
+          lens: "availability"
+          service: "pcp-windows-observability"
+        expr: |
+          (
+            (min_over_time(up{job=~"pcp-pmproxy|host_stats"}[1m]) == 1)
+            and on(host) (max_over_time(pmcd_agent_status{instance=~"windows|sockets"}[1m]) == 0)
+            and on(host) (increase(pmcd_pdu_out_error[1m]) == 0)
+          ) * 1 or vector(0)
+
+      - record: sli:pcp_win_avail_pipeline:unknown_min
+        labels:
+          sli_id: "SLI-A1"
+          lens: "availability"
+          service: "pcp-windows-observability"
+        expr: |
+          (max_over_time(pcp_host_planned_maintenance[1m]) == 1) * 1 or vector(0)
+
+      - record: sli:pcp_win_avail_pipeline:bad_min
+        labels:
+          sli_id: "SLI-A1"
+          lens: "availability"
+          service: "pcp-windows-observability"
+        expr: |
+          clamp_min(1 - sli:pcp_win_avail_pipeline:good_min - sli:pcp_win_avail_pipeline:unknown_min, 0)
+
+      # SLI-A2: Telemetry Freshness & Rule Evaluation Cadence (No Stale Green Tiles)
+      - record: sli:pcp_win_avail_freshness:good_min
+        labels:
+          sli_id: "SLI-A2"
+          lens: "availability"
+          service: "pcp-windows-observability"
+        expr: |
+          (
+            ((time() - timestamp(kernel_all_uptime)) <= 30)
+            and on(host) (rate(pmcd_pmie_eval_actual[1m]) >= 0.95 * pmcd_pmie_eval_expected)
+            and on(host) (increase(pmcd_pmie_eval_unknown[1m]) == 0)
+          ) * 1 or vector(0)
+
+      - record: sli:pcp_win_avail_freshness:unknown_min
+        labels:
+          sli_id: "SLI-A2"
+          lens: "availability"
+          service: "pcp-windows-observability"
+        expr: |
+          sli:pcp_win_avail_pipeline:unknown_min
+
+      - record: sli:pcp_win_avail_freshness:bad_min
+        labels:
+          sli_id: "SLI-A2"
+          lens: "availability"
+          service: "pcp-windows-observability"
+        expr: |
+          clamp_min(1 - sli:pcp_win_avail_freshness:good_min - sli:pcp_win_avail_freshness:unknown_min, 0)
+
+      # SLI-A3: Observability Resource Overhead & Non-Intrusiveness (<2% CPU, <256MB RSS)
+      - record: sli:pcp_win_avail_overhead:good_min
+        labels:
+          sli_id: "SLI-A3"
+          lens: "availability"
+          service: "pcp-windows-observability"
+        expr: |
+          (
+            (max_over_time(pmcd_cputime_per_pdu_in[1m]) < 500)
+            and on(host) (
+              sum by(host) (rate(process_psinfo_cpu_time{instance=~"pmcd.*|pmie.*|pmlogger.*|pmproxy.*|python.*host_stats.*"}[1m]))
+              / on(host) hinv_ncpu < 0.02
+            )
+            and on(host) (
+              sum by(host) (process_memory_rss{instance=~"pmcd.*|pmie.*|pmlogger.*|pmproxy.*"}) < 268435456
+            )
+          ) * 1 or vector(0)
+
+      - record: sli:pcp_win_avail_overhead:unknown_min
+        labels:
+          sli_id: "SLI-A3"
+          lens: "availability"
+          service: "pcp-windows-observability"
+        expr: |
+          (sli:pcp_win_avail_pipeline:good_min == 0) * 1 or vector(0)
+
+      - record: sli:pcp_win_avail_overhead:bad_min
+        labels:
+          sli_id: "SLI-A3"
+          lens: "availability"
+          service: "pcp-windows-observability"
+        expr: |
+          clamp_min(1 - sli:pcp_win_avail_overhead:good_min - sli:pcp_win_avail_overhead:unknown_min, 0)
+
+      # SLI-A4: Host Compute & Scheduling Responsiveness (CPU & IRQ/DPC Stall Freedom)
+      - record: sli:pcp_win_avail_compute:good_min
+        labels:
+          sli_id: "SLI-A4"
+          lens: "availability"
+          service: "windows-host-platform"
+        expr: |
+          (
+            (100 * rate(kernel_all_pressure_cpu_some_total[1m]) <= 25.0)
+            and on(host) (100 * rate(kernel_all_pressure_irq_full_total[1m]) <= 15.0)
+            and on(host) (max by(host) (rate(kernel_percpu_cpu_intr[1m]) + rate(kernel_percpu_cpu_dpc[1m])) <= 0.40)
+            and on(host) (min by(host) (kernel_percpu_cpu_throttle_pct) >= 75.0 or max by(host) (kernel_all_cpu_util_total) <= 50.0)
+          ) * 1 or vector(0)
+
+      - record: sli:pcp_win_avail_compute:unknown_min
+        labels:
+          sli_id: "SLI-A4"
+          lens: "availability"
+          service: "windows-host-platform"
+        expr: |
+          (count_over_time(kernel_all_pressure_cpu_some_total[1m]) < 3) * 1 or vector(0)
+
+      - record: sli:pcp_win_avail_compute:bad_min
+        labels:
+          sli_id: "SLI-A4"
+          lens: "availability"
+          service: "windows-host-platform"
+        expr: |
+          clamp_min(1 - sli:pcp_win_avail_compute:good_min - sli:pcp_win_avail_compute:unknown_min, 0)
+
+      # SLI-A5: Host Memory & Executive Resource Headroom (Zero Commit/PTE/Pool Exhaustion)
+      - record: sli:pcp_win_avail_memory:good_min
+        labels:
+          sli_id: "SLI-A5"
+          lens: "availability"
+          service: "windows-host-platform"
+        expr: |
+          (
+            (max_over_time(mem_util_commit_pct[1m]) < 92.0)
+            and on(host) (max_over_time(mem_windows_low_memory_notification[1m]) == 0)
+            and on(host) (100 * rate(kernel_all_pressure_memory_full_total[1m]) <= 10.0)
+            and on(host) (min_over_time(mem_system_free_ptes[1m]) > 5000 or max_over_time(mem_system_free_ptes[1m]) == 0)
+            and on(host) (max_over_time(mem_pool_non_paged_bytes[1m]) < 0.15 * (mem_physmem * 1024))
+            and on(host) (max_over_time(kernel_windows_objects_handles[1m]) < 250000)
+          ) * 1 or vector(0)
+
+      - record: sli:pcp_win_avail_memory:unknown_min
+        labels:
+          sli_id: "SLI-A5"
+          lens: "availability"
+          service: "windows-host-platform"
+        expr: |
+          (count_over_time(mem_util_commit_pct[1m]) < 3) * 1 or vector(0)
+
+      - record: sli:pcp_win_avail_memory:bad_min
+        labels:
+          sli_id: "SLI-A5"
+          lens: "availability"
+          service: "windows-host-platform"
+        expr: |
+          clamp_min(1 - sli:pcp_win_avail_memory:good_min - sli:pcp_win_avail_memory:unknown_min, 0)
+
+      # SLI-A6: Storage I/O Responsiveness & Volume Capacity Headroom
+      - record: sli:pcp_win_avail_storage:good_min
+        labels:
+          sli_id: "SLI-A6"
+          lens: "availability"
+          service: "windows-host-platform"
+        expr: |
+          (
+            (100 * rate(kernel_all_pressure_io_some_total[1m]) <= 40.0)
+            and on(host) (100 * rate(kernel_all_pressure_io_full_total[1m]) <= 20.0)
+            and on(host) (max by(host) (max_over_time(disk_dev_queue_len[1m])) <= 4)
+            and on(host) (max by(host) (max_over_time(filesys_full{readonly="0"}[1m])) < 90.0)
+          ) * 1 or vector(0)
+
+      - record: sli:pcp_win_avail_storage:unknown_min
+        labels:
+          sli_id: "SLI-A6"
+          lens: "availability"
+          service: "windows-host-platform"
+        expr: |
+          (count_over_time(kernel_all_pressure_io_some_total[1m]) < 3) * 1 or vector(0)
+
+      - record: sli:pcp_win_avail_storage:bad_min
+        labels:
+          sli_id: "SLI-A6"
+          lens: "availability"
+          service: "windows-host-platform"
+        expr: |
+          clamp_min(1 - sli:pcp_win_avail_storage:good_min - sli:pcp_win_avail_storage:unknown_min, 0)
+
+      # SLI-A7: Network & Per-Socket Transport Resilience
+      - record: sli:pcp_win_avail_network:good_min
+        labels:
+          sli_id: "SLI-A7"
+          lens: "availability"
+          service: "windows-socket-platform"
+        expr: |
+          (
+            (min by(host) (network_interface_up) == 1)
+            and on(host) (
+              max by(host) (
+                rate(network_interface_in_errors[1m]) + rate(network_interface_out_errors[1m]) +
+                rate(network_interface_in_drops[1m]) + rate(network_interface_out_drops[1m])
+              ) <= 5
+            )
+            and on(host) (
+              (rate(network_tcp_retranssegs[1m]) / clamp_min(rate(network_tcp_outsegs[1m]), 1) <= 0.05)
+              or (rate(network_tcp_outsegs[1m]) <= 50)
+            )
+            and on(host) (max by(host) (network_persocket_round_trip_rtt{state="ESTAB"}) <= 250.0)
+            and on(host) (max by(host) (network_persocket_backoff{state="ESTAB"}) < 3)
+            and on(host) (max by(host) (network_persocket_sendq{state="ESTAB"}) <= 1048576)
+            and on(host) (count by(host) (network_persocket_state == 5 or network_persocket_state == 8) >= 1)
+          ) * 1 or vector(0)
+
+      - record: sli:pcp_win_avail_network:unknown_min
+        labels:
+          sli_id: "SLI-A7"
+          lens: "availability"
+          service: "windows-socket-platform"
+        expr: |
+          (
+            (count_over_time(network_tcp_outsegs[1m]) < 3)
+            or (count by(host) (network_persocket_state{state="ESTAB"}) == 0 and rate(network_tcp_totalsegs[1m]) < 10)
+          ) * 1 or vector(0)
+
+      - record: sli:pcp_win_avail_network:bad_min
+        labels:
+          sli_id: "SLI-A7"
+          lens: "availability"
+          service: "windows-socket-platform"
+        expr: |
+          clamp_min(1 - sli:pcp_win_avail_network:good_min - sli:pcp_win_avail_network:unknown_min, 0)
+
+      # =======================================================================
+      # LENS B: FUNCTIONAL / INTENT / VALUE SLIs ("INTENT LENS")
+      # =======================================================================
+
+      # SLI-B1: Complete 6-Domain Cross-Subsystem Signal Coverage (Zero Blind Spots)
+      - record: sli:pcp_win_intent_coverage:good_min
+        labels:
+          sli_id: "SLI-B1"
+          lens: "intent"
+          service: "pcp-windows-observability"
+        expr: |
+          (
+            (count by(host) (kernel_all_cpu_user) >= 1 and count by(host) (kernel_percpu_cpu_freq_mhz) == on(host) hinv_ncpu)
+            and on(host) (count by(host) (mem_util_commit_pct) == 1 and count by(host) (mem_windows_low_memory_notification) == 1)
+            and on(host) (count by(host) (kernel_all_pressure_cpu_some_total) == 1 and count by(host) (kernel_all_pressure_memory_full_total) == 1 and count by(host) (kernel_all_pressure_io_some_total) == 1)
+            and on(host) (count by(host) (filesys_full) >= 1 and count by(host) (disk_all_read_bytes) == 1)
+            and on(host) (count by(host) (network_tcp_outsegs) == 1 and count by(host) (network_persocket_state) >= 1)
+            and on(host) (count by(host) (process_psinfo_pid) >= 5 and count by(host) (kernel_windows_objects_handles) == 1)
+          ) * 1 or vector(0)
+
+      - record: sli:pcp_win_intent_coverage:unknown_min
+        labels:
+          sli_id: "SLI-B1"
+          lens: "intent"
+          service: "pcp-windows-observability"
+        expr: |
+          sli:pcp_win_avail_pipeline:unknown_min
+
+      - record: sli:pcp_win_intent_coverage:bad_min
+        labels:
+          sli_id: "SLI-B1"
+          lens: "intent"
+          service: "pcp-windows-observability"
+        expr: |
+          clamp_min(1 - sli:pcp_win_intent_coverage:good_min - sli:pcp_win_intent_coverage:unknown_min, 0)
+
+      # SLI-B2: Same-Minute Actionable Culprit Attribution & Diagnostic Fidelity
+      - record: sli:pcp_win_intent_attribution:good_min
+        labels:
+          sli_id: "SLI-B2"
+          lens: "intent"
+          service: "pcp-windows-observability"
+        expr: |
+          (
+            (max by(host) (rate(process_psinfo_cpu_time[1m])) > 0)
+            and on(host) (max by(host) (process_memory_private) > 0)
+            and on(host) (count by(host) (network_persocket_pid{state=~"ESTAB|CLOSE-WAIT"} == 0) == 0)
+            and on(host) (pmcd_pmie_numrules >= 32)
+            and on(host) ((time() - timestamp(pmcd_pmie_eval_actual)) <= 30)
+          ) * 1 or vector(0)
+
+      - record: sli:pcp_win_intent_attribution:unknown_min
+        labels:
+          sli_id: "SLI-B2"
+          lens: "intent"
+          service: "pcp-windows-observability"
+        expr: |
+          sli:pcp_win_avail_pipeline:unknown_min
+
+      - record: sli:pcp_win_intent_attribution:bad_min
+        labels:
+          sli_id: "SLI-B2"
+          lens: "intent"
+          service: "pcp-windows-observability"
+        expr: |
+          clamp_min(1 - sli:pcp_win_intent_attribution:good_min - sli:pcp_win_intent_attribution:unknown_min, 0)
+
+      # SLI-B3: Dual-Privilege Contract & RFC 4898 TCP ESTATS Fidelity
+      - record: sli:pcp_win_intent_estats:good_min
+        labels:
+          sli_id: "SLI-B3"
+          lens: "intent"
+          service: "pcp-windows-observability"
+        expr: |
+          (
+            (pmda_elevated == 0 and sli:pcp_win_intent_coverage:good_min == 1 and increase(pmcd_pdu_out_error[1m]) == 0)
+            or
+            (
+              pmda_elevated == 1
+              and sli:pcp_win_intent_coverage:good_min == 1
+              and (
+                count by(host) (network_persocket_round_trip_rtt{state="ESTAB", dst!~"127\\..*|::1.*"} > 0)
+                / clamp_min(count by(host) (network_persocket_state{state="ESTAB", dst!~"127\\..*|::1.*"}), 1) >= 0.99
+              )
+            )
+          ) * 1 or vector(0)
+
+      - record: sli:pcp_win_intent_estats:unknown_min
+        labels:
+          sli_id: "SLI-B3"
+          lens: "intent"
+          service: "pcp-windows-observability"
+        expr: |
+          (
+            sli:pcp_win_avail_pipeline:unknown_min == 1
+            or (pmda_elevated == 1 and count by(host) (network_persocket_state{state="ESTAB", dst!~"127\\..*|::1.*"}) == 0)
+          ) * 1 or vector(0)
+
+      - record: sli:pcp_win_intent_estats:bad_min
+        labels:
+          sli_id: "SLI-B3"
+          lens: "intent"
+          service: "pcp-windows-observability"
+        expr: |
+          clamp_min(1 - sli:pcp_win_intent_estats:good_min - sli:pcp_win_intent_estats:unknown_min, 0)
+
+      # =======================================================================
+      # COMPOSITE LENS A & LENS B MINUTE STATES (For Band 1 Summary Series)
+      # =======================================================================
+      - record: slo:pcp_win_lens_a_availability:good_min
+        labels:
+          slo_id: "SLO-A-COMPOSITE"
+          lens: "availability"
+        expr: |
+          (
+            sli:pcp_win_avail_pipeline:good_min == 1
+            and on(host) sli:pcp_win_avail_freshness:good_min == 1
+            and on(host) sli:pcp_win_avail_overhead:good_min == 1
+            and on(host) sli:pcp_win_avail_compute:good_min == 1
+            and on(host) sli:pcp_win_avail_memory:good_min == 1
+            and on(host) sli:pcp_win_avail_storage:good_min == 1
+            and on(host) (sli:pcp_win_avail_network:good_min == 1 or sli:pcp_win_avail_network:unknown_min == 1)
+          ) * 1 or vector(0)
+
+      - record: slo:pcp_win_lens_a_availability:unknown_min
+        labels:
+          slo_id: "SLO-A-COMPOSITE"
+          lens: "availability"
+        expr: |
+          sli:pcp_win_avail_pipeline:unknown_min
+
+      - record: slo:pcp_win_lens_a_availability:bad_min
+        labels:
+          slo_id: "SLO-A-COMPOSITE"
+          lens: "availability"
+        expr: |
+          clamp_min(1 - slo:pcp_win_lens_a_availability:good_min - slo:pcp_win_lens_a_availability:unknown_min, 0)
+
+      - record: slo:pcp_win_lens_b_intent:good_min
+        labels:
+          slo_id: "SLO-B-INTENT"
+          lens: "intent"
+        expr: |
+          (
+            sli:pcp_win_intent_coverage:good_min == 1
+            and on(host) sli:pcp_win_intent_attribution:good_min == 1
+            and on(host) (sli:pcp_win_intent_estats:good_min == 1 or sli:pcp_win_intent_estats:unknown_min == 1)
+          ) * 1 or vector(0)
+
+      - record: slo:pcp_win_lens_b_intent:unknown_min
+        labels:
+          slo_id: "SLO-B-INTENT"
+          lens: "intent"
+        expr: |
+          sli:pcp_win_intent_coverage:unknown_min
+
+      - record: slo:pcp_win_lens_b_intent:bad_min
+        labels:
+          slo_id: "SLO-B-INTENT"
+          lens: "intent"
+        expr: |
+          clamp_min(1 - slo:pcp_win_lens_b_intent:good_min - slo:pcp_win_lens_b_intent:unknown_min, 0)
+
+  # ---------------------------------------------------------------------------
+  # Group 2: Pre-Computed 5m Bad-Minute Bars & 28-Day Rolling SLO Compliance
+  # Evaluated every 5m so Band 1 never scans 40,320 raw points at render time
+  # ---------------------------------------------------------------------------
+  - name: pcp_windows_slo_rolling_windows
+    interval: 5m
+    rules:
+      # 5-minute bad-minute counts (0..5 integer bars for Band 1 Panel 1.3)
+      - record: slo:pcp_win_lens_a_availability:bad_min_5m
+        expr: sum_over_time(slo:pcp_win_lens_a_availability:bad_min[5m])
+
+      - record: slo:pcp_win_lens_b_intent:bad_min_5m
+        expr: sum_over_time(slo:pcp_win_lens_b_intent:bad_min[5m])
+
+      # Rolling 28-day compliance (% of judged minutes that were good)
+      - record: slo:pcp_win_lens_a_availability:compliance_28d_pct
+        expr: |
+          100 * sum_over_time(slo:pcp_win_lens_a_availability:good_min[28d])
+          / clamp_min(
+              sum_over_time(slo:pcp_win_lens_a_availability:good_min[28d]) +
+              sum_over_time(slo:pcp_win_lens_a_availability:bad_min[28d]),
+              1
+            )
+
+      - record: slo:pcp_win_lens_b_intent:compliance_28d_pct
+        expr: |
+          100 * sum_over_time(slo:pcp_win_lens_b_intent:good_min[28d])
+          / clamp_min(
+              sum_over_time(slo:pcp_win_lens_b_intent:good_min[28d]) +
+              sum_over_time(slo:pcp_win_lens_b_intent:bad_min[28d]),
+              1
+            )
+
+      # Rolling 28-day error budget remaining in integer minutes (99.5% objective = 201m budget)
+      - record: slo:pcp_win_lens_a_availability:budget_remaining_28d_min
+        expr: 201 - sum_over_time(slo:pcp_win_lens_a_availability:bad_min[28d])
+
+      - record: slo:pcp_win_lens_b_intent:budget_remaining_28d_min
+        expr: 201 - sum_over_time(slo:pcp_win_lens_b_intent:bad_min[28d])
+
+      # Rolling 28-day unknown minute share (% of 40,320m; >5% triggers Low Confidence)
+      - record: slo:pcp_win_lens_a_availability:unknown_share_28d_pct
+        expr: 100 * sum_over_time(slo:pcp_win_lens_a_availability:unknown_min[28d]) / 40320
+
+      - record: slo:pcp_win_lens_b_intent:unknown_share_28d_pct
+        expr: 100 * sum_over_time(slo:pcp_win_lens_b_intent:unknown_min[28d]) / 40320
+
+  # ---------------------------------------------------------------------------
+  # Group 3: Multi-Window SLO Burn-Rate Alerts (Only SLO Burn-Rate Alarms Page)
+  # Expresses Google SRE Workbook multi-window burn rates in integer bad minutes
+  # ---------------------------------------------------------------------------
+  - name: pcp_windows_slo_burn_rate_alerts
+    interval: 1m
+    rules:
+      - alert: PCPWindowsAvailabilitySLOFastBurn
+        expr: |
+          (sum_over_time(slo:pcp_win_lens_a_availability:bad_min[1h]) >= 4)
+          and
+          (sum_over_time(slo:pcp_win_lens_a_availability:bad_min[5m]) >= 1)
+        labels:
+          severity: page
+          burn_tier: fast_burn_14_4x
+          lens: availability
+        annotations:
+          summary: "Fast SLO burn on {{ $labels.host }} (Lens A: Availability & Resilience)"
+          description: "{{ $value }} bad minutes in the last 1h (>=2% of 201m 28d budget) and active in the last 5m."
+          dashboard_url: "http://localhost:3000/d/pcp-win-health-slo?var-host={{ $labels.host }}&from=now-3h&to=now"
+
+      - alert: PCPWindowsIntentSLOFastBurn
+        expr: |
+          (sum_over_time(slo:pcp_win_lens_b_intent:bad_min[1h]) >= 4)
+          and
+          (sum_over_time(slo:pcp_win_lens_b_intent:bad_min[5m]) >= 1)
+        labels:
+          severity: page
+          burn_tier: fast_burn_14_4x
+          lens: intent
+        annotations:
+          summary: "Fast SLO burn on {{ $labels.host }} (Lens B: Functional Intent & Attribution)"
+          description: "Observability functional intent (6-domain coverage, PID/socket attribution, or ESTATS contract) failed for >=4 minutes in the last 1h."
+          dashboard_url: "http://localhost:3000/d/pcp-win-health-slo?var-host={{ $labels.host }}&from=now-3h&to=now"
+
+      - alert: PCPWindowsSLOSlowBurn
+        expr: |
+          (
+            (sum_over_time(slo:pcp_win_lens_a_availability:bad_min[6h]) >= 10)
+            and (sum_over_time(slo:pcp_win_lens_a_availability:bad_min[30m]) >= 1)
+          )
+          or
+          (
+            (sum_over_time(slo:pcp_win_lens_b_intent:bad_min[6h]) >= 10)
+            and (sum_over_time(slo:pcp_win_lens_b_intent:bad_min[30m]) >= 1)
+          )
+        labels:
+          severity: page
+          burn_tier: slow_burn_6x
+        annotations:
+          summary: "Slow SLO burn on {{ $labels.host }} (>=5% of 28d error budget consumed in 6h)"
+          dashboard_url: "http://localhost:3000/d/pcp-win-health-slo?var-host={{ $labels.host }}&from=now-6h&to=now"
+
+      - alert: PCPWindowsSLOBudgetDrift
+        expr: |
+          (
+            (sum_over_time(slo:pcp_win_lens_a_availability:bad_min[3d]) >= 20)
+            and (sum_over_time(slo:pcp_win_lens_a_availability:bad_min[6h]) >= 1)
+          )
+          or
+          (
+            (sum_over_time(slo:pcp_win_lens_b_intent:bad_min[3d]) >= 20)
+            and (sum_over_time(slo:pcp_win_lens_b_intent:bad_min[6h]) >= 1)
+          )
+        labels:
+          severity: ticket
+          burn_tier: budget_drift
+        annotations:
+          summary: "SLO budget drift on {{ $labels.host }} (>=10% of 28d error budget consumed in 3d)"
+          dashboard_url: "http://localhost:3000/d/pcp-win-health-slo?var-host={{ $labels.host }}&from=now-3d&to=now"
