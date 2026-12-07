@@ -73,7 +73,7 @@ python -m host_stats.app
 `host_stats` includes a complete **Dashboards-as-Code Grafana Suite** and **Good-Minute SLI/SLO Architecture** built to Lachlan Ness's *"Host and Platform Health Dashboards: Design and Layout Guide"* (Nov 2026) and John O'Shea's operational visibility principles:
 
 - **SLI/SLO & Runbook Design Guide:** [`docs/SLO_AND_DASHBOARD_DESIGN.md`](docs/SLO_AND_DASHBOARD_DESIGN.md)
-- **Narrative Discussion — Uplifted PCP + `host_stats` vs. Default Splunk Observability Cloud:** [`docs/PCP_VS_SPLUNK_OC_DISCUSSION.md`](docs/PCP_VS_SPLUNK_OC_DISCUSSION.md)
+- **Narrative Discussion — Uplifted PCP + `host_stats` vs. Default Splunk Observability Cloud:** [`docs/PCP_VS_SPLUNK_OC_DISCUSSION.md`](docs/PCP_VS_SPLUNK_OC_DISCUSSION.md) *(and MS Word [`docs/PCP_VS_SPLUNK_OC_DISCUSSION.docx`](docs/PCP_VS_SPLUNK_OC_DISCUSSION.docx))*
 - **Import-Ready Grafana Dashboard JSON (41 Panels, 9 Canonical Bands):** [`grafana/pcp_windows_host_and_socket_health_dashboard.json`](grafana/pcp_windows_host_and_socket_health_dashboard.json)
 - **VictoriaMetrics / Prometheus Recording & Multi-Window Burn-Rate Alert Rules:** [`grafana/pcp_windows_slo_recording_and_alert_rules.yml`](grafana/pcp_windows_slo_recording_and_alert_rules.yml)
 - **Dashboard Generator & CI Linter:** [`grafana/generate_dashboard.py`](grafana/generate_dashboard.py)
