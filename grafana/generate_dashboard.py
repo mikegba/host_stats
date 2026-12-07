@@ -879,23 +879,23 @@ def build_dashboard() -> Dict[str, Any]:
     panels.append(
         _timeseries_panel(
             panel_id=21,
-            title="4B.4 Are CPUs thermally/power throttled below nominal MHz, or is the timer tick tightened?",
+            title="4B.4 Are CPUs thermally or power throttled below nominal MHz? (P50 vs P1/Min Core Frequency %)",
             subtitle_and_desc=(
-                "Subtitle: Minimum per-core clock frequency as % of Max MHz (CallNtPowerInformation) | Bad direction: lower (<85% Watch, <75% Critical under load, Rule CPU-06).\n"
-                "PCP Metrics: kernel.percpu.cpu.throttle_pct, kernel.windows.timer.current_ms (Rule WIN-TIMER)"
+                "Subtitle: P50 (median) and P01 (worst/throttled core) clock frequency as % of Max MHz (CallNtPowerInformation, single unit: %) | Bad direction: lower (<85% Watch, <75% Critical under load, Rule CPU-06).\n"
+                "PCP Metrics: kernel.percpu.cpu.throttle_pct, kernel.percpu.cpu.freq_mhz"
             ),
             grid_pos={"h": 7, "w": 6, "x": 18, "y": 29},
             targets=[
                 {
                     "datasource": _ds(),
-                    "expr": "min by(host) (kernel_percpu_cpu_throttle_pct{host=~\"$host\"})",
-                    "legendFormat": "Min Core Frequency (% of Nominal Max MHz)",
+                    "expr": "quantile by(host) (0.50, kernel_percpu_cpu_throttle_pct{host=~\"$host\"})",
+                    "legendFormat": "P50 Core Frequency (% of Nominal Max MHz)",
                     "refId": "A",
                 },
                 {
                     "datasource": _ds(),
-                    "expr": "kernel_windows_timer_current_ms{host=~\"$host\"}",
-                    "legendFormat": "Kernel Timer Tick Interval (ms, default 15.625ms)",
+                    "expr": "quantile by(host) (0.01, kernel_percpu_cpu_throttle_pct{host=~\"$host\"})",
+                    "legendFormat": "P01 Worst/Throttled Core Frequency (% of Nominal Max MHz)",
                     "refId": "B",
                 },
             ],
@@ -910,23 +910,35 @@ def build_dashboard() -> Dict[str, Any]:
 
     # =========================================================================
     # BAND 4C: STORAGE IMPACT ROW (y=36, h=7) — Canonical Order #3: Storage
-    # Separate graphs for Read and Write Latency (labelled "mean" per Guide F10)
+    # Separate graphs for Read and Write Latency (P50 + P99 + labelled mean)
     # =========================================================================
     panels.append(
         _timeseries_panel(
             panel_id=22,
-            title="4C.1 How long do disk reads wait (mean)? (Per-Device Read Latency Mean in ms)",
+            title="4C.1 How long do disk reads wait? (Read Latency: P50, P99 & Device Mean in ms)",
             subtitle_and_desc=(
-                "Subtitle: Counter-derived per-interval mean read latency per physical disk (explicitly labelled 'mean' per Guide p.5) | Bad direction: higher (Warning >=15ms, Critical >=35ms).\n"
+                "Subtitle: Separate Read mode — P50 (median) and P99 (tail) read latency alongside counter-derived per-device mean (explicitly labelled 'mean' per Guide p.5) | Bad direction: higher (Warning >=15ms, Critical >=35ms).\n"
                 "PCP Metrics: disk.dev.read_time, disk.dev.read, disk.dev.average.read_time"
             ),
             grid_pos={"h": 7, "w": 6, "x": 0, "y": 36},
             targets=[
                 {
                     "datasource": _ds(),
-                    "expr": "rate(disk_dev_read_time{host=~\"$host\"}[$__rate_interval]) / clamp_min(rate(disk_dev_read{host=~\"$host\"}[$__rate_interval]), 1)",
-                    "legendFormat": "Disk {{instance}} Read Latency (mean ms)",
+                    "expr": "quantile by(host) (0.50, rate(disk_dev_read_time{host=~\"$host\"}[$__rate_interval]) / clamp_min(rate(disk_dev_read{host=~\"$host\"}[$__rate_interval]), 1))",
+                    "legendFormat": "Read Latency P50 (Median ms)",
                     "refId": "A",
+                },
+                {
+                    "datasource": _ds(),
+                    "expr": "quantile by(host) (0.99, rate(disk_dev_read_time{host=~\"$host\"}[$__rate_interval]) / clamp_min(rate(disk_dev_read{host=~\"$host\"}[$__rate_interval]), 1))",
+                    "legendFormat": "Read Latency P99 (Tail ms)",
+                    "refId": "B",
+                },
+                {
+                    "datasource": _ds(),
+                    "expr": "rate(disk_dev_read_time{host=~\"$host\"}[$__rate_interval]) / clamp_min(rate(disk_dev_read{host=~\"$host\"}[$__rate_interval]), 1)",
+                    "legendFormat": "Disk {{instance}} Read Await (counter mean ms)",
+                    "refId": "C",
                 },
             ],
             unit="ms",
@@ -941,18 +953,30 @@ def build_dashboard() -> Dict[str, Any]:
     panels.append(
         _timeseries_panel(
             panel_id=23,
-            title="4C.2 How long do disk writes wait (mean)? (Per-Device Write Latency Mean in ms)",
+            title="4C.2 How long do disk writes wait? (Write Latency: P50, P99 & Device Mean in ms)",
             subtitle_and_desc=(
-                "Subtitle: Counter-derived per-interval mean write latency per physical disk (explicitly labelled 'mean' per Guide p.5) | Bad direction: higher (Warning >=15ms, Critical >=35ms).\n"
+                "Subtitle: Separate Write mode — P50 (median) and P99 (tail) write latency alongside counter-derived per-device mean (explicitly labelled 'mean' per Guide p.5) | Bad direction: higher (Warning >=15ms, Critical >=35ms).\n"
                 "PCP Metrics: disk.dev.write_time, disk.dev.write, disk.dev.average.write_time"
             ),
             grid_pos={"h": 7, "w": 6, "x": 6, "y": 36},
             targets=[
                 {
                     "datasource": _ds(),
-                    "expr": "rate(disk_dev_write_time{host=~\"$host\"}[$__rate_interval]) / clamp_min(rate(disk_dev_write{host=~\"$host\"}[$__rate_interval]), 1)",
-                    "legendFormat": "Disk {{instance}} Write Latency (mean ms)",
+                    "expr": "quantile by(host) (0.50, rate(disk_dev_write_time{host=~\"$host\"}[$__rate_interval]) / clamp_min(rate(disk_dev_write{host=~\"$host\"}[$__rate_interval]), 1))",
+                    "legendFormat": "Write Latency P50 (Median ms)",
                     "refId": "A",
+                },
+                {
+                    "datasource": _ds(),
+                    "expr": "quantile by(host) (0.99, rate(disk_dev_write_time{host=~\"$host\"}[$__rate_interval]) / clamp_min(rate(disk_dev_write{host=~\"$host\"}[$__rate_interval]), 1))",
+                    "legendFormat": "Write Latency P99 (Tail ms)",
+                    "refId": "B",
+                },
+                {
+                    "datasource": _ds(),
+                    "expr": "rate(disk_dev_write_time{host=~\"$host\"}[$__rate_interval]) / clamp_min(rate(disk_dev_write{host=~\"$host\"}[$__rate_interval]), 1)",
+                    "legendFormat": "Disk {{instance}} Write Await (counter mean ms)",
+                    "refId": "C",
                 },
             ],
             unit="ms",
@@ -1125,38 +1149,37 @@ def build_dashboard() -> Dict[str, Any]:
     panels.append(
         _timeseries_panel(
             panel_id=29,
-            title="4D.4 Are NICs dropping packets or are sockets stalled in Send-Q Backlog?",
+            title="4D.4 Are sockets stalled in Send-Q or Recv-Q Buffer Backlog? (P50 & P99 Socket Backlog in KiB)",
             subtitle_and_desc=(
-                "Subtitle: Inbound + outbound NIC packet discards/errors per sec (NET-01) and max per-socket Send-Q backlog in MiB (SCK-02) | Bad direction: higher (>5 drops/s or >1 MiB Send-Q).\n"
-                "PCP Metrics: network.interface.{in,out}.{drops,errors}, network.persocket.sendq"
+                "Subtitle: P50 (median) and P99 (tail) per-socket Send-Q and Recv-Q buffer backlog in KiB (single unit: KiB, Rule SCK-02) | Bad direction: higher (Warning >=256 KiB, Critical >=1024 KiB).\n"
+                "PCP Metrics: network.persocket.sendq, network.persocket.recvq"
             ),
             grid_pos={"h": 7, "w": 6, "x": 18, "y": 43},
             targets=[
                 {
                     "datasource": _ds(),
-                    "expr": (
-                        "sum by(host) ("
-                        "rate(network_interface_in_drops{host=~\"$host\"}[$__rate_interval]) + "
-                        "rate(network_interface_out_drops{host=~\"$host\"}[$__rate_interval]) + "
-                        "rate(network_interface_in_errors{host=~\"$host\"}[$__rate_interval]) + "
-                        "rate(network_interface_out_errors{host=~\"$host\"}[$__rate_interval])"
-                        ")"
-                    ),
-                    "legendFormat": "NIC Packet Drops + Errors / sec (NET-01)",
+                    "expr": "quantile by(host) (0.50, network_persocket_sendq{host=~\"$host\"}) / 1024",
+                    "legendFormat": "P50 Socket Send-Q Backlog (KiB)",
                     "refId": "A",
                 },
                 {
                     "datasource": _ds(),
-                    "expr": "max by(host) (network_persocket_sendq{host=~\"$host\"}) / 1048576",
-                    "legendFormat": "Max Per-Socket Send-Q Backlog (MiB, SCK-02)",
+                    "expr": "quantile by(host) (0.99, network_persocket_sendq{host=~\"$host\"}) / 1024",
+                    "legendFormat": "P99 Socket Send-Q Backlog (KiB, SCK-02)",
                     "refId": "B",
                 },
+                {
+                    "datasource": _ds(),
+                    "expr": "quantile by(host) (0.99, network_persocket_recvq{host=~\"$host\"}) / 1024",
+                    "legendFormat": "P99 Socket Recv-Q Backlog (KiB)",
+                    "refId": "C",
+                },
             ],
-            unit="short",
+            unit="kbytes",
             y_min=0.0,
-            y_max=15.0,
-            warn_threshold=1.0,
-            crit_threshold=5.0,
+            y_max=1536.0,
+            warn_threshold=256.0,
+            crit_threshold=1024.0,
             runbook_anchor="row-4d-network-and-socket-impact",
         )
     )

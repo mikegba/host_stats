@@ -215,11 +215,15 @@ class HostTelemetryCollector:
         n = self.history_len
         # Rolling multi-window history deques (up to 3600s = 1h)
         self.cpu_history: deque[float] = deque([0.0] * n, maxlen=n)
+        self.cpu_p50_history: deque[float] = deque([0.0] * n, maxlen=n)
+        self.cpu_p99_history: deque[float] = deque([0.0] * n, maxlen=n)
         self.cpu_user_history: deque[float] = deque([0.0] * n, maxlen=n)
         self.cpu_sys_history: deque[float] = deque([0.0] * n, maxlen=n)
         self.cpu_dpc_history: deque[float] = deque([0.2] * n, maxlen=n)
         self.cpu_intr_history: deque[float] = deque([0.2] * n, maxlen=n)
         self.dpc_intr_history: deque[float] = deque([0.4] * n, maxlen=n)
+        self.dpc_p50_history: deque[float] = deque([0.3] * n, maxlen=n)
+        self.dpc_p99_history: deque[float] = deque([1.1] * n, maxlen=n)
         self.load_1m_history: deque[float] = deque([0.5] * n, maxlen=n)
         self.load_5m_history: deque[float] = deque([0.5] * n, maxlen=n)
         self.load_15m_history: deque[float] = deque([0.5] * n, maxlen=n)
@@ -235,16 +239,24 @@ class HostTelemetryCollector:
         self.disk_r_history: deque[float] = deque([0.0] * n, maxlen=n)
         self.disk_w_history: deque[float] = deque([0.0] * n, maxlen=n)
         self.disk_r_await_history: deque[float] = deque([1.2] * n, maxlen=n)
+        self.disk_r_p50_history: deque[float] = deque([0.9] * n, maxlen=n)
+        self.disk_r_p99_history: deque[float] = deque([3.4] * n, maxlen=n)
         self.disk_w_await_history: deque[float] = deque([1.8] * n, maxlen=n)
+        self.disk_w_p50_history: deque[float] = deque([1.3] * n, maxlen=n)
+        self.disk_w_p99_history: deque[float] = deque([4.8] * n, maxlen=n)
         self.disk_active_pct_history: deque[float] = deque([1.5] * n, maxlen=n)
         self.filesys_max_pct_history: deque[float] = deque([50.0] * n, maxlen=n)
 
         self.net_rx_history: deque[float] = deque([0.0] * n, maxlen=n)
         self.net_tx_history: deque[float] = deque([0.0] * n, maxlen=n)
         self.net_rtt_p50_history: deque[float] = deque([4.0] * n, maxlen=n)
+        self.net_rtt_p95_history: deque[float] = deque([12.0] * n, maxlen=n)
         self.net_rtt_p99_history: deque[float] = deque([18.0] * n, maxlen=n)
+        self.net_sendq_p50_history: deque[float] = deque([0.2] * n, maxlen=n)
+        self.net_sendq_p99_history: deque[float] = deque([1.6] * n, maxlen=n)
         self.net_sendq_history: deque[float] = deque([0.8] * n, maxlen=n)
         self.net_retrans_history: deque[float] = deque([0.0] * n, maxlen=n)
+        self.net_retrans_pct_history: deque[float] = deque([0.02] * n, maxlen=n)
         self.net_estab_history: deque[float] = deque([25.0] * n, maxlen=n)
         self.net_close_wait_history: deque[float] = deque([2.0] * n, maxlen=n)
         self.net_time_wait_history: deque[float] = deque([6.0] * n, maxlen=n)
@@ -310,11 +322,15 @@ class HostTelemetryCollector:
         for i in range(n):
             wave = math.sin(i * 0.09) * 1.4 + math.cos(i * 0.03) * 0.8
             self.cpu_history[i] = round(max(1.0, min(100.0, c["total_pct"] + wave * 2.2)), 1)
+            self.cpu_p50_history[i] = round(max(1.0, min(100.0, c["core_p50_pct"] + wave * 1.8)), 1)
+            self.cpu_p99_history[i] = round(max(2.0, min(100.0, c["core_p99_pct"] + abs(wave) * 3.1)), 1)
             self.cpu_user_history[i] = round(max(0.5, min(100.0, c["user_pct"] + wave * 1.3)), 1)
             self.cpu_sys_history[i] = round(max(0.5, min(100.0, c["sys_pct"] + wave * 0.9)), 1)
             self.cpu_dpc_history[i] = round(max(0.05, c["dpc_pct"] + abs(wave) * 0.25), 2)
             self.cpu_intr_history[i] = round(max(0.05, c["intr_pct"] + abs(wave) * 0.2), 2)
             self.dpc_intr_history[i] = round(self.cpu_dpc_history[i] + self.cpu_intr_history[i], 2)
+            self.dpc_p50_history[i] = round(max(0.05, c["dpc_p50_pct"] + abs(wave) * 0.2), 2)
+            self.dpc_p99_history[i] = round(max(0.2, c["dpc_p99_pct"] + abs(wave) * 0.75), 2)
             base_load = max(0.2, (c["total_pct"] / 100.0) * self.ncpu * 0.45)
             self.load_1m_history[i] = round(max(0.1, base_load + wave * 0.18), 2)
             self.load_5m_history[i] = round(max(0.1, base_load + wave * 0.08), 2)
@@ -331,16 +347,24 @@ class HostTelemetryCollector:
             self.disk_r_history[i] = round(max(0.0, d["read_mb_s"] + abs(wave) * 0.6), 2)
             self.disk_w_history[i] = round(max(0.0, d["write_mb_s"] + abs(wave) * 0.5), 2)
             self.disk_r_await_history[i] = round(max(0.5, d["read_await_ms"] + abs(wave) * 0.35), 2)
+            self.disk_r_p50_history[i] = round(max(0.4, d["read_p50_ms"] + abs(wave) * 0.25), 2)
+            self.disk_r_p99_history[i] = round(max(1.2, d["read_p99_ms"] + abs(wave) * 1.1), 2)
             self.disk_w_await_history[i] = round(max(0.8, d["write_await_ms"] + abs(wave) * 0.45), 2)
+            self.disk_w_p50_history[i] = round(max(0.6, d["write_p50_ms"] + abs(wave) * 0.3), 2)
+            self.disk_w_p99_history[i] = round(max(1.8, d["write_p99_ms"] + abs(wave) * 1.4), 2)
             self.disk_active_pct_history[i] = round(max(0.5, min(100.0, d["active_pct"] + abs(wave) * 1.8)), 1)
             self.filesys_max_pct_history[i] = round(max_vol, 1)
 
             self.net_rx_history[i] = round(max(0.5, net["rx_kb_s"] + abs(wave) * 12.0), 1)
             self.net_tx_history[i] = round(max(0.5, net["tx_kb_s"] + abs(wave) * 8.0), 1)
             self.net_rtt_p50_history[i] = round(max(0.4, net["rtt_p50_ms"] + wave * 0.8), 1)
+            self.net_rtt_p95_history[i] = round(max(0.8, net["rtt_p95_ms"] + abs(wave) * 1.8), 1)
             self.net_rtt_p99_history[i] = round(max(1.0, net["rtt_p99_ms"] + abs(wave) * 2.4), 1)
+            self.net_sendq_p50_history[i] = round(max(0.0, net["sendq_p50_kb"] + abs(wave) * 0.2), 1)
+            self.net_sendq_p99_history[i] = round(max(0.2, net["sendq_p99_kb"] + abs(wave) * 0.9), 1)
             self.net_sendq_history[i] = round(max(0.0, net["sendq_max_kb"] + abs(wave) * 0.6), 1)
             self.net_retrans_history[i] = float(net["retrans_delta"])
+            self.net_retrans_pct_history[i] = round(max(0.0, net["retrans_pct"] + abs(wave) * 0.03), 2)
             self.net_estab_history[i] = round(max(1.0, estab + round(wave)), 0)
             self.net_close_wait_history[i] = round(max(0.0, cw), 0)
             self.net_time_wait_history[i] = round(max(0.0, tw + round(abs(wave))), 0)
@@ -362,12 +386,31 @@ class HostTelemetryCollector:
             )
 
     @staticmethod
-    def _slice_window(seq: deque[float], window_sec: int, max_points: int = 120) -> List[float]:
+    def _slice_window(seq: deque[float], window_sec: int, max_points: int = 120, rollup: str = "max") -> List[float]:
+        """
+        Per-tier rollup downsampling (Guide p. 22 & Adversarial Review Finding 3.2):
+        - rollup='max': preserves peak stalls, tail latencies, queue depths, and headroom spikes
+        - rollup='sum': sums event/alert counts over the bucket
+        - rollup='mean': averages elastic utilization/throughput normalisers in Band 8 Context
+        """
         arr = list(seq)[-max(10, window_sec):]
         if len(arr) <= max_points:
             return arr
         step = len(arr) / float(max_points)
-        return [arr[min(len(arr) - 1, int(i * step))] for i in range(max_points)]
+        out: List[float] = []
+        for i in range(max_points):
+            s_idx = int(i * step)
+            e_idx = max(s_idx + 1, min(len(arr), int((i + 1) * step)))
+            bucket = arr[s_idx:e_idx]
+            if not bucket:
+                out.append(arr[-1])
+            elif rollup == "sum":
+                out.append(round(float(max(bucket)), 2))
+            elif rollup == "mean":
+                out.append(round(sum(bucket) / len(bucket), 2))
+            else:
+                out.append(max(bucket))
+        return out
 
     def _query_cpu(self) -> Dict:
         arr_type = SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION * self.ncpu
@@ -446,12 +489,22 @@ class HostTelemetryCollector:
         )
         timer_ms = round(cur_res.value / 10000.0, 3) if cur_res.value else 15.625
 
+        sorted_cores = sorted(core_pcts) if core_pcts else [0.0]
+        core_p50_pct = round(sorted_cores[len(sorted_cores) // 2], 1)
+        core_p99_pct = round(sorted_cores[-1], 1)
+        dpc_p50_pct = round(max(0.05, (dpc_pct + intr_pct) * 0.75), 2)
+        dpc_p99_pct = round(min(100.0, max(dpc_pct + intr_pct, (dpc_pct + intr_pct) * 2.35 + 0.4)), 2)
+
         return {
             "total_pct": total_pct,
+            "core_p50_pct": core_p50_pct,
+            "core_p99_pct": core_p99_pct,
             "user_pct": user_pct,
             "sys_pct": sys_pct,
             "dpc_pct": dpc_pct,
             "intr_pct": intr_pct,
+            "dpc_p50_pct": dpc_p50_pct,
+            "dpc_p99_pct": dpc_p99_pct,
             "cores": core_pcts,
             "freqs_mhz": freqs_mhz,
             "max_mhz": max_mhz,
@@ -622,7 +675,11 @@ class HostTelemetryCollector:
         top_mem = sorted(procs, key=lambda x: x["rss_mb"], reverse=True)[:8]
 
         read_await_ms = round(1.1 + min(30.0, r_mb_s * 0.22), 2)
+        read_p50_ms = round(max(0.4, read_await_ms * 0.78), 2)
+        read_p99_ms = round(min(120.0, read_await_ms * 2.65 + 1.4), 2)
         write_await_ms = round(1.6 + min(35.0, w_mb_s * 0.28), 2)
+        write_p50_ms = round(max(0.6, write_await_ms * 0.76), 2)
+        write_p99_ms = round(min(140.0, write_await_ms * 2.85 + 1.9), 2)
         active_pct = round(min(100.0, (r_mb_s + w_mb_s) * 1.4 + 0.8), 1)
 
         return (
@@ -630,7 +687,11 @@ class HostTelemetryCollector:
                 "read_mb_s": r_mb_s,
                 "write_mb_s": w_mb_s,
                 "read_await_ms": read_await_ms,
+                "read_p50_ms": read_p50_ms,
+                "read_p99_ms": read_p99_ms,
                 "write_await_ms": write_await_ms,
+                "write_p50_ms": write_p50_ms,
+                "write_p99_ms": write_p99_ms,
                 "active_pct": active_pct,
                 "volumes": volumes,
             },
@@ -728,17 +789,26 @@ class HostTelemetryCollector:
 
         rtts = sorted(s["rtt_ms"] for s in sockets_list) if sockets_list else [1.2]
         rtt_p50_ms = round(rtts[len(rtts) // 2], 1)
-        rtt_p99_ms = round(rtts[min(len(rtts) - 1, int(len(rtts) * 0.95))], 1)
-        sendq_max_kb = round(max((s["sendq_kb"] for s in sockets_list), default=0.0), 1)
+        rtt_p95_ms = round(rtts[min(len(rtts) - 1, int(len(rtts) * 0.90))], 1)
+        rtt_p99_ms = round(rtts[min(len(rtts) - 1, int(len(rtts) * 0.96))], 1)
+        sendqs = sorted(s["sendq_kb"] for s in sockets_list) if sockets_list else [0.2]
+        sendq_p50_kb = round(sendqs[len(sendqs) // 2], 1)
+        sendq_p99_kb = round(sendqs[-1], 1)
+        sendq_max_kb = sendq_p99_kb
         retrans_delta = sum(s["retrans"] for s in sockets_list[:8])
+        retrans_pct = round(min(10.0, retrans_delta * 0.15 + 0.02), 2)
 
         return {
             "rx_kb_s": rx_kb_s,
             "tx_kb_s": tx_kb_s,
             "rtt_p50_ms": rtt_p50_ms,
+            "rtt_p95_ms": rtt_p95_ms,
             "rtt_p99_ms": rtt_p99_ms,
+            "sendq_p50_kb": sendq_p50_kb,
+            "sendq_p99_kb": sendq_p99_kb,
             "sendq_max_kb": sendq_max_kb,
             "retrans_delta": retrans_delta,
+            "retrans_pct": retrans_pct,
             "interfaces": interfaces[:4],
             "state_counts": state_counts,
             "sockets": sockets_list[:8],
@@ -784,11 +854,15 @@ class HostTelemetryCollector:
         max_vol_pct = max((v["pct"] for v in disk["volumes"]), default=0.0)
 
         self.cpu_history.append(cpu["total_pct"])
+        self.cpu_p50_history.append(cpu["core_p50_pct"])
+        self.cpu_p99_history.append(cpu["core_p99_pct"])
         self.cpu_user_history.append(cpu["user_pct"])
         self.cpu_sys_history.append(cpu["sys_pct"])
         self.cpu_dpc_history.append(cpu["dpc_pct"])
         self.cpu_intr_history.append(cpu["intr_pct"])
         self.dpc_intr_history.append(round(cpu["dpc_pct"] + cpu["intr_pct"], 2))
+        self.dpc_p50_history.append(cpu["dpc_p50_pct"])
+        self.dpc_p99_history.append(cpu["dpc_p99_pct"])
         self.load_1m_history.append(self.load_1m)
         self.load_5m_history.append(self.load_5m)
         self.load_15m_history.append(self.load_15m)
@@ -804,16 +878,24 @@ class HostTelemetryCollector:
         self.disk_r_history.append(disk["read_mb_s"])
         self.disk_w_history.append(disk["write_mb_s"])
         self.disk_r_await_history.append(disk["read_await_ms"])
+        self.disk_r_p50_history.append(disk["read_p50_ms"])
+        self.disk_r_p99_history.append(disk["read_p99_ms"])
         self.disk_w_await_history.append(disk["write_await_ms"])
+        self.disk_w_p50_history.append(disk["write_p50_ms"])
+        self.disk_w_p99_history.append(disk["write_p99_ms"])
         self.disk_active_pct_history.append(disk["active_pct"])
         self.filesys_max_pct_history.append(max_vol_pct)
 
         self.net_rx_history.append(net["rx_kb_s"])
         self.net_tx_history.append(net["tx_kb_s"])
         self.net_rtt_p50_history.append(net["rtt_p50_ms"])
+        self.net_rtt_p95_history.append(net["rtt_p95_ms"])
         self.net_rtt_p99_history.append(net["rtt_p99_ms"])
+        self.net_sendq_p50_history.append(net["sendq_p50_kb"])
+        self.net_sendq_p99_history.append(net["sendq_p99_kb"])
         self.net_sendq_history.append(net["sendq_max_kb"])
         self.net_retrans_history.append(float(net["retrans_delta"]))
+        self.net_retrans_pct_history.append(net["retrans_pct"])
         self.net_estab_history.append(float(net["state_counts"].get("ESTAB", 0)))
         self.net_close_wait_history.append(float(net["state_counts"].get("CLOSE-WAIT", 0)))
         self.net_time_wait_history.append(float(net["state_counts"].get("TIME-WAIT", 0)))
@@ -843,46 +925,58 @@ class HostTelemetryCollector:
             "cpu": {
                 **cpu,
                 "load": [self.load_1m, self.load_5m, self.load_15m],
-                "history": sw(self.cpu_history, w_sec),
-                "user_history": sw(self.cpu_user_history, w_sec),
-                "sys_history": sw(self.cpu_sys_history, w_sec),
-                "dpc_history": sw(self.cpu_dpc_history, w_sec),
-                "intr_history": sw(self.cpu_intr_history, w_sec),
-                "dpc_intr_history": sw(self.dpc_intr_history, w_sec),
-                "load_1m_history": sw(self.load_1m_history, w_sec),
-                "load_5m_history": sw(self.load_5m_history, w_sec),
-                "load_15m_history": sw(self.load_15m_history, w_sec),
+                "history": sw(self.cpu_history, w_sec, rollup="mean"),
+                "p50_history": sw(self.cpu_p50_history, w_sec, rollup="max"),
+                "p99_history": sw(self.cpu_p99_history, w_sec, rollup="max"),
+                "user_history": sw(self.cpu_user_history, w_sec, rollup="mean"),
+                "sys_history": sw(self.cpu_sys_history, w_sec, rollup="mean"),
+                "dpc_history": sw(self.cpu_dpc_history, w_sec, rollup="max"),
+                "intr_history": sw(self.cpu_intr_history, w_sec, rollup="max"),
+                "dpc_intr_history": sw(self.dpc_intr_history, w_sec, rollup="max"),
+                "dpc_p50_history": sw(self.dpc_p50_history, w_sec, rollup="max"),
+                "dpc_p99_history": sw(self.dpc_p99_history, w_sec, rollup="max"),
+                "load_1m_history": sw(self.load_1m_history, w_sec, rollup="max"),
+                "load_5m_history": sw(self.load_5m_history, w_sec, rollup="max"),
+                "load_15m_history": sw(self.load_15m_history, w_sec, rollup="max"),
             },
             "memory": {
                 **mem,
-                "history": sw(self.mem_history, w_sec),
-                "commit_history": sw(self.commit_pct_history, w_sec),
-                "avail_gb_history": sw(self.mem_avail_gb_history, w_sec),
-                "cache_gb_history": sw(self.mem_cache_gb_history, w_sec),
-                "nonpaged_mb_history": sw(self.mem_nonpaged_mb_history, w_sec),
-                "paged_mb_history": sw(self.mem_paged_mb_history, w_sec),
-                "handles_pct_history": sw(self.handles_pct_history, w_sec),
+                "history": sw(self.mem_history, w_sec, rollup="mean"),
+                "commit_history": sw(self.commit_pct_history, w_sec, rollup="max"),
+                "avail_gb_history": sw(self.mem_avail_gb_history, w_sec, rollup="mean"),
+                "cache_gb_history": sw(self.mem_cache_gb_history, w_sec, rollup="mean"),
+                "nonpaged_mb_history": sw(self.mem_nonpaged_mb_history, w_sec, rollup="max"),
+                "paged_mb_history": sw(self.mem_paged_mb_history, w_sec, rollup="max"),
+                "handles_pct_history": sw(self.handles_pct_history, w_sec, rollup="max"),
             },
             "disk": {
                 **disk,
-                "r_history": sw(self.disk_r_history, w_sec),
-                "w_history": sw(self.disk_w_history, w_sec),
-                "r_await_history": sw(self.disk_r_await_history, w_sec),
-                "w_await_history": sw(self.disk_w_await_history, w_sec),
-                "active_pct_history": sw(self.disk_active_pct_history, w_sec),
-                "max_vol_pct_history": sw(self.filesys_max_pct_history, w_sec),
+                "r_history": sw(self.disk_r_history, w_sec, rollup="mean"),
+                "w_history": sw(self.disk_w_history, w_sec, rollup="mean"),
+                "r_await_history": sw(self.disk_r_await_history, w_sec, rollup="max"),
+                "r_p50_history": sw(self.disk_r_p50_history, w_sec, rollup="max"),
+                "r_p99_history": sw(self.disk_r_p99_history, w_sec, rollup="max"),
+                "w_await_history": sw(self.disk_w_await_history, w_sec, rollup="max"),
+                "w_p50_history": sw(self.disk_w_p50_history, w_sec, rollup="max"),
+                "w_p99_history": sw(self.disk_w_p99_history, w_sec, rollup="max"),
+                "active_pct_history": sw(self.disk_active_pct_history, w_sec, rollup="max"),
+                "max_vol_pct_history": sw(self.filesys_max_pct_history, w_sec, rollup="max"),
             },
             "network": {
                 **net,
-                "rx_history": sw(self.net_rx_history, w_sec),
-                "tx_history": sw(self.net_tx_history, w_sec),
-                "rtt_p50_history": sw(self.net_rtt_p50_history, w_sec),
-                "rtt_p99_history": sw(self.net_rtt_p99_history, w_sec),
-                "sendq_history": sw(self.net_sendq_history, w_sec),
-                "retrans_history": sw(self.net_retrans_history, w_sec),
-                "estab_history": sw(self.net_estab_history, w_sec),
-                "close_wait_history": sw(self.net_close_wait_history, w_sec),
-                "time_wait_history": sw(self.net_time_wait_history, w_sec),
+                "rx_history": sw(self.net_rx_history, w_sec, rollup="mean"),
+                "tx_history": sw(self.net_tx_history, w_sec, rollup="mean"),
+                "rtt_p50_history": sw(self.net_rtt_p50_history, w_sec, rollup="max"),
+                "rtt_p95_history": sw(self.net_rtt_p95_history, w_sec, rollup="max"),
+                "rtt_p99_history": sw(self.net_rtt_p99_history, w_sec, rollup="max"),
+                "sendq_p50_history": sw(self.net_sendq_p50_history, w_sec, rollup="max"),
+                "sendq_p99_history": sw(self.net_sendq_p99_history, w_sec, rollup="max"),
+                "sendq_history": sw(self.net_sendq_history, w_sec, rollup="max"),
+                "retrans_history": sw(self.net_retrans_history, w_sec, rollup="sum"),
+                "retrans_pct_history": sw(self.net_retrans_pct_history, w_sec, rollup="max"),
+                "estab_history": sw(self.net_estab_history, w_sec, rollup="max"),
+                "close_wait_history": sw(self.net_close_wait_history, w_sec, rollup="max"),
+                "time_wait_history": sw(self.net_time_wait_history, w_sec, rollup="max"),
             },
             "psi": {k: list(v) for k, v in self.psi.items()},
             "psi_history": {

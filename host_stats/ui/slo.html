@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>host_stats App 2 — 9-Band Good-Minute SLO &amp; Time-Series Health Dashboard</title>
+  <title>host_stats App 2 — 9-Band Good-Minute SLO &amp; P50/P99 Time-Series Health Dashboard</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <style>
     body {
@@ -50,14 +50,14 @@
   <div class="max-w-7xl mx-auto space-y-4">
 
     <!-- ===================================================================== -->
-    <!-- BAND 0: HEADER (Purpose, Clocks, Update Rate & Time Window Dropdowns) -->
+    <!-- BAND 0: HEADER (Purpose, Clocks, Dropdowns, Glossary Link, Switcher)  -->
     <!-- ===================================================================== -->
     <header id="band-0" class="band-card border rounded-2xl p-4 shadow-xl space-y-3">
       <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/80 pb-3">
         <div class="flex flex-wrap items-center gap-2.5">
           <span id="freshness-dot" class="w-3 h-3 rounded-full bg-emerald-400 animate-pulse"></span>
           <span class="px-2.5 py-0.5 rounded text-xs font-mono font-bold bg-sky-500/15 text-sky-400 border border-sky-500/30">
-            APP 2 • 9-BAND TIME-SERIES SLO &amp; IMPACT HIERARCHY
+            APP 2 • 9-BAND P50/P99 TIME-SERIES &amp; SLO HIERARCHY
           </span>
           <h1 class="text-base sm:text-lg font-bold tracking-tight text-slate-100">
             PCP Windows Host &amp; Per-Socket Health — Good-Minute SLO Dashboard
@@ -99,12 +99,17 @@
       <!-- Purpose, Audience, Question Answered & Live Dual Clocks -->
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-3 text-xs">
         <div class="lg:col-span-7 panel-card border rounded-xl p-3 space-y-1">
-          <div class="flex flex-wrap items-center gap-2">
-            <span class="font-bold uppercase tracking-wider text-slate-400">Purpose &amp; Audience:</span>
-            <span class="text-slate-300 font-medium">On-call engineer, incident commander, platform/service owner</span>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span class="font-bold uppercase tracking-wider text-slate-400">Audience:</span>
+              <span class="text-slate-200 font-medium ml-1">On-call operator, incident commander, platform/service owner</span>
+            </div>
+            <button onclick="document.getElementById('glossary-drawer').open = !document.getElementById('glossary-drawer').open" class="text-sky-400 hover:underline font-mono text-[11px]">
+              📖 Glossary &amp; Design Rules ▾
+            </button>
           </div>
           <p class="text-slate-400 leading-relaxed">
-            <strong class="text-slate-200">Question Answered:</strong> Is this Windows host meeting its <strong class="text-emerald-300">99.5% Good-Minute SLOs</strong> across <span class="text-sky-300">Availability &amp; Resilience (Lens A)</span> and <span class="text-purple-300">Functional Intent &amp; Attribution (Lens B)</span> right now, what is the trajectory of pressure and headroom over time, and which PID or TCP socket is responsible?
+            <strong class="text-slate-200">Question Answered:</strong> Is this Windows host meeting its <strong class="text-emerald-300">99.5% Good-Minute SLOs</strong> across <span class="text-sky-300">Availability &amp; Resilience (Lens A)</span> and <span class="text-purple-300">Functional Intent &amp; Attribution (Lens B)</span> right now, are tail percentiles (<code class="font-mono text-rose-300">P99</code> vs <code class="font-mono text-sky-300">P50</code>) diverging, and which PID or TCP socket is responsible?
           </p>
         </div>
 
@@ -127,10 +132,40 @@
             <span>•</span>
             <span>Window: <strong id="hdr-window-label" class="text-sky-300">Last 1m (60s)</strong></span>
             <span>•</span>
-            <span>PMIE: <strong class="text-emerald-300">12/12 Rules</strong></span>
+            <span>Rollup: <strong class="text-amber-300">Max/P99 (Impact)</strong></span>
           </div>
         </div>
       </div>
+
+      <!-- Interactive Glossary & Design Rules Drawer (Linked from Header per Guide p. 26 & Finding H1) -->
+      <details id="glossary-drawer" class="panel-card border rounded-xl p-3 text-xs">
+        <summary class="cursor-pointer list-none flex items-center justify-between font-mono text-slate-300">
+          <span><strong>📖 Glossary, Severity Vocabulary &amp; Statistical Rules</strong> (John O'Shea's Builders' Library + SRE Additions)</span>
+          <span class="text-sky-400">▼ Click to Expand / Collapse</span>
+        </summary>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-3 pt-3 mt-2 border-t border-slate-800 text-[11px] text-slate-300 leading-relaxed">
+          <div class="space-y-1">
+            <div class="font-bold text-sky-300 font-mono">1. Unified Severity Scale (Finding 1.3 &amp; H1)</div>
+            <div>• <strong class="text-rose-400">CRITICAL (Impaired/Failing):</strong> Active customer/workload stall or hard-limit breach; burns SLO budget.</div>
+            <div>• <strong class="text-amber-400">WARNING (Degraded):</strong> Early contention or approaching hard limit; raises ticket.</div>
+            <div>• <strong class="text-sky-400">WATCH:</strong> Minor queue activity above baseline; no action required.</div>
+            <div>• <strong class="text-emerald-400">OK (Unimpaired):</strong> Zero stalls, all expectations met.</div>
+            <div>• <strong class="text-slate-400">UNKNOWN (Grey):</strong> Telemetry or `pmie` evaluation &gt;30s stale or missing. Never shown as green.</div>
+          </div>
+          <div class="space-y-1">
+            <div class="font-bold text-emerald-300 font-mono">2. Percentiles (P50 + P99), Never Bare Means</div>
+            <div>• <strong>P50 (Median) + P99 (Tail) Together:</strong> Plotted on Disk Read Latency, Disk Write Latency, Per-Socket TCP RTT, Per-Socket Send-Q, and Per-Core CPU/DPC spread. If P99 rises while P50 stays flat, a tail subset of requests/cores is stalling.</div>
+            <div>• <strong>Separate Modes (O'Shea):</strong> Reads and writes get separate latency graphs; one unit per graph.</div>
+            <div>• <strong>Downsampling Rollups (Finding 3.2):</strong> Longer windows (`5m`..`1h`) use `max` rollup for impact/latency/headroom so short spikes are never averaged away.</div>
+          </div>
+          <div class="space-y-1">
+            <div class="font-bold text-purple-300 font-mono">3. Good-Minute SLOs &amp; Fixed Axes</div>
+            <div>• <strong>Good Minute:</strong> 100% of samples in the 60s minute met all Availability (Lens A) and Functional Intent (Lens B) thresholds.</div>
+            <div>• <strong>28-Day Budget:</strong> 99.50% allows `201` bad minutes in `40,320` minutes (recovers as old bad minutes roll past 28d).</div>
+            <div>• <strong>Fixed Y-Axes + Overflow Marker:</strong> Impact graphs use fixed y-axes (`0..25%`, `0..40%`, `0..50%`) with a `▲ OVERFLOW` marker if data exceeds the ceiling.</div>
+          </div>
+        </div>
+      </details>
 
       <!-- Scenario Simulation Controls -->
       <div class="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
@@ -143,7 +178,7 @@
           <button onclick="setSource('stale_unknown')" id="btn-stale_unknown" class="px-2.5 py-1 rounded-lg font-mono border transition"></button>
         </div>
         <div class="text-[11px] font-mono text-slate-400">
-          Time-Series First • Synchronized Time Windows • Dashed Dark-Amber SLO Thresholds • Shaded Breach Regions
+          P50 + P99 Percentiles • Fixed Impact Y-Axes with Overflow Markers • Legends Below Plots
         </div>
       </div>
     </header>
@@ -156,7 +191,7 @@
         <div class="flex items-center gap-2">
           <span class="px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">BAND 1</span>
           <h2 class="text-sm font-bold uppercase tracking-wider text-slate-200">
-            Good-Minute SLO Compliance, Error Budget Trajectory &amp; Burn Rate (Time Series)
+            Good-Minute SLO Compliance, Rolling 28d Error Budget &amp; Bad-Minute Burn Rate
           </h2>
         </div>
         <span class="text-xs font-mono text-slate-400">
@@ -164,18 +199,18 @@
         </span>
       </div>
 
-      <!-- 3 Aligned Time-Series SLO Graphs: 1A (% Compliance), 1B (Remaining Minutes Trajectory), 1C (Burn Rate Trajectory) -->
+      <!-- 3 Aligned Time-Series SLO Graphs: 1A (% Compliance), 1B (Remaining Minutes Trajectory), 1C (Bad Minutes Bars + Burn Rate) -->
       <div class="grid grid-cols-1 lg:grid-cols-3 gap-3.5">
-        <div id="panel-1a" class="panel-card border rounded-xl p-3.5 space-y-2" onmouseenter="inspectMetric('kernel.all.pressure.io.full.avg')"></div>
-        <div id="panel-1b" class="panel-card border rounded-xl p-3.5 space-y-2" onmouseenter="inspectMetric('kernel.all.pressure.memory.full.avg')"></div>
-        <div id="panel-1c" class="panel-card border rounded-xl p-3.5 space-y-2" onmouseenter="inspectMetric('kernel.all.pressure.cpu.some.avg')"></div>
+        <div id="panel-1a" class="panel-card border rounded-xl p-3.5 space-y-1.5" onmouseenter="inspectMetric('kernel.all.pressure.io.full.avg')"></div>
+        <div id="panel-1b" class="panel-card border rounded-xl p-3.5 space-y-1.5" onmouseenter="inspectMetric('kernel.all.pressure.memory.full.avg')"></div>
+        <div id="panel-1c" class="panel-card border rounded-xl p-3.5 space-y-1.5" onmouseenter="inspectMetric('kernel.all.pressure.cpu.some.avg')"></div>
       </div>
 
-      <!-- Compact Collapsible Drawer for Individual SLI Matrix (Prevents Table Overload) -->
+      <!-- Compact Collapsible Drawer for Individual SLI Matrix -->
       <details id="sli-details" class="panel-card border rounded-xl p-3 group">
         <summary class="cursor-pointer list-none flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
           <div class="flex flex-wrap items-center gap-2">
-            <span class="font-bold text-slate-200">1D. Individual SLI Breakdown (SLI-A1..A7 &amp; SLI-B1..B3)</span>
+            <span class="font-bold text-slate-200">1D. Individual SLI Breakdown (SLI-A1..A7 &amp; SLI-B1..B3 — Sorted Worst-First)</span>
             <span id="sli-pill-summary" class="text-[11px] text-emerald-300"></span>
           </div>
           <div class="flex items-center gap-2">
@@ -212,7 +247,7 @@
         <div class="flex items-center gap-2">
           <span class="px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-sky-500/15 text-sky-300 border border-sky-500/30">BAND 2</span>
           <h2 class="text-sm font-bold uppercase tracking-wider text-slate-200">
-            Plain-English Verdict Strip &amp; Automated Cause Hypothesis (&lt; 5-Second Triage)
+            Plain-English Verdict Strip (with Rule ID, Raw Inputs &amp; Eval Timestamp) &amp; Cause Hypothesis
           </h2>
         </div>
         <div class="flex items-center gap-2 text-[11px] font-mono">
@@ -240,26 +275,26 @@
           </h2>
         </div>
         <span class="text-xs font-mono text-slate-400">
-          Fixed Y-Axes • Dashed Dark-Amber Thresholds • Shaded Breach Regions
+          rate(kernel.all.pressure.*.total) • Strictly Fixed Y-Axes with Overflow Markers • Dotted Watch / Dashed Crit Lines
         </span>
       </div>
 
       <div class="grid grid-cols-1 lg:grid-cols-3 gap-3.5">
-        <div id="chart-3a" class="panel-card border rounded-xl p-3.5 space-y-2" onmouseenter="inspectMetric('kernel.all.pressure.memory.full.avg')"></div>
-        <div id="chart-3b" class="panel-card border rounded-xl p-3.5 space-y-2" onmouseenter="inspectMetric('kernel.all.pressure.cpu.some.avg')"></div>
-        <div id="chart-3c" class="panel-card border rounded-xl p-3.5 space-y-2" onmouseenter="inspectMetric('kernel.all.pressure.io.some.avg')"></div>
+        <div id="chart-3a" class="panel-card border rounded-xl p-3.5 space-y-1.5" onmouseenter="inspectMetric('kernel.all.pressure.memory.full.avg')"></div>
+        <div id="chart-3b" class="panel-card border rounded-xl p-3.5 space-y-1.5" onmouseenter="inspectMetric('kernel.all.pressure.cpu.some.avg')"></div>
+        <div id="chart-3c" class="panel-card border rounded-xl p-3.5 space-y-1.5" onmouseenter="inspectMetric('kernel.all.pressure.io.some.avg')"></div>
       </div>
     </section>
 
     <!-- ===================================================================== -->
-    <!-- BAND 4: SUBSYSTEM IMPACT ROWS (12 TIME-SERIES GRAPHS, 3 PER ROW)      -->
+    <!-- BAND 4: SUBSYSTEM IMPACT ROWS (P50 + P99 PERCENTILE TIME SERIES)      -->
     <!-- ===================================================================== -->
     <section id="band-4" class="band-card border rounded-2xl p-4 shadow-xl space-y-3">
       <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
         <div class="flex items-center gap-2">
           <span class="px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-purple-500/15 text-purple-300 border border-purple-500/30">BAND 4</span>
           <h2 class="text-sm font-bold uppercase tracking-wider text-slate-200">
-            Subsystem Impact Time-Series Rows (Memory → CPU/IRQ → Storage → Network • 3 Aligned Time-Series Graphs per Row)
+            Subsystem Impact Rows (Memory → CPU/IRQ → Storage → Network • P50 + P99 Percentiles &amp; Separate Read/Write Modes)
           </h2>
         </div>
         <div class="flex items-center gap-2 text-xs font-mono">
@@ -329,11 +364,10 @@
       </div>
 
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
-        <div id="events-chart-card" class="panel-card border rounded-xl p-3.5 space-y-2" onmouseenter="inspectMetric('kernel.all.pressure.cpu.some.avg')"></div>
-        <div id="psi-peak-chart-card" class="panel-card border rounded-xl p-3.5 space-y-2" onmouseenter="inspectMetric('kernel.all.pressure.io.some.avg')"></div>
+        <div id="events-chart-card" class="panel-card border rounded-xl p-3.5 space-y-1.5" onmouseenter="inspectMetric('kernel.all.pressure.cpu.some.avg')"></div>
+        <div id="psi-peak-chart-card" class="panel-card border rounded-xl p-3.5 space-y-1.5" onmouseenter="inspectMetric('kernel.all.pressure.io.some.avg')"></div>
       </div>
 
-      <!-- Collapsible Rule Catalog so 12 static cards don't clutter Band 7 -->
       <details class="panel-card border rounded-xl p-3">
         <summary class="cursor-pointer list-none flex items-center justify-between text-xs font-mono">
           <span class="font-bold text-slate-300">Inspect All 12 <code class="text-sky-400">windows.pmie</code> Rules &amp; Live Expressions</span>
@@ -409,15 +443,21 @@
           c.disk.read_mb_s = 94.2;
           c.disk.write_mb_s = 68.5;
           c.disk.read_await_ms = 28.4;
+          c.disk.read_p50_ms = 11.2;
+          c.disk.read_p99_ms = 38.6;
           c.disk.write_await_ms = 34.8;
+          c.disk.write_p50_ms = 14.5;
+          c.disk.write_p99_ms = 44.2;
           c.disk.active_pct = 97.4;
           c.psi["io.some"] = [46.2, 43.1, 48.5];
           c.psi["io.full"] = [38.7, 35.4, 41.2];
-          c.psi_history["io.some"] = c.psi_history["io.some"].map((v, i) => i >= tailStart ? 44.5 : v);
-          c.psi_history["io.full"] = c.psi_history["io.full"].map((v, i) => i >= tailStart ? 37.8 : v);
+          c.psi_history["io.some"] = c.psi_history["io.some"].map((v, i) => i >= tailStart ? 46.2 : v);
+          c.psi_history["io.full"] = c.psi_history["io.full"].map((v, i) => i >= tailStart ? 38.7 : v);
           c.psi_history["max_psi"] = c.psi_history["max_psi"].map((v, i) => i >= tailStart ? 46.2 : v);
-          c.disk.r_await_history = c.disk.r_await_history.map((v, i) => i >= tailStart ? 28.4 : v);
-          c.disk.w_await_history = c.disk.w_await_history.map((v, i) => i >= tailStart ? 34.8 : v);
+          c.disk.r_p50_history = c.disk.r_p50_history.map((v, i) => i >= tailStart ? 11.2 : v);
+          c.disk.r_p99_history = c.disk.r_p99_history.map((v, i) => i >= tailStart ? 38.6 : v);
+          c.disk.w_p50_history = c.disk.w_p50_history.map((v, i) => i >= tailStart ? 14.5 : v);
+          c.disk.w_p99_history = c.disk.w_p99_history.map((v, i) => i >= tailStart ? 44.2 : v);
           c.disk.active_pct_history = c.disk.active_pct_history.map((v, i) => i >= tailStart ? 97.4 : v);
           c.pmie_rules.forEach(r => {
             if (r.id === "PSI-03") { r.fired = true; r.value = "10s=46.2%, 1m=43.1%"; }
@@ -437,7 +477,7 @@
               if (s.id === "SLI-A6") {
                 s.good = false;
                 s.compliance_pct = 91.7;
-                s.detail = "I/O PSI some=46.2%, full=38.7% (>40% threshold breached)";
+                s.detail = "I/O PSI some=46.2%, Read P99=38.6ms, Write P99=44.2ms (>25ms breached)";
               }
             });
           }
@@ -455,13 +495,13 @@
           c.memory.avail_gb = 0.45;
           c.memory.commit_history = c.memory.commit_history.map((v, i) => i >= tailStart ? 95.4 : v);
           c.memory.avail_gb_history = c.memory.avail_gb_history.map((v, i) => i >= tailStart ? 0.45 : v);
-          c.psi["memory.some"] = [22.8, 19.4, 14.2];
+          c.psi["memory.some"] = [28.4, 19.4, 14.2];
           c.psi["memory.full"] = [16.4, 12.8, 7.4];
-          c.psi_history["memory.some"] = c.psi_history["memory.some"].map((v, i) => i >= tailStart ? 22.8 : v);
+          c.psi_history["memory.some"] = c.psi_history["memory.some"].map((v, i) => i >= tailStart ? 28.4 : v);
           c.psi_history["memory.full"] = c.psi_history["memory.full"].map((v, i) => i >= tailStart ? 16.4 : v);
-          c.psi_history["max_psi"] = c.psi_history["max_psi"].map((v, i) => i >= tailStart ? 22.8 : v);
+          c.psi_history["max_psi"] = c.psi_history["max_psi"].map((v, i) => i >= tailStart ? 28.4 : v);
           c.pmie_rules.forEach(r => {
-            if (r.id === "PSI-02") { r.fired = true; r.value = "full=16.4%, some=22.8%"; }
+            if (r.id === "PSI-02") { r.fired = true; r.value = "full=16.4%, some=28.4%"; }
             if (r.id === "MEM-01" || r.id === "MEM-02") { r.fired = true; r.value = "commit=95.4%, avail=460MB"; }
           });
           c.events_history = c.events_history.map((v, i) => i >= tailStart ? 2 : v);
@@ -489,9 +529,14 @@
           const tailStart = Math.floor(len * 0.7);
           c.cpu.dpc_pct = 19.4;
           c.cpu.intr_pct = 8.2;
-          c.cpu.dpc_history = c.cpu.dpc_history.map((v, i) => i >= tailStart ? 19.4 : v);
-          c.cpu.intr_history = c.cpu.intr_history.map((v, i) => i >= tailStart ? 8.2 : v);
-          c.cpu.dpc_intr_history = c.cpu.dpc_intr_history.map((v, i) => i >= tailStart ? 27.6 : v);
+          c.cpu.dpc_p50_pct = 6.2;
+          c.cpu.dpc_p99_pct = 34.8;
+          c.cpu.core_p50_pct = 24.0;
+          c.cpu.core_p99_pct = 100.0;
+          c.cpu.dpc_p50_history = c.cpu.dpc_p50_history.map((v, i) => i >= tailStart ? 6.2 : v);
+          c.cpu.dpc_p99_history = c.cpu.dpc_p99_history.map((v, i) => i >= tailStart ? 34.8 : v);
+          c.cpu.p50_history = c.cpu.p50_history.map((v, i) => i >= tailStart ? 24.0 : v);
+          c.cpu.p99_history = c.cpu.p99_history.map((v, i) => i >= tailStart ? 100.0 : v);
           c.psi["cpu.some"] = [34.5, 29.8, 22.1];
           c.psi["irq.full"] = [27.6, 24.2, 18.0];
           c.psi_history["cpu.some"] = c.psi_history["cpu.some"].map((v, i) => i >= tailStart ? 34.5 : v);
@@ -511,7 +556,7 @@
             c.slo.lens_a.budget_history = c.slo.lens_a.budget_history.map((v, i) => i >= tailStart ? 160 : v);
             c.slo.burn_fast_history = c.slo.burn_fast_history.map((v, i) => i >= tailStart ? 16.5 : v);
             c.slo.slis.forEach(s => {
-              if (s.id === "SLI-A4") { s.good = false; s.compliance_pct = 93.3; s.detail = "CPU PSI 34.5%, DPC+ISR 27.6% (>15% ceiling)"; }
+              if (s.id === "SLI-A4") { s.good = false; s.compliance_pct = 93.3; s.detail = "CPU PSI 34.5%, DPC P99=34.8% (>15% ceiling)"; }
             });
           }
           return c;
@@ -604,50 +649,47 @@
       if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
     }
 
-    // Multi-Series Time-Series SVG Builder with Legend, Synchronized Window Labels, Thresholds & Breach Shading
+    // Multi-Series Time-Series SVG Builder:
+    // - Strictly Fixed Y-Axis (fixedY=true) with high-contrast OVERFLOW marker when data exceeds yMax (Finding 3.3 / S6 / F8)
+    // - Distinct threshold line styles: dotted ('2,3') for Watch/Degraded vs long-dashed ('6,3') for Crit/Impaired (Finding H6)
+    // - Optional vertical bar overlay (barsSeries) for Panel 1C Bad Minutes per Window
+    // - Legend rendered BELOW the plot (Guide p. 23)
     function buildThresholdTimeSeriesSVG({
-      seriesList, // [{ name: 'some', data: [...], color: '#38bdf8', fillOpacity: 0.12 }]
+      seriesList,
       yMin = 0,
       yMax = 50,
-      thresholds = [], // [{ value: 10, label: '10% Warn', shadeAbove: true, shadeBelow: false }]
-      height = 118,
+      fixedY = true,
+      thresholds = [],
+      barsSeries = null,
+      height = 116,
       unit = "%"
     }) {
       const w = 360;
       const h = height;
       const padL = 38;
       const padR = 10;
-      const padT = 12;
+      const padT = 13;
       const padB = 18;
       const plotW = w - padL - padR;
       const plotH = h - padT - padB;
       const winMeta = WINDOW_LABELS[selectedWindowSec] || WINDOW_LABELS[60];
 
-      // Auto-expand yMax if data exceeds default yMax and yMin === 0
-      let effectiveMax = yMax;
+      let peakVal = yMin;
       seriesList.forEach(s => {
         if (s.data && s.data.length) {
           const m = Math.max(...s.data);
-          if (m > effectiveMax && yMin === 0) effectiveMax = Math.ceil(m * 1.15);
+          if (m > peakVal) peakVal = m;
         }
       });
+
+      const effectiveMax = (!fixedY && peakVal > yMax && yMin === 0) ? Math.ceil(peakVal * 1.15) : yMax;
+      const hasOverflow = fixedY && peakVal > effectiveMax;
 
       const yToPx = (val) => {
         const clamped = Math.max(yMin, Math.min(effectiveMax, val));
         const ratio = (clamped - yMin) / Math.max(1e-6, effectiveMax - yMin);
         return padT + plotH - ratio * plotH;
       };
-
-      // Optional top legend strip
-      const legendHtml = seriesList.some(s => s.name)
-        ? `<div class="flex flex-wrap items-center gap-3 text-[10px] font-mono text-slate-300 pb-0.5">
-            ${seriesList.filter(s => s.name).map(s => {
-              const lastVal = (s.data && s.data.length) ? s.data[s.data.length - 1] : 0;
-              const fmtVal = typeof lastVal === "number" ? (lastVal % 1 === 0 ? lastVal : lastVal.toFixed(1)) : lastVal;
-              return `<span class="flex items-center gap-1"><span class="w-2.5 h-1.5 rounded-xs inline-block" style="background:${s.color}"></span><span>${s.name}: <strong>${fmtVal}${unit}</strong></span></span>`;
-            }).join("")}
-          </div>`
-        : "";
 
       let svg = `<svg viewBox="0 0 ${w} ${h}" class="w-full h-28 overflow-visible rounded-lg bg-slate-950/85 border border-slate-800/90">`;
 
@@ -658,21 +700,37 @@
         svg += `<text x="${padL - 4}" y="${py + 3}" text-anchor="end" fill="#64748b" font-size="8" font-family="Consolas, monospace">${gv.toFixed(gv % 1 === 0 ? 0 : 1)}${unit}</text>`;
       });
 
-      // Shaded breach regions & dashed dark-amber threshold lines
-      thresholds.forEach(th => {
+      // Shaded breach regions & distinct threshold line styles (Finding H6: dotted Watch vs dashed Crit)
+      thresholds.forEach((th, idx) => {
         if (th.value < yMin || th.value > effectiveMax) return;
         const ty = yToPx(th.value);
         if (th.shadeAbove) {
-          svg += `<rect x="${padL}" y="${padT}" width="${plotW}" height="${Math.max(0, ty - padT)}" fill="rgba(225, 29, 72, 0.09)" />`;
+          svg += `<rect x="${padL}" y="${padT}" width="${plotW}" height="${Math.max(0, ty - padT)}" fill="rgba(225, 29, 72, 0.10)" />`;
         }
         if (th.shadeBelow) {
           svg += `<rect x="${padL}" y="${ty}" width="${plotW}" height="${Math.max(0, padT + plotH - ty)}" fill="rgba(225, 29, 72, 0.11)" />`;
         }
-        svg += `<line x1="${padL}" y1="${ty}" x2="${w - padR}" y2="${ty}" stroke="#d97706" stroke-width="1.3" stroke-dasharray="4,3" />`;
+        const dashStyle = (th.style === "watch" || (!th.shadeAbove && !th.shadeBelow && idx === 0 && thresholds.length > 1))
+          ? "2,3"
+          : "6,3";
+        const strokeCol = dashStyle === "2,3" ? "#f59e0b" : "#d97706";
+        svg += `<line x1="${padL}" y1="${ty}" x2="${w - padR}" y2="${ty}" stroke="${strokeCol}" stroke-width="1.35" stroke-dasharray="${dashStyle}" />`;
         if (th.label) {
           svg += `<text x="${w - padR - 2}" y="${Math.max(padT + 8, ty - 3)}" text-anchor="end" fill="#fbbf24" font-size="8" font-family="Consolas, monospace">${th.label}</text>`;
         }
       });
+
+      // Optional vertical bars (e.g. Bad Minutes per Window in Panel 1C)
+      if (barsSeries && barsSeries.length) {
+        const bw = Math.max(2, (plotW / barsSeries.length) - 1.5);
+        barsSeries.forEach((bv, idx) => {
+          if (bv <= 0) return;
+          const bx = padL + (idx / Math.max(1, barsSeries.length - 1)) * (plotW - bw);
+          const by = yToPx(bv);
+          const bh = Math.max(2, padT + plotH - by);
+          svg += `<rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" fill="rgba(244, 63, 94, 0.38)" />`;
+        });
+      }
 
       // Plot series
       seriesList.forEach(s => {
@@ -690,12 +748,32 @@
         svg += `<polyline fill="none" stroke="${s.color}" stroke-width="1.8" points="${pts.join(" ")}" />`;
       });
 
+      // High-contrast Overflow Marker if fixedY was exceeded (Guide p. 16, p. 22, Finding 3.3)
+      if (hasOverflow) {
+        svg += `<rect x="${padL + 4}" y="${padT + 1}" width="124" height="12" rx="3" fill="#be123c" />`;
+        svg += `<text x="${padL + 8}" y="${padT + 9.5}" fill="#ffffff" font-size="7.5" font-weight="bold" font-family="Consolas, monospace">▲ OVERFLOW (Peak ${peakVal.toFixed(1)}${unit})</text>`;
+      }
+
       // X-axis time labels synchronized to dropdown window
       svg += `<text x="${padL}" y="${h - 4}" fill="#64748b" font-size="8" font-family="Consolas, monospace">${winMeta.left}</text>`;
       svg += `<text x="${padL + plotW / 2}" y="${h - 4}" text-anchor="middle" fill="#64748b" font-size="8" font-family="Consolas, monospace">${winMeta.mid}</text>`;
       svg += `<text x="${w - padR}" y="${h - 4}" text-anchor="end" fill="#94a3b8" font-size="8" font-family="Consolas, monospace">now</text>`;
       svg += `</svg>`;
-      return legendHtml + svg;
+
+      // Legend sits BELOW the plot (Guide p. 23: "Legends sit below the plot")
+      const legendHtml = seriesList.some(s => s.name)
+        ? `<div class="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-slate-300 pt-1">
+            <div class="flex flex-wrap items-center gap-3">
+              ${seriesList.filter(s => s.name).map(s => {
+                const lastVal = (s.data && s.data.length) ? s.data[s.data.length - 1] : 0;
+                const fmtVal = typeof lastVal === "number" ? (lastVal % 1 === 0 ? lastVal : lastVal.toFixed(1)) : lastVal;
+                return `<span class="flex items-center gap-1"><span class="w-2.5 h-1.5 rounded-xs inline-block" style="background:${s.color}"></span><span>${s.name}: <strong>${fmtVal}${unit}</strong></span></span>`;
+              }).join("")}
+            </div>
+          </div>`
+        : "";
+
+      return svg + legendHtml;
     }
 
     function renderAll(d) {
@@ -730,9 +808,15 @@
       const irqFull = d.psi["irq.full"][0];
       const ioSome = d.psi["io.some"][0];
       const ioFull = d.psi["io.full"][0];
-      const dpcIntr = d.cpu.dpc_pct + d.cpu.intr_pct;
-      const rttP99 = d.network.rtt_p99_ms || 0;
+      const dpcP50 = d.cpu.dpc_p50_pct ?? d.cpu.dpc_pct;
+      const dpcP99 = d.cpu.dpc_p99_pct ?? (d.cpu.dpc_pct + d.cpu.intr_pct);
+      const rP50 = d.disk.read_p50_ms ?? d.disk.read_await_ms;
+      const rP99 = d.disk.read_p99_ms ?? d.disk.read_await_ms;
+      const wP50 = d.disk.write_p50_ms ?? d.disk.write_await_ms;
+      const wP99 = d.disk.write_p99_ms ?? d.disk.write_await_ms;
       const rttP50 = d.network.rtt_p50_ms || 0;
+      const rttP95 = d.network.rtt_p95_ms || 0;
+      const rttP99 = d.network.rtt_p99_ms || 0;
       const closeWait = d.network.state_counts["CLOSE-WAIT"] || 0;
 
       function getVerdict(level) {
@@ -746,14 +830,14 @@
       const memLevel = (memFull >= 10 || d.memory.commit_pct >= 92) ? "CRITICAL"
         : (memSome >= 5 || d.memory.commit_pct >= 85) ? "WARNING"
         : (memSome >= 1) ? "WATCH" : "OK";
-      const cpuLevel = (cpuSome >= 25 || dpcIntr >= 15) ? "CRITICAL"
-        : (cpuSome >= 10 || dpcIntr >= 8) ? "WARNING"
+      const cpuLevel = (cpuSome >= 25 || dpcP99 >= 15) ? "CRITICAL"
+        : (cpuSome >= 10 || dpcP99 >= 8) ? "WARNING"
         : (cpuSome >= 5) ? "WATCH" : "OK";
-      const ioLevel = (ioFull >= 25 || ioSome >= 40 || d.disk.read_await_ms >= 25 || d.disk.write_await_ms >= 25) ? "CRITICAL"
-        : (ioSome >= 15 || d.disk.read_await_ms >= 15) ? "WARNING"
+      const ioLevel = (ioFull >= 25 || ioSome >= 40 || rP99 >= 25 || wP99 >= 25) ? "CRITICAL"
+        : (ioSome >= 15 || rP99 >= 15 || wP99 >= 15) ? "WARNING"
         : (ioSome >= 5) ? "WATCH" : "OK";
       const netLevel = (closeWait >= 50 || rttP99 >= 150) ? "CRITICAL"
-        : (rttP99 >= 100 || d.network.retrans_delta > 5) ? "WARNING"
+        : (rttP99 >= 100 || d.network.retrans_pct >= 1.0) ? "WARNING"
         : (rttP99 >= 50) ? "WATCH" : "OK";
 
       const severityOrder = { CRITICAL: 4, WARNING: 3, WATCH: 2, OK: 1, UNKNOWN: 5 };
@@ -769,10 +853,11 @@
 
       document.getElementById("panel-1a").innerHTML = `
         <div class="flex items-center justify-between">
-          <span class="text-xs font-bold text-slate-200">1A. Good-Minute SLO Compliance (%)</span>
-          <span class="text-[11px] font-mono ${la.compliance_pct >= 99.5 ? 'text-emerald-300' : 'text-rose-400'} font-bold">
-            Target ≥ 99.50%
-          </span>
+          <span class="text-xs font-bold text-slate-200">1A. Are we meeting the 28d Good-Minute SLO?</span>
+          <a href="#glossary-drawer" class="text-[10px] font-mono text-sky-400 hover:underline">Runbook ↗</a>
+        </div>
+        <div class="text-[10px] font-mono text-slate-400">
+          Rolling 28d compliance (%) • ▼ Below 99.50% is bad • Fixed floor 98.5..100% (documented exception)
         </div>
         ${buildThresholdTimeSeriesSVG({
           seriesList: [
@@ -781,15 +866,19 @@
           ],
           yMin: 98.5,
           yMax: 100.0,
-          thresholds: [{ value: 99.5, label: "99.50% SLO", shadeBelow: true }],
+          fixedY: true,
+          thresholds: [{ value: 99.5, label: "99.50% Objective", shadeBelow: true }],
           unit: "%"
         })}
       `;
 
       document.getElementById("panel-1b").innerHTML = `
         <div class="flex items-center justify-between">
-          <span class="text-xs font-bold text-slate-200">1B. 28d Error Budget Remaining (Minutes)</span>
-          <span class="text-[11px] font-mono text-slate-400">201m Budget / 28d</span>
+          <span class="text-xs font-bold text-slate-200">1B. How much 28d error budget (minutes) is left?</span>
+          <span class="text-[10px] font-mono text-slate-400">201m / 28d (floored from 201.6m)</span>
+        </div>
+        <div class="text-[10px] font-mono text-slate-400">
+          Remaining budget (min) • ▼ Low is bad (0m exhausted) • Recovers as bad minutes roll past 28d
         </div>
         ${buildThresholdTimeSeriesSVG({
           seriesList: [
@@ -798,30 +887,40 @@
           ],
           yMin: 0,
           yMax: 205,
-          thresholds: [{ value: 40, label: "40m Reserve Floor", shadeBelow: true }],
+          fixedY: true,
+          thresholds: [
+            { value: 40, label: "40m Watch", style: "watch" },
+            { value: 0, label: "0m Exhausted", shadeBelow: true }
+          ],
           unit: "m"
         })}
       `;
 
       const fastBurnSeries = slo.burn_fast_history || Array(60).fill(la.cur_minute_good ? 0.2 : 16.0);
       const slowBurnSeries = slo.burn_slow_history || Array(60).fill(la.bad_minutes * 1.5);
+      const badMinBars = fastBurnSeries.map(v => v >= 14.4 ? 4.0 : (v >= 6.0 ? 2.0 : 0.0));
       document.getElementById("panel-1c").innerHTML = `
         <div class="flex items-center justify-between">
-          <span class="text-xs font-bold text-slate-200">1C. Multi-Window Burn-Rate Trajectory (x)</span>
-          <span class="text-[11px] font-mono ${!la.cur_minute_good ? 'text-rose-400 font-bold' : 'text-emerald-300'}">
-            ${!la.cur_minute_good ? 'PAGE BURN (>14.4x)' : 'NOMINAL (<1x)'}
+          <span class="text-xs font-bold text-slate-200">1C. Are customers being hurt right now? (Bad Mins &amp; Burn)</span>
+          <span class="text-[10px] font-mono ${!la.cur_minute_good ? 'text-rose-400 font-bold' : 'text-emerald-300'}">
+            ${!la.cur_minute_good ? 'PAGE (Fast Burn ≥14.4x)' : '0 Bad Mins (Nominal)'}
           </span>
+        </div>
+        <div class="text-[10px] font-mono text-slate-400">
+          Bad minutes per 5m (crimson bars) &amp; Burn rate (x) • ▲ High is bad (≥6x Slow, ≥14.4x Fast Page)
         </div>
         ${buildThresholdTimeSeriesSVG({
           seriesList: [
-            { name: "Fast (1h/5m)", data: fastBurnSeries, color: "#fb7185", fillOpacity: 0.14 },
-            { name: "Slow (6h/30m)", data: slowBurnSeries, color: "#fbbf24", fillOpacity: 0.08 }
+            { name: "Fast Burn (1h/5m)", data: fastBurnSeries, color: "#fb7185", fillOpacity: 0.14 },
+            { name: "Slow Burn (6h/30m)", data: slowBurnSeries, color: "#fbbf24", fillOpacity: 0.08 }
           ],
+          barsSeries: badMinBars,
           yMin: 0,
           yMax: 20,
+          fixedY: true,
           thresholds: [
-            { value: 6.0, label: "6x Slow Burn", shadeAbove: false },
-            { value: 14.4, label: "14.4x Page Burn", shadeAbove: true }
+            { value: 6.0, label: "6x Slow Page", style: "watch" },
+            { value: 14.4, label: "14.4x Fast Page", shadeAbove: true }
           ],
           unit: "x"
         })}
@@ -863,30 +962,35 @@
       }).join("");
 
       // =====================================================================
-      // BAND 2: VERDICT STRIP & NEUTRAL CAUSE HYPOTHESIS CARD
+      // BAND 2: VERDICT STRIP (WITH RULE ID, RAW INPUTS & EVAL TIMESTAMP - FINDING H5)
       // =====================================================================
+      const evalStamp = isStale ? "STALE (>30s)" : `eval ${d.timestamp}`;
       const tiles = [
-        { title: "OVERALL HOST", v: overallVerdict, sub: isStale ? "Telemetry >30s old" : (overallVerdict.key === "OK" ? "All 10 SLIs meeting objective" : "Active SLO burn in progress"), band: "band-1" },
-        { title: "MEMORY SUBSYSTEM", v: getVerdict(memLevel), sub: `PSI full=${memFull.toFixed(1)}% • Commit=${d.memory.commit_pct.toFixed(1)}%`, band: "band-3" },
-        { title: "CPU & DPC/IRQ", v: getVerdict(cpuLevel), sub: `PSI some=${cpuSome.toFixed(1)}% • DPC+ISR=${dpcIntr.toFixed(1)}%`, band: "band-3" },
-        { title: "STORAGE I/O", v: getVerdict(ioLevel), sub: `PSI some=${ioSome.toFixed(1)}% • R/W=${d.disk.read_await_ms}/${d.disk.write_await_ms}ms`, band: "band-3" },
-        { title: "NETWORK & SOCKETS", v: getVerdict(netLevel), sub: `P50=${rttP50}ms P99=${rttP99}ms • CW=${closeWait}`, band: "band-4" },
-        { title: "COVERAGE & FRESHNESS", v: isStale ? getVerdict("UNKNOWN") : getVerdict("OK"), sub: isStale ? "Low Confidence (>5% unknown)" : "1/1 Host • 0% Unknown Share", band: "band-0" }
+        { title: "OVERALL HOST", rule: "SLI-A1..B3", v: overallVerdict, sub: isStale ? "Telemetry >30s old" : (overallVerdict.key === "OK" ? "10/10 SLIs Good" : "Active SLO Burn"), band: "band-1" },
+        { title: "MEMORY SUBSYSTEM", rule: "PSI-02 / MEM-02", v: getVerdict(memLevel), sub: `full=${memFull.toFixed(1)}% • Commit=${d.memory.commit_pct.toFixed(1)}%`, band: "band-3" },
+        { title: "CPU & DPC/IRQ", rule: "PSI-01 / CPU-02", v: getVerdict(cpuLevel), sub: `DPC P50=${dpcP50}% P99=${dpcP99}%`, band: "band-3" },
+        { title: "STORAGE I/O", rule: "PSI-03 / FS-01", v: getVerdict(ioLevel), sub: `R P99=${rP99}ms • W P99=${wP99}ms`, band: "band-3" },
+        { title: "NETWORK & SOCKETS", rule: "SCK-04 / NET-01", v: getVerdict(netLevel), sub: `RTT P50=${rttP50}ms P99=${rttP99}ms`, band: "band-4" },
+        { title: "COVERAGE & FRESHNESS", rule: "SLI-A2 / SLI-B1", v: isStale ? getVerdict("UNKNOWN") : getVerdict("OK"), sub: isStale ? "Low Confidence (>5%)" : "6/6 Domains • 0% Unk", band: "band-0" }
       ];
       document.getElementById("verdict-tiles").innerHTML = tiles.map(t => `
-        <div onclick="jumpToBand('${t.band}')" class="p-3 rounded-xl border ${t.v.cls} cursor-pointer transition hover:brightness-110 flex flex-col justify-between">
+        <div onclick="jumpToBand('${t.band}')" class="p-3 rounded-xl border ${t.v.cls} cursor-pointer transition hover:brightness-110 flex flex-col justify-between space-y-1.5">
           <div class="flex items-center justify-between gap-1">
-            <span class="text-[10px] font-mono uppercase tracking-wider opacity-85">${t.title}</span>
-            <span class="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-black/25">${t.v.badge}</span>
+            <span class="text-[10px] font-mono uppercase tracking-wider font-bold">${t.title}</span>
+            <span class="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-black/30">${t.v.badge}</span>
           </div>
-          <div class="text-xs font-mono font-bold mt-2 truncate">${t.sub}</div>
+          <div class="text-xs font-mono font-bold truncate">${t.sub}</div>
+          <div class="flex items-center justify-between text-[9px] font-mono opacity-80 border-t border-current/20 pt-1">
+            <span>Rule: ${t.rule}</span>
+            <span>${evalStamp}</span>
+          </div>
         </div>
       `).join("");
 
       const topCpuProc = d.processes.top_cpu[0] || { name: "system", pid: 4, cpu_pct: 0 };
       const topMemProc = d.processes.top_mem[0] || { name: "system", pid: 4, rss_mb: 0 };
-      let hypTitle = "No Active Resource Bottleneck — All Availability & Functional Intent SLIs Nominal";
-      let hypDetail = `Zero full-stall pressure across Memory (${memFull.toFixed(1)}%), CPU/IRQ (${irqFull.toFixed(1)}%), and Disk I/O (${ioFull.toFixed(1)}%). Top active process is ${topCpuProc.name} (PID ${topCpuProc.pid} at ${topCpuProc.cpu_pct.toFixed(1)}% CPU).`;
+      let hypTitle = "Likely Cause Hypothesis: No Active Resource Bottleneck — All SLIs Nominal";
+      let hypDetail = `Zero full-stall pressure across Memory (${memFull.toFixed(1)}%), CPU/IRQ (${irqFull.toFixed(1)}%), and Disk I/O (${ioFull.toFixed(1)}%). Read Latency P50=${rP50}ms / P99=${rP99}ms; Socket RTT P50=${rttP50}ms / P99=${rttP99}ms.`;
       let hypConf = "98% Confidence";
       let hypTarget = "band-3";
 
@@ -896,18 +1000,18 @@
         hypConf = "100% Interlock";
         hypTarget = "band-0";
       } else if (ioLevel === "CRITICAL" || ioLevel === "WARNING") {
-        hypTitle = "Suspected Primary Cause: PhysicalDisk Queue Saturation & Synchronous I/O Stalls (SLI-A6 Breached)";
-        hypDetail = `Disk I/O PSI some=${ioSome.toFixed(1)}% / full=${ioFull.toFixed(1)}% with counter-derived mean await R=${d.disk.read_await_ms}ms / W=${d.disk.write_await_ms}ms. Inspect Band 4 Storage Time Series and Band 6 Attribution.`;
+        hypTitle = "Likely Cause Hypothesis: Insufficient Storage Resource / Synchronous I/O Queue Saturation (SLI-A6)";
+        hypDetail = `Disk I/O PSI some=${ioSome.toFixed(1)}% / full=${ioFull.toFixed(1)}% with tail divergence: Read Latency P50=${rP50}ms vs P99=${rP99}ms, Write Latency P50=${wP50}ms vs P99=${wP99}ms.`;
         hypConf = "94% Confidence";
         hypTarget = "band-4";
       } else if (memLevel === "CRITICAL" || memLevel === "WARNING") {
-        hypTitle = `Suspected Primary Cause: Synchronous Hard-Page-In Thrashing & Commit Exhaustion led by ${topMemProc.name} (PID ${topMemProc.pid})`;
+        hypTitle = `Likely Cause Hypothesis: Unsupportable Workload Memory Demand & Commit Exhaustion led by ${topMemProc.name} (PID ${topMemProc.pid})`;
         hypDetail = `Memory PSI full=${memFull.toFixed(1)}% (>10% SLO ceiling) and Windows Commit Charge at ${d.memory.commit_pct.toFixed(1)}% (>92% ceiling). Top consumer: ${topMemProc.name} (${topMemProc.rss_mb} MB RSS).`;
         hypConf = "96% Confidence";
         hypTarget = "band-6";
       } else if (cpuLevel === "CRITICAL" || cpuLevel === "WARNING") {
-        hypTitle = `Suspected Primary Cause: Kernel DPC/Interrupt Preemption Storm & CPU Run-Queue Delay (SLI-A4 Breached)`;
-        hypDetail = `CPU PSI some=${cpuSome.toFixed(1)}% and Kernel DPC+ISR time=${dpcIntr.toFixed(1)}% (>15% SLO ceiling), starving user-mode threads led by ${topCpuProc.name} (PID ${topCpuProc.pid}).`;
+        hypTitle = `Likely Cause Hypothesis: Kernel DPC/Interrupt Preemption Storm & Single-Core Pinning (SLI-A4)`;
+        hypDetail = `CPU PSI some=${cpuSome.toFixed(1)}% with severe tail divergence across cores: DPC+ISR P50=${dpcP50}% vs Hottest Core P99=${dpcP99}% (>15% ceiling), starving ${topCpuProc.name} (PID ${topCpuProc.pid}).`;
         hypConf = "93% Confidence";
         hypTarget = "band-4";
       }
@@ -916,7 +1020,7 @@
         <div class="space-y-1 max-w-4xl">
           <div class="flex flex-wrap items-center gap-2">
             <span class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-slate-800 text-slate-300 border border-slate-700">
-              AUTOMATED CAUSE HYPOTHESIS (NEUTRAL TEXT SUMMARY)
+              CAUSE HYPOTHESIS (NEUTRAL TEXT • NEVER COLOURED AS A STATUS TILE)
             </span>
             <span class="text-xs font-mono font-bold text-sky-400">${hypConf}</span>
           </div>
@@ -934,7 +1038,10 @@
       document.getElementById("chart-3a").innerHTML = `
         <div class="flex items-center justify-between">
           <span class="text-xs font-bold text-slate-200">3A. Are tasks stalling for memory?</span>
-          <span class="text-[11px] font-mono text-slate-400">Fixed 0..25%</span>
+          <a href="#glossary-drawer" class="text-[10px] font-mono text-sky-400 hover:underline">PSI-02 ↗</a>
+        </div>
+        <div class="text-[10px] font-mono text-slate-400">
+          rate(kernel.all.pressure.memory.{some,full}.total) • ▲ High is bad (Watch 1%, Crit 10% • Fixed 0..25%)
         </div>
         ${buildThresholdTimeSeriesSVG({
           seriesList: [
@@ -943,8 +1050,9 @@
           ],
           yMin: 0,
           yMax: 25,
+          fixedY: true,
           thresholds: [
-            { value: 1, label: "1% Watch", shadeAbove: false },
+            { value: 1, label: "1% Watch", style: "watch" },
             { value: 10, label: "10% Crit (SLI-A5)", shadeAbove: true }
           ]
         })}
@@ -953,7 +1061,10 @@
       document.getElementById("chart-3b").innerHTML = `
         <div class="flex items-center justify-between">
           <span class="text-xs font-bold text-slate-200">3B. Are threads stalling for CPU or DPC/ISR?</span>
-          <span class="text-[11px] font-mono text-slate-400">Fixed 0..40%</span>
+          <a href="#glossary-drawer" class="text-[10px] font-mono text-sky-400 hover:underline">PSI-01 ↗</a>
+        </div>
+        <div class="text-[10px] font-mono text-slate-400">
+          rate(kernel.all.pressure.{cpu.some,irq.full}.total) • ▲ High is bad (Watch 5%, Crit 25% • Fixed 0..40%)
         </div>
         ${buildThresholdTimeSeriesSVG({
           seriesList: [
@@ -962,8 +1073,9 @@
           ],
           yMin: 0,
           yMax: 40,
+          fixedY: true,
           thresholds: [
-            { value: 5, label: "5% Watch", shadeAbove: false },
+            { value: 5, label: "5% Watch", style: "watch" },
             { value: 25, label: "25% Crit (SLI-A4)", shadeAbove: true }
           ]
         })}
@@ -972,7 +1084,10 @@
       document.getElementById("chart-3c").innerHTML = `
         <div class="flex items-center justify-between">
           <span class="text-xs font-bold text-slate-200">3C. Are threads blocked on disk I/O?</span>
-          <span class="text-[11px] font-mono text-slate-400">Fixed 0..50%</span>
+          <a href="#glossary-drawer" class="text-[10px] font-mono text-sky-400 hover:underline">PSI-03 ↗</a>
+        </div>
+        <div class="text-[10px] font-mono text-slate-400">
+          rate(kernel.all.pressure.io.{some,full}.total) • ▲ High is bad (Watch 10%, Crit 40% • Fixed 0..50%)
         </div>
         ${buildThresholdTimeSeriesSVG({
           seriesList: [
@@ -981,36 +1096,43 @@
           ],
           yMin: 0,
           yMax: 50,
+          fixedY: true,
           thresholds: [
-            { value: 10, label: "10% Warn", shadeAbove: false },
+            { value: 10, label: "10% Watch", style: "watch" },
             { value: 40, label: "40% Crit (SLI-A6)", shadeAbove: true }
           ]
         })}
       `;
 
       // =====================================================================
-      // BAND 4: SUBSYSTEM IMPACT ROWS (3 TIME-SERIES GRAPHS PER ROW, ZERO BOXES)
+      // BAND 4: SUBSYSTEM IMPACT ROWS (P50 + P99 PERCENTILES & SEPARATE MODES)
       // =====================================================================
       const subsystems = [
         {
           key: "memory",
-          title: "4.1 Memory Subsystem Impact — Commit Charge %, Available/Cache GiB & Kernel Pools (Time Series)",
+          title: "4.1 Memory Subsystem Impact — Commit Charge %, Available/Cache GiB & Kernel Pools",
           level: memLevel,
           metric: "mem.util.commit_pct",
           summary: `Commit: ${d.memory.commit_pct.toFixed(1)}% • Avail: ${d.memory.avail_gb} GB • Nonpaged: ${d.memory.nonpaged_mb} MB`,
           renderBody: () => `
             <div class="grid grid-cols-1 lg:grid-cols-3 gap-3 pt-2">
               <div class="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800/90 space-y-1">
-                <div class="text-xs font-bold text-slate-200">4.1A. Commit Charge % vs. 92% OOM Limit</div>
+                <div class="text-xs font-bold text-slate-200">4.1A. Will allocations fail from Commit Exhaustion?</div>
+                <div class="text-[10px] font-mono text-slate-400">mem.util.commit_pct • ▲ High is bad (Warn 85%, Crit 92%)</div>
                 ${buildThresholdTimeSeriesSVG({
-                  seriesList: [{ name: "commit_pct", data: d.memory.commit_history, color: "#a78bfa", fillOpacity: 0.12 }],
+                  seriesList: [{ name: "Commit %", data: d.memory.commit_history, color: "#a78bfa", fillOpacity: 0.12 }],
                   yMin: 0,
                   yMax: 100,
-                  thresholds: [{ value: 92, label: "92% Limit", shadeAbove: true }]
+                  fixedY: true,
+                  thresholds: [
+                    { value: 85, label: "85% Warn", style: "watch" },
+                    { value: 92, label: "92% OOM Limit", shadeAbove: true }
+                  ]
                 })}
               </div>
               <div class="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800/90 space-y-1">
-                <div class="text-xs font-bold text-slate-200">4.1B. Available RAM &amp; Standby Cache (GB)</div>
+                <div class="text-xs font-bold text-slate-200">4.1B. Is available physical memory or standby cache depleted?</div>
+                <div class="text-[10px] font-mono text-slate-400">mem.util.{available,cached} • ▼ Low is bad (&lt;1.0 GB)</div>
                 ${buildThresholdTimeSeriesSVG({
                   seriesList: [
                     { name: "Avail GB", data: d.memory.avail_gb_history, color: "#34d399", fillOpacity: 0.1 },
@@ -1018,20 +1140,23 @@
                   ],
                   yMin: 0,
                   yMax: Math.max(8, d.memory.total_gb),
+                  fixedY: true,
                   thresholds: [{ value: 1.0, label: "1.0 GB Low Watermark", shadeBelow: true }],
                   unit: "G"
                 })}
               </div>
               <div class="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800/90 space-y-1">
-                <div class="text-xs font-bold text-slate-200">4.1C. Kernel Nonpaged &amp; Paged Pool (MB)</div>
+                <div class="text-xs font-bold text-slate-200">4.1C. Are kernel drivers leaking Nonpaged or Paged Pool?</div>
+                <div class="text-[10px] font-mono text-slate-400">mem.pool.{nonpaged,paged}_bytes • ▲ Rising slope is bad</div>
                 ${buildThresholdTimeSeriesSVG({
                   seriesList: [
-                    { name: "Nonpaged", data: d.memory.nonpaged_mb_history, color: "#fbbf24", fillOpacity: 0.1 },
-                    { name: "Paged", data: d.memory.paged_mb_history, color: "#a78bfa", fillOpacity: 0.05 }
+                    { name: "Nonpaged MB", data: d.memory.nonpaged_mb_history, color: "#fbbf24", fillOpacity: 0.1 },
+                    { name: "Paged MB", data: d.memory.paged_mb_history, color: "#a78bfa", fillOpacity: 0.05 }
                   ],
                   yMin: 0,
-                  yMax: Math.max(2048, d.memory.nonpaged_mb * 1.5, d.memory.paged_mb * 1.3),
-                  thresholds: [],
+                  yMax: Math.max(2048, Math.ceil(d.memory.nonpaged_mb * 1.4)),
+                  fixedY: true,
+                  thresholds: [{ value: 1536, label: "1.5 GB Pool Warn", style: "watch" }],
                   unit: "M"
                 })}
               </div>
@@ -1040,47 +1165,56 @@
         },
         {
           key: "cpu",
-          title: "4.2 CPU & Interrupt Impact — DPC/ISR Preemption %, Run-Queue Load & User/Kernel Split (Time Series)",
+          title: "4.2 CPU & Interrupt Impact — Per-Core DPC/ISR P50+P99, Core Busy P50+P99 & Run-Queue Load",
           level: cpuLevel,
           metric: "kernel.all.cpu.dpc",
-          summary: `DPC+ISR: ${dpcIntr.toFixed(2)}% • Load (1m/5m): ${d.cpu.load[0]}/${d.cpu.load[1]} • User/Sys: ${d.cpu.user_pct}/${d.cpu.sys_pct}%`,
+          summary: `DPC+ISR P50=${dpcP50}% / P99=${dpcP99}% • Core Busy P50=${d.cpu.core_p50_pct}% / P99=${d.cpu.core_p99_pct}%`,
           renderBody: () => `
             <div class="grid grid-cols-1 lg:grid-cols-3 gap-3 pt-2">
               <div class="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800/90 space-y-1">
-                <div class="text-xs font-bold text-slate-200">4.2A. Kernel DPC % &amp; Hardware ISR %</div>
+                <div class="text-xs font-bold text-slate-200">4.2A. Is a core pinned by DPC or Hardware Interrupts? (P50 &amp; P99)</div>
+                <div class="text-[10px] font-mono text-slate-400">kernel.percpu.cpu.{dpc+intr} • ▲ High P99 is bad (Crit 15%)</div>
                 ${buildThresholdTimeSeriesSVG({
                   seriesList: [
-                    { name: "DPC+ISR", data: d.cpu.dpc_intr_history, color: "#f59e0b", fillOpacity: 0.14 },
-                    { name: "DPC %", data: d.cpu.dpc_history, color: "#38bdf8", fillOpacity: 0.05 }
+                    { name: "P50 (Med Core)", data: d.cpu.dpc_p50_history, color: "#38bdf8", fillOpacity: 0.08 },
+                    { name: "P99 (Hot Core)", data: d.cpu.dpc_p99_history, color: "#f43f5e", fillOpacity: 0.15 }
                   ],
                   yMin: 0,
                   yMax: 30,
-                  thresholds: [{ value: 15, label: "15% Ceiling", shadeAbove: true }]
+                  fixedY: true,
+                  thresholds: [
+                    { value: 8, label: "8% Watch", style: "watch" },
+                    { value: 15, label: "15% Crit (CPU-02)", shadeAbove: true }
+                  ]
                 })}
               </div>
               <div class="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800/90 space-y-1">
-                <div class="text-xs font-bold text-slate-200">4.2B. Run-Queue Load vs. ${d.ncpu} Cores</div>
+                <div class="text-xs font-bold text-slate-200">4.2B. Is workload balanced or pinning one core? (Core P50 &amp; P99)</div>
+                <div class="text-[10px] font-mono text-slate-400">kernel.percpu.cpu.util • ▲ P99&gt;&gt;P50 = single-thread bottleneck</div>
                 ${buildThresholdTimeSeriesSVG({
                   seriesList: [
-                    { name: "Load 1m", data: d.cpu.load_1m_history, color: "#38bdf8", fillOpacity: 0.1 },
-                    { name: "Load 5m", data: d.cpu.load_5m_history, color: "#34d399", fillOpacity: 0.05 }
-                  ],
-                  yMin: 0,
-                  yMax: Math.max(d.ncpu * 1.5, 8),
-                  thresholds: [{ value: d.ncpu, label: `${d.ncpu} Cores`, shadeAbove: true }],
-                  unit: ""
-                })}
-              </div>
-              <div class="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800/90 space-y-1">
-                <div class="text-xs font-bold text-slate-200">4.2C. User vs. Kernel CPU Mode Split (%)</div>
-                ${buildThresholdTimeSeriesSVG({
-                  seriesList: [
-                    { name: "User %", data: d.cpu.user_history, color: "#38bdf8", fillOpacity: 0.1 },
-                    { name: "Kernel %", data: d.cpu.sys_history, color: "#a78bfa", fillOpacity: 0.1 }
+                    { name: "P50 (Med Core)", data: d.cpu.p50_history, color: "#34d399", fillOpacity: 0.08 },
+                    { name: "P99 (Hot Core)", data: d.cpu.p99_history, color: "#fbbf24", fillOpacity: 0.14 }
                   ],
                   yMin: 0,
                   yMax: 100,
-                  thresholds: [{ value: 90, label: "90% Sat", shadeAbove: true }]
+                  fixedY: true,
+                  thresholds: [{ value: 90, label: "90% Core Sat", shadeAbove: true }]
+                })}
+              </div>
+              <div class="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800/90 space-y-1">
+                <div class="text-xs font-bold text-slate-200">4.2C. Is the processor run queue exceeding ${d.ncpu} cores?</div>
+                <div class="text-[10px] font-mono text-slate-400">kernel.all.load (1m / 5m) • ▲ Above ${d.ncpu} cores is bad</div>
+                ${buildThresholdTimeSeriesSVG({
+                  seriesList: [
+                    { name: "Load 1m", data: d.cpu.load_1m_history, color: "#38bdf8", fillOpacity: 0.1 },
+                    { name: "Load 5m", data: d.cpu.load_5m_history, color: "#a78bfa", fillOpacity: 0.05 }
+                  ],
+                  yMin: 0,
+                  yMax: Math.max(d.ncpu * 1.5, 16),
+                  fixedY: true,
+                  thresholds: [{ value: d.ncpu, label: `${d.ncpu} Cores`, shadeAbove: true }],
+                  unit: ""
                 })}
               </div>
             </div>
@@ -1088,46 +1222,58 @@
         },
         {
           key: "storage",
-          title: "4.3 Storage Subsystem Impact — Mean Read/Write Latency, Throughput MB/s & Busy % (Time Series)",
+          title: "4.3 Storage Subsystem Impact — Separate Read Latency (P50+P99) & Write Latency (P50+P99) (O'Shea Mode Split)",
           level: ioLevel,
           metric: "disk.all.read_bytes",
-          summary: `Read/Write Latency (mean): ${d.disk.read_await_ms}/${d.disk.write_await_ms} ms • R/W: ${d.disk.read_mb_s}/${d.disk.write_mb_s} MB/s • Busy: ${d.disk.active_pct}%`,
+          summary: `Read P50=${rP50}ms P99=${rP99}ms (mean ${d.disk.read_await_ms}ms) • Write P50=${wP50}ms P99=${wP99}ms (mean ${d.disk.write_await_ms}ms)`,
           renderBody: () => `
             <div class="grid grid-cols-1 lg:grid-cols-3 gap-3 pt-2">
               <div class="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800/90 space-y-1">
-                <div class="text-xs font-bold text-slate-200">4.3A. Disk Read &amp; Write Latency (mean, ms)</div>
+                <div class="text-xs font-bold text-slate-200">4.3A. Read Latency: P50 (Median) &amp; P99 (Tail) (ms)</div>
+                <div class="text-[10px] font-mono text-slate-400">Separate Read mode (mean=${d.disk.read_await_ms}ms) • ▲ High P99 is bad (&gt;25ms)</div>
                 ${buildThresholdTimeSeriesSVG({
                   seriesList: [
-                    { name: "Read (mean)", data: d.disk.r_await_history, color: "#34d399", fillOpacity: 0.08 },
-                    { name: "Write (mean)", data: d.disk.w_await_history, color: "#fbbf24", fillOpacity: 0.12 }
+                    { name: "Read P50", data: d.disk.r_p50_history, color: "#34d399", fillOpacity: 0.08 },
+                    { name: "Read P99", data: d.disk.r_p99_history, color: "#f43f5e", fillOpacity: 0.14 }
                   ],
                   yMin: 0,
                   yMax: 40,
-                  thresholds: [{ value: 25, label: "25ms Warn", shadeAbove: true }],
+                  fixedY: true,
+                  thresholds: [
+                    { value: 15, label: "15ms Watch", style: "watch" },
+                    { value: 25, label: "25ms Crit", shadeAbove: true }
+                  ],
                   unit: "ms"
                 })}
               </div>
               <div class="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800/90 space-y-1">
-                <div class="text-xs font-bold text-slate-200">4.3B. PhysicalDisk Read &amp; Write Rate (MB/s)</div>
+                <div class="text-xs font-bold text-slate-200">4.3B. Write Latency: P50 (Median) &amp; P99 (Tail) (ms)</div>
+                <div class="text-[10px] font-mono text-slate-400">Separate Write mode (mean=${d.disk.write_await_ms}ms) • ▲ High P99 is bad (&gt;25ms)</div>
                 ${buildThresholdTimeSeriesSVG({
                   seriesList: [
-                    { name: "Read MB/s", data: d.disk.r_history, color: "#38bdf8", fillOpacity: 0.1 },
-                    { name: "Write MB/s", data: d.disk.w_history, color: "#a78bfa", fillOpacity: 0.1 }
+                    { name: "Write P50", data: d.disk.w_p50_history, color: "#38bdf8", fillOpacity: 0.08 },
+                    { name: "Write P99", data: d.disk.w_p99_history, color: "#fbbf24", fillOpacity: 0.14 }
                   ],
                   yMin: 0,
-                  yMax: 50,
-                  thresholds: [],
-                  unit: "M"
+                  yMax: 40,
+                  fixedY: true,
+                  thresholds: [
+                    { value: 15, label: "15ms Watch", style: "watch" },
+                    { value: 25, label: "25ms Crit", shadeAbove: true }
+                  ],
+                  unit: "ms"
                 })}
               </div>
               <div class="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800/90 space-y-1">
-                <div class="text-xs font-bold text-slate-200">4.3C. Disk Active / Queue Busy Time (%)</div>
+                <div class="text-xs font-bold text-slate-200">4.3C. Is the PhysicalDisk queue saturated? (Busy %)</div>
+                <div class="text-[10px] font-mono text-slate-400">disk.all.active_pct • ▲ High is bad (&gt;85% queue busy)</div>
                 ${buildThresholdTimeSeriesSVG({
                   seriesList: [
-                    { name: "Active %", data: d.disk.active_pct_history, color: "#fb7185", fillOpacity: 0.12 }
+                    { name: "Busy %", data: d.disk.active_pct_history, color: "#a78bfa", fillOpacity: 0.12 }
                   ],
                   yMin: 0,
                   yMax: 100,
+                  fixedY: true,
                   thresholds: [{ value: 85, label: "85% Busy", shadeAbove: true }]
                 })}
               </div>
@@ -1136,50 +1282,61 @@
         },
         {
           key: "network",
-          title: "4.4 Network & Per-Socket TCP Impact — RTT P50+P99, Send-Q Backlog & Socket States (Time Series)",
+          title: "4.4 Network & Per-Socket TCP Impact — RTT (P50+P95+P99), Send-Q (P50+P99 KB) & Retransmit Ratio (%)",
           level: netLevel,
-          metric: "network.persocket.state",
-          summary: `RTT P50=${rttP50} ms / P99=${rttP99} ms • Send-Q=${d.network.sendq_max_kb} KB • ESTAB=${d.network.state_counts.ESTAB || 0}`,
+          metric: "network.persocket.rtt",
+          summary: `RTT P50=${rttP50}ms P95=${rttP95}ms P99=${rttP99}ms • Send-Q P99=${d.network.sendq_p99_kb}KB • Retrans=${d.network.retrans_pct}%`,
           renderBody: () => `
             <div class="grid grid-cols-1 lg:grid-cols-3 gap-3 pt-2">
               <div class="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800/90 space-y-1">
-                <div class="text-xs font-bold text-slate-200">4.4A. Per-Socket TCP RTT: P50 &amp; P99 Together</div>
+                <div class="text-xs font-bold text-slate-200">4.4A. Per-Socket TCP RTT: P50, P95 &amp; P99 Together (ms)</div>
+                <div class="text-[10px] font-mono text-slate-400">network.persocket.rtt • ▲ High P99 is bad (Watch 50ms, Crit 100ms)</div>
                 ${buildThresholdTimeSeriesSVG({
                   seriesList: [
                     { name: "P50 (Med)", data: d.network.rtt_p50_history, color: "#38bdf8", fillOpacity: 0.08 },
+                    { name: "P95", data: d.network.rtt_p95_history, color: "#fbbf24", fillOpacity: 0.08 },
                     { name: "P99 (Tail)", data: d.network.rtt_p99_history, color: "#fb7185", fillOpacity: 0.14 }
                   ],
                   yMin: 0,
                   yMax: 200,
-                  thresholds: [{ value: 100, label: "100ms SLO", shadeAbove: true }],
+                  fixedY: true,
+                  thresholds: [
+                    { value: 50, label: "50ms Watch", style: "watch" },
+                    { value: 100, label: "100ms SLO", shadeAbove: true }
+                  ],
                   unit: "ms"
                 })}
               </div>
               <div class="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800/90 space-y-1">
-                <div class="text-xs font-bold text-slate-200">4.4B. Max Socket Send-Q (KB) &amp; Retransmits</div>
+                <div class="text-xs font-bold text-slate-200">4.4B. Per-Socket Send-Q Buffer Backlog: P50 &amp; P99 (KB)</div>
+                <div class="text-[10px] font-mono text-slate-400">network.persocket.sendq (One unit: KB) • ▲ High is bad (&gt;16 KB)</div>
                 ${buildThresholdTimeSeriesSVG({
                   seriesList: [
-                    { name: "Send-Q KB", data: d.network.sendq_history, color: "#fbbf24", fillOpacity: 0.12 },
-                    { name: "Retrans/s", data: d.network.retrans_history, color: "#f43f5e", fillOpacity: 0.15 }
+                    { name: "Send-Q P50", data: d.network.sendq_p50_history, color: "#34d399", fillOpacity: 0.08 },
+                    { name: "Send-Q P99", data: d.network.sendq_p99_history, color: "#fbbf24", fillOpacity: 0.14 }
                   ],
                   yMin: 0,
                   yMax: 32,
+                  fixedY: true,
                   thresholds: [{ value: 16, label: "16KB Stall", shadeAbove: true }],
-                  unit: ""
+                  unit: "K"
                 })}
               </div>
               <div class="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800/90 space-y-1">
-                <div class="text-xs font-bold text-slate-200">4.4C. Active Socket States Over Time</div>
+                <div class="text-xs font-bold text-slate-200">4.4C. TCP Retransmit Ratio (% of Outbound Segments)</div>
+                <div class="text-[10px] font-mono text-slate-400">retranssegs / outsegs (%) • ▲ High is bad (Watch 0.1%, Crit 1.0%)</div>
                 ${buildThresholdTimeSeriesSVG({
                   seriesList: [
-                    { name: "ESTAB", data: d.network.estab_history, color: "#34d399", fillOpacity: 0.08 },
-                    { name: "TIME-WAIT", data: d.network.time_wait_history, color: "#38bdf8", fillOpacity: 0.05 },
-                    { name: "CLOSE-WAIT", data: d.network.close_wait_history, color: "#fb7185", fillOpacity: 0.15 }
+                    { name: "Retrans %", data: d.network.retrans_pct_history, color: "#fb7185", fillOpacity: 0.15 }
                   ],
                   yMin: 0,
-                  yMax: 120,
-                  thresholds: [{ value: 50, label: "50 CW Leak", shadeAbove: true }],
-                  unit: ""
+                  yMax: 2.5,
+                  fixedY: true,
+                  thresholds: [
+                    { value: 0.1, label: "0.1% Watch", style: "watch" },
+                    { value: 1.0, label: "1.0% Crit", shadeAbove: true }
+                  ],
+                  unit: "%"
                 })}
               </div>
             </div>
@@ -1215,53 +1372,71 @@
       const headroomCharts = [
         {
           title: "5A. Commit Limit Trajectory",
+          subtitle: "mem.util.commit_pct • ▲ >92% OOM",
           metric: "mem.util.commit_pct",
           sub: `${d.memory.commit_gb}/${d.memory.commit_limit_gb} GB`,
           series: [{ name: "Commit %", data: d.memory.commit_history, color: "#a78bfa", fillOpacity: 0.14 }],
           yMax: 100,
-          threshold: { value: 92, label: "92% OOM Limit", shadeAbove: true },
+          thresholds: [
+            { value: 80, label: "80% Watch", style: "watch" },
+            { value: 92, label: "92% Crit", shadeAbove: true }
+          ],
           unit: "%"
         },
         {
           title: `5B. Volume Capacity (${worstVol.mount})`,
+          subtitle: "filesys.full • ▲ >90% Disk Full",
           metric: "filesys.full",
           sub: `${worstVol.used_gb}/${worstVol.total_gb} GB`,
           series: [{ name: "Used %", data: d.disk.max_vol_pct_history, color: "#38bdf8", fillOpacity: 0.12 }],
           yMax: 100,
-          threshold: { value: 90, label: "90% Full Limit", shadeAbove: true },
+          thresholds: [
+            { value: 80, label: "80% Watch", style: "watch" },
+            { value: 90, label: "90% Crit", shadeAbove: true }
+          ],
           unit: "%"
         },
         {
           title: "5C. Executive Handles (%)",
+          subtitle: "objects.handles / 250k • ▲ >80% Leak",
           metric: "kernel.windows.objects.handles",
           sub: `${d.memory.handles.toLocaleString()} / 250k`,
           series: [{ name: "Handles %", data: d.memory.handles_pct_history, color: "#fbbf24", fillOpacity: 0.12 }],
           yMax: 100,
-          threshold: { value: 80, label: "80% Ceiling", shadeAbove: true },
+          thresholds: [
+            { value: 80, label: "80% Watch", style: "watch" },
+            { value: 95, label: "95% Crit", shadeAbove: true }
+          ],
           unit: "%"
         },
         {
           title: "5D. CLOSE-WAIT Socket Leak",
+          subtitle: "persocket.state[CW] • ▲ >50 Leak",
           metric: "network.persocket.state",
-          sub: `${closeWait} leaked sockets`,
+          sub: `${closeWait} sockets`,
           series: [{ name: "CLOSE-WAIT", data: d.network.close_wait_history, color: "#fb7185", fillOpacity: 0.15 }],
           yMax: 60,
-          threshold: { value: 50, label: "50 Socket Ceiling", shadeAbove: true },
+          thresholds: [
+            { value: 25, label: "25 Watch", style: "watch" },
+            { value: 50, label: "50 Crit", shadeAbove: true }
+          ],
           unit: ""
         }
       ];
 
       document.getElementById("headroom-grid").innerHTML = headroomCharts.map(h => `
-        <div class="panel-card border rounded-xl p-3.5 space-y-1.5" onmouseenter="inspectMetric('${h.metric}')">
+        <div class="panel-card border rounded-xl p-3.5 space-y-1" onmouseenter="inspectMetric('${h.metric}')">
           <div class="flex items-center justify-between">
             <span class="text-xs font-bold text-slate-200">${h.title}</span>
-            <span class="text-[11px] font-mono text-slate-400">${h.sub}</span>
+            <span class="text-[10px] font-mono text-slate-400">${h.sub}</span>
           </div>
+          <div class="text-[10px] font-mono text-slate-400">${h.subtitle}</div>
           ${buildThresholdTimeSeriesSVG({
             seriesList: h.series,
             yMin: 0,
             yMax: h.yMax,
-            thresholds: [h.threshold],
+            fixedY: true,
+            thresholds: h.thresholds,
             height: 105,
             unit: h.unit
           })}
@@ -1368,8 +1543,9 @@
       document.getElementById("events-chart-card").innerHTML = `
         <div class="flex items-center justify-between">
           <span class="text-xs font-bold text-slate-200">7A. Active PMIE Alerts Over Time by Severity (CRIT vs. WARN)</span>
-          <span class="text-[11px] font-mono text-slate-400">Explicit 0-Baseline</span>
+          <span class="text-[10px] font-mono text-slate-400">Continuous 0-Baseline</span>
         </div>
+        <div class="text-[10px] font-mono text-slate-400">pmie.fired_count • ▲ ≥1 Alert Active is bad (A gap means missing telemetry, never healthy)</div>
         ${buildThresholdTimeSeriesSVG({
           seriesList: [
             { name: "CRIT Alerts", data: d.events_crit_history || d.events_history, color: "#f43f5e", fillOpacity: 0.2 },
@@ -1377,6 +1553,7 @@
           ],
           yMin: 0,
           yMax: 4,
+          fixedY: true,
           thresholds: [{ value: 1, label: "≥1 Alert Active", shadeAbove: true }],
           unit: ""
         })}
@@ -1384,18 +1561,20 @@
 
       document.getElementById("psi-peak-chart-card").innerHTML = `
         <div class="flex items-center justify-between">
-          <span class="text-xs font-bold text-slate-200">7B. Composite Peak PSI Stall Intensity Across All Subsystems (%)</span>
-          <span class="text-[11px] font-mono text-slate-400">Max(CPU, Mem, I/O, IRQ)</span>
+          <span class="text-xs font-bold text-slate-200">7B. Composite Peak PSI Stall Intensity Across Subsystems (%)</span>
+          <span class="text-[10px] font-mono text-slate-400">Max(CPU, Mem, I/O, IRQ)</span>
         </div>
+        <div class="text-[10px] font-mono text-slate-400">max(rate(kernel.all.pressure.*.total)) • ▲ High is bad (Watch 10%, Crit 25%)</div>
         ${buildThresholdTimeSeriesSVG({
           seriesList: [
             { name: "Peak PSI %", data: d.psi_history["max_psi"] || d.psi_history["cpu.some"], color: "#a78bfa", fillOpacity: 0.14 }
           ],
           yMin: 0,
           yMax: 50,
+          fixedY: true,
           thresholds: [
-            { value: 10, label: "10% Contention", shadeAbove: false },
-            { value: 25, label: "25% Impact", shadeAbove: true }
+            { value: 10, label: "10% Watch", style: "watch" },
+            { value: 25, label: "25% Crit", shadeAbove: true }
           ],
           unit: "%"
         })}
@@ -1421,51 +1600,59 @@
       // BAND 8: CONTEXT — 4 ELASTIC DEMAND TIME-SERIES GRAPHS
       // =====================================================================
       document.getElementById("context-band-body").innerHTML = `
-        <div class="panel-card border rounded-xl p-3 space-y-1.5">
-          <div class="text-xs font-bold text-slate-200">8A. Total CPU Utilization (%)</div>
+        <div class="panel-card border rounded-xl p-3 space-y-1">
+          <div class="text-xs font-bold text-slate-200">8A. Total CPU Utilization (Context)</div>
+          <div class="text-[10px] font-mono text-slate-400">kernel.all.cpu.util.total (Demand Normaliser)</div>
           ${buildThresholdTimeSeriesSVG({
             seriesList: [{ name: "CPU %", data: d.cpu.history, color: "#38bdf8", fillOpacity: 0.12 }],
             yMin: 0,
             yMax: 100,
+            fixedY: true,
             thresholds: [],
             height: 100,
             unit: "%"
           })}
         </div>
-        <div class="panel-card border rounded-xl p-3 space-y-1.5">
-          <div class="text-xs font-bold text-slate-200">8B. Physical RAM Used (%)</div>
+        <div class="panel-card border rounded-xl p-3 space-y-1">
+          <div class="text-xs font-bold text-slate-200">8B. Physical RAM Used (Context)</div>
+          <div class="text-[10px] font-mono text-slate-400">mem.util.used % (Demand Normaliser)</div>
           ${buildThresholdTimeSeriesSVG({
             seriesList: [{ name: "RAM %", data: d.memory.history, color: "#34d399", fillOpacity: 0.12 }],
             yMin: 0,
             yMax: 100,
+            fixedY: true,
             thresholds: [],
             height: 100,
             unit: "%"
           })}
         </div>
-        <div class="panel-card border rounded-xl p-3 space-y-1.5">
-          <div class="text-xs font-bold text-slate-200">8C. Disk Throughput (MB/s)</div>
+        <div class="panel-card border rounded-xl p-3 space-y-1">
+          <div class="text-xs font-bold text-slate-200">8C. Disk Throughput (Context)</div>
+          <div class="text-[10px] font-mono text-slate-400">disk.all.{read,write}_bytes (Demand Normaliser)</div>
           ${buildThresholdTimeSeriesSVG({
             seriesList: [
-              { name: "R", data: d.disk.r_history, color: "#34d399", fillOpacity: 0.08 },
-              { name: "W", data: d.disk.w_history, color: "#fbbf24", fillOpacity: 0.08 }
+              { name: "Read MB/s", data: d.disk.r_history, color: "#34d399", fillOpacity: 0.08 },
+              { name: "Write MB/s", data: d.disk.w_history, color: "#fbbf24", fillOpacity: 0.08 }
             ],
             yMin: 0,
             yMax: 50,
+            fixedY: false,
             thresholds: [],
             height: 100,
             unit: "M"
           })}
         </div>
-        <div class="panel-card border rounded-xl p-3 space-y-1.5">
-          <div class="text-xs font-bold text-slate-200">8D. Network Throughput (KB/s)</div>
+        <div class="panel-card border rounded-xl p-3 space-y-1">
+          <div class="text-xs font-bold text-slate-200">8D. Network Throughput (Context)</div>
+          <div class="text-[10px] font-mono text-slate-400">network.interface.{in,out}.bytes (Demand Normaliser)</div>
           ${buildThresholdTimeSeriesSVG({
             seriesList: [
-              { name: "RX", data: d.network.rx_history, color: "#38bdf8", fillOpacity: 0.08 },
-              { name: "TX", data: d.network.tx_history, color: "#a78bfa", fillOpacity: 0.08 }
+              { name: "RX KB/s", data: d.network.rx_history, color: "#38bdf8", fillOpacity: 0.08 },
+              { name: "TX KB/s", data: d.network.tx_history, color: "#a78bfa", fillOpacity: 0.08 }
             ],
             yMin: 0,
             yMax: 500,
+            fixedY: false,
             thresholds: [],
             height: 100,
             unit: "K"
