@@ -12,9 +12,10 @@ import argparse
 import json
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 from .collector import HostTelemetryCollector
 
-_COLLECTOR = HostTelemetryCollector(history_len=60)
+_COLLECTOR = HostTelemetryCollector(history_len=3600)
 _UI_DIR = Path(__file__).resolve().parent / "ui"
 _UI_PILL_PATH = _UI_DIR / "index.html"
 _UI_SLO_PATH = _UI_DIR / "slo.html"
@@ -22,9 +23,15 @@ _UI_SLO_PATH = _UI_DIR / "slo.html"
 
 class StatsHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
-        clean_path = self.path.split("?", 1)[0]
+        parsed = urlparse(self.path)
+        clean_path = parsed.path
         if clean_path.startswith("/api/stats"):
-            payload = json.dumps(_COLLECTOR.sample()).encode("utf-8")
+            qs = parse_qs(parsed.query)
+            try:
+                window_sec = int(qs.get("window", ["60"])[0])
+            except (ValueError, IndexError):
+                window_sec = 60
+            payload = json.dumps(_COLLECTOR.sample(window_sec=window_sec)).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Cache-Control", "no-store")

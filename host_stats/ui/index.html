@@ -24,59 +24,85 @@
 <body class="min-h-screen p-4 sm:p-6 select-none antialiased">
   <div class="max-w-6xl mx-auto space-y-5">
 
-    <!-- Top Status & Mode Bar -->
-    <div class="glass-card border rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-lg">
-      <div class="flex items-center gap-3">
-        <span id="live-dot" class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse"></span>
-        <span class="px-2.5 py-0.5 rounded text-xs font-mono font-bold bg-sky-500/15 text-sky-400 border border-sky-500/30">
-          PCP Domain 90 + 154
-        </span>
-        <div>
-          <span class="text-sm font-bold" id="host-title">host_stats — Live Windows Telemetry</span>
-          <span id="host-clock" class="ml-2 text-xs font-mono text-slate-400"></span>
+    <!-- Top Status, Time Window / Update Rate Dropdowns & Mode Bar -->
+    <div class="glass-card border rounded-2xl px-4 py-3 space-y-2.5 shadow-lg">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-3">
+          <span id="live-dot" class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse"></span>
+          <span class="px-2.5 py-0.5 rounded text-xs font-mono font-bold bg-sky-500/15 text-sky-400 border border-sky-500/30">
+            PCP Domain 90 + 154
+          </span>
+          <div>
+            <span class="text-sm font-bold" id="host-title">host_stats — Live Windows Telemetry</span>
+            <span id="host-clock" class="ml-2 text-xs font-mono text-slate-400"></span>
+          </div>
+        </div>
+
+        <!-- Time Window & Update Rate Dropdowns + App 2 Switcher -->
+        <div class="flex flex-wrap items-center gap-2 text-xs font-mono">
+          <label class="flex items-center gap-1.5 glass-panel border rounded-xl px-2.5 py-1">
+            <span class="text-slate-400">Time Window:</span>
+            <select id="select-window" onchange="onWindowChange(this.value)" class="bg-transparent text-sky-300 font-bold focus:outline-none cursor-pointer">
+              <option value="30" class="bg-slate-900">Last 30s</option>
+              <option value="60" selected class="bg-slate-900">Last 1m (60s)</option>
+              <option value="300" class="bg-slate-900">Last 5m</option>
+              <option value="900" class="bg-slate-900">Last 15m</option>
+              <option value="1800" class="bg-slate-900">Last 30m</option>
+              <option value="3600" class="bg-slate-900">Last 1h</option>
+            </select>
+          </label>
+
+          <label class="flex items-center gap-1.5 glass-panel border rounded-xl px-2.5 py-1">
+            <span class="text-slate-400">Update Rate:</span>
+            <select id="select-refresh" onchange="onRefreshChange(this.value)" class="bg-transparent text-emerald-300 font-bold focus:outline-none cursor-pointer">
+              <option value="500" class="bg-slate-900">0.5s (Fast)</option>
+              <option value="1000" selected class="bg-slate-900">1s (Live)</option>
+              <option value="2000" class="bg-slate-900">2s</option>
+              <option value="5000" class="bg-slate-900">5s</option>
+              <option value="10000" class="bg-slate-900">10s</option>
+              <option value="0" class="bg-slate-900">Paused</option>
+            </select>
+          </label>
+
+          <a href="/slo" class="px-3 py-1 rounded-xl font-bold bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/40 transition shadow">
+            Open App 2: 9-Band SLO Dashboard (/slo) →
+          </a>
         </div>
       </div>
 
-      <div class="flex flex-wrap items-center gap-2 text-xs">
-        <a href="/slo" class="px-3 py-1 rounded-lg font-mono font-bold bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/40 transition shadow">
-          Open App 2: 9-Band SLO Dashboard (/slo) →
-        </a>
-        <span class="text-slate-600">|</span>
-        <span class="text-slate-400">Telemetry Source:</span>
-        <button onclick="setSource('live')" id="src-live" class="px-2.5 py-1 rounded-lg font-mono border transition"></button>
-        <button onclick="setSource('io_stall')" id="src-io_stall" class="px-2.5 py-1 rounded-lg font-mono border transition"></button>
-        <button onclick="setSource('mem_thrash')" id="src-mem_thrash" class="px-2.5 py-1 rounded-lg font-mono border transition"></button>
-        <button onclick="setSource('dpc_storm')" id="src-dpc_storm" class="px-2.5 py-1 rounded-lg font-mono border transition"></button>
+      <div class="flex flex-wrap items-center justify-between gap-2 text-xs border-t border-slate-800/80 pt-2">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="text-slate-400">Telemetry Source:</span>
+          <button onclick="setSource('live')" id="src-live" class="px-2.5 py-1 rounded-lg font-mono border transition"></button>
+          <button onclick="setSource('io_stall')" id="src-io_stall" class="px-2.5 py-1 rounded-lg font-mono border transition"></button>
+          <button onclick="setSource('mem_thrash')" id="src-mem_thrash" class="px-2.5 py-1 rounded-lg font-mono border transition"></button>
+          <button onclick="setSource('dpc_storm')" id="src-dpc_storm" class="px-2.5 py-1 rounded-lg font-mono border transition"></button>
+        </div>
+        <span id="window-badge" class="text-[11px] font-mono text-slate-400">Window: Last 1m (60s) • Poll: 1s</span>
       </div>
     </div>
 
-    <!-- BAND 1: Good-Minute SLO Compliance Strip (Availability Lens A + Functional Intent Lens B) -->
-    <div id="slo-band" class="grid grid-cols-1 md:grid-cols-2 gap-3">
-      <!-- Populated dynamically -->
-    </div>
+    <!-- BAND 1: Good-Minute SLO Compliance Time-Series Strip (Availability Lens A + Functional Intent Lens B) -->
+    <div id="slo-band" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
 
     <!-- TIER 1: The Menu-Bar Micro-Widget Pill (exelban/stats visual spirit + PSI Impact Color Theming) -->
     <div class="flex flex-col items-center">
       <div class="text-xs text-slate-400 mb-2 flex flex-wrap items-center justify-center gap-2">
-        <span>Click any micro-widget in the pill below to switch the anchored diagnostic popover</span>
+        <span>Click any micro-widget in the pill below to switch the anchored time-series diagnostic popover</span>
         <span>•</span>
-        <span>Hover over any metric to inspect its canonical PCP name, PMID, units &amp; <code class="font-mono text-sky-400">-T</code> help text</span>
+        <span>Hover over any chart to inspect its canonical PCP name, PMID, units &amp; <code class="font-mono text-sky-400">-T</code> help text</span>
       </div>
 
-      <div id="pill-bar" class="w-full max-w-5xl glass-card border-2 rounded-2xl p-2 shadow-2xl grid grid-cols-2 sm:grid-cols-7 gap-2">
-        <!-- Populated dynamically -->
-      </div>
+      <div id="pill-bar" class="w-full max-w-5xl glass-card border-2 rounded-2xl p-2 shadow-2xl grid grid-cols-2 sm:grid-cols-7 gap-2"></div>
     </div>
 
-    <!-- TIER 2: Main Split (Anchored Popover Flyout + PCP Mouseover Help Inspector & pmie Alerts) -->
+    <!-- TIER 2: Main Split (Anchored Time-Series Popover Flyout + PCP Mouseover Help Inspector & pmie Alert Timeline) -->
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
 
       <!-- Left: Anchored Diagnostic Popover Card (7 cols) -->
-      <div id="popover-card" class="lg:col-span-7 glass-card border-2 rounded-2xl overflow-hidden shadow-2xl transition-colors duration-200">
-        <!-- Populated dynamically -->
-      </div>
+      <div id="popover-card" class="lg:col-span-7 glass-card border-2 rounded-2xl overflow-hidden shadow-2xl transition-colors duration-200"></div>
 
-      <!-- Right: PCP Mouseover Help Text Inspector + Live pmie Alert Evaluator (5 cols) -->
+      <!-- Right: PCP Mouseover Help Text Inspector + Live pmie Alert Time Series (5 cols) -->
       <div class="lg:col-span-5 space-y-4">
 
         <!-- PCP Metric Mouseover Help Inspector -->
@@ -101,15 +127,16 @@
           <p id="tt-help" class="text-xs text-slate-400 leading-relaxed"></p>
         </div>
 
-        <!-- Live windows.pmie Alerting Engine -->
+        <!-- Live windows.pmie Alert Time Series + Active Rule Evaluator -->
         <div class="glass-card border rounded-2xl p-4 space-y-2.5 shadow-xl">
           <div class="flex items-center justify-between border-b border-slate-800 pb-2">
             <span class="text-xs font-bold uppercase tracking-wider text-slate-400">
-              Live <code class="font-mono text-sky-400">windows.pmie</code> Rule Evaluator
+              Live <code class="font-mono text-sky-400">windows.pmie</code> Alert Timeline &amp; Rules
             </span>
             <span id="pmie-summary-badge" class="text-xs font-mono font-bold px-2.5 py-0.5 rounded"></span>
           </div>
-          <div id="pmie-list" class="space-y-2 max-h-72 overflow-y-auto pr-1"></div>
+          <div id="pmie-chart-box"></div>
+          <div id="pmie-list" class="space-y-1.5 max-h-56 overflow-y-auto pr-1"></div>
         </div>
 
         <!-- PSI Color Scheme Legend -->
@@ -141,29 +168,46 @@
   <script>
     let activeSource = "live";
     let activeModule = "cpu";
+    let selectedWindowSec = 60;
+    let selectedRefreshMs = 1000;
+    let pollTimerId = null;
     let liveData = null;
     let catalog = {};
+
+    const WINDOW_LABELS = {
+      30: { title: "Last 30s", left: "-30s", mid: "-15s" },
+      60: { title: "Last 1m (60s)", left: "-1m", mid: "-30s" },
+      300: { title: "Last 5m", left: "-5m", mid: "-2.5m" },
+      900: { title: "Last 15m", left: "-15m", mid: "-7.5m" },
+      1800: { title: "Last 30m", left: "-30m", mid: "-15m" },
+      3600: { title: "Last 1h", left: "-1h", mid: "-30m" }
+    };
 
     const SIM_PRESETS = {
       io_stall: {
         label: "Simulate I/O Stall (PSI-03)",
         override: (d) => {
           const c = JSON.parse(JSON.stringify(d));
+          const len = (c.psi_history["io.some"] || []).length || 60;
+          const tailStart = Math.floor(len * 0.7);
           c.disk.read_mb_s = 88.4;
           c.disk.write_mb_s = 64.2;
           c.psi["io.some"] = [46.2, 43.1, 48.5];
           c.psi["io.full"] = [38.7, 35.4, 41.2];
+          c.psi_history["io.some"] = c.psi_history["io.some"].map((v, i) => i >= tailStart ? 46.2 : v);
+          c.psi_history["io.full"] = c.psi_history["io.full"].map((v, i) => i >= tailStart ? 38.7 : v);
           c.psi_themes.disk = { level: "impact", label: "PSI IMPACT", fg: "#f87171", bg: "#2d1219", border: "#ef4444" };
           c.psi_themes.psi = { level: "impact", label: "PSI IMPACT", fg: "#f87171", bg: "#2d1219", border: "#ef4444" };
           c.pmie_rules.forEach(r => {
             if (r.id === "PSI-03") { r.fired = true; r.value = "10s=46.2%, 1m=43.1%"; }
           });
+          c.events_history = c.events_history.map((v, i) => i >= tailStart ? 1 : v);
           if (c.slo) {
             c.slo.lens_a.cur_minute_good = false;
             c.slo.lens_a.compliance_pct = 98.36;
             c.slo.lens_a.budget_left_min = 197;
             c.slo.lens_a.bad_minutes = 4;
-            c.slo.lens_a.minute_bars = [...c.slo.lens_a.minute_bars.slice(0, -2), 0, 0];
+            c.slo.lens_a.compliance_history = c.slo.lens_a.compliance_history.map((v, i) => i >= tailStart ? 98.36 : v);
             c.slo.slis.forEach(s => { if (s.id === "SLI-A6") { s.good = false; s.detail = "I/O PSI 46.2% (>40% threshold breached)"; } });
           }
           return c;
@@ -173,23 +217,29 @@
         label: "Simulate Mem Thrash (PSI-02)",
         override: (d) => {
           const c = JSON.parse(JSON.stringify(d));
+          const len = (c.psi_history["memory.some"] || []).length || 60;
+          const tailStart = Math.floor(len * 0.7);
           c.memory.used_pct = 96.8;
           c.memory.commit_pct = 95.2;
           c.memory.avail_gb = 0.5;
+          c.memory.commit_history = c.memory.commit_history.map((v, i) => i >= tailStart ? 95.2 : v);
           c.psi["memory.some"] = [54.8, 38.4, 19.2];
           c.psi["memory.full"] = [24.6, 16.8, 7.4];
+          c.psi_history["memory.some"] = c.psi_history["memory.some"].map((v, i) => i >= tailStart ? 54.8 : v);
+          c.psi_history["memory.full"] = c.psi_history["memory.full"].map((v, i) => i >= tailStart ? 24.6 : v);
           c.psi_themes.memory = { level: "impact", label: "PSI IMPACT", fg: "#f87171", bg: "#2d1219", border: "#ef4444" };
           c.psi_themes.psi = { level: "impact", label: "PSI IMPACT", fg: "#f87171", bg: "#2d1219", border: "#ef4444" };
           c.pmie_rules.forEach(r => {
             if (r.id === "PSI-02") { r.fired = true; r.value = "full=16.8%, some=54.8%"; }
             if (r.id === "MEM-01" || r.id === "MEM-02") { r.fired = true; }
           });
+          c.events_history = c.events_history.map((v, i) => i >= tailStart ? 2 : v);
           if (c.slo) {
             c.slo.lens_a.cur_minute_good = false;
             c.slo.lens_a.compliance_pct = 96.72;
             c.slo.lens_a.budget_left_min = 195;
             c.slo.lens_a.bad_minutes = 6;
-            c.slo.lens_a.minute_bars = [...c.slo.lens_a.minute_bars.slice(0, -3), 0, 0, 0];
+            c.slo.lens_a.compliance_history = c.slo.lens_a.compliance_history.map((v, i) => i >= tailStart ? 96.72 : v);
             c.slo.slis.forEach(s => { if (s.id === "SLI-A5") { s.good = false; s.detail = "Commit 95.2% (>=92%), Mem Full PSI 24.6% (>10%)"; } });
           }
           return c;
@@ -199,29 +249,61 @@
         label: "Simulate DPC Storm (PSI-04)",
         override: (d) => {
           const c = JSON.parse(JSON.stringify(d));
+          const len = (c.cpu.dpc_intr_history || []).length || 60;
+          const tailStart = Math.floor(len * 0.7);
           c.cpu.total_pct = 89.4;
           c.cpu.sys_pct = 64.2;
           c.cpu.dpc_pct = 19.8;
           c.cpu.intr_pct = 6.4;
+          c.cpu.dpc_intr_history = c.cpu.dpc_intr_history.map((v, i) => i >= tailStart ? 26.2 : v);
           c.psi["cpu.some"] = [42.0, 31.5, 18.4];
           c.psi["irq.full"] = [26.2, 21.4, 15.8];
+          c.psi_history["cpu.some"] = c.psi_history["cpu.some"].map((v, i) => i >= tailStart ? 42.0 : v);
+          c.psi_history["irq.full"] = c.psi_history["irq.full"].map((v, i) => i >= tailStart ? 26.2 : v);
           c.psi_themes.cpu = { level: "impact", label: "PSI IMPACT", fg: "#f87171", bg: "#2d1219", border: "#ef4444" };
           c.psi_themes.psi = { level: "impact", label: "PSI IMPACT", fg: "#f87171", bg: "#2d1219", border: "#ef4444" };
           c.pmie_rules.forEach(r => {
             if (r.id === "PSI-01" || r.id === "PSI-04" || r.id === "CPU-02") { r.fired = true; }
           });
+          c.events_history = c.events_history.map((v, i) => i >= tailStart ? 2 : v);
           if (c.slo) {
             c.slo.lens_a.cur_minute_good = false;
             c.slo.lens_a.compliance_pct = 98.36;
             c.slo.lens_a.budget_left_min = 198;
             c.slo.lens_a.bad_minutes = 3;
-            c.slo.lens_a.minute_bars = [...c.slo.lens_a.minute_bars.slice(0, -2), 0, 0];
+            c.slo.lens_a.compliance_history = c.slo.lens_a.compliance_history.map((v, i) => i >= tailStart ? 98.36 : v);
             c.slo.slis.forEach(s => { if (s.id === "SLI-A4") { s.good = false; s.detail = "CPU PSI 42.0% (>25%), IRQ Full PSI 26.2% (>15%)"; } });
           }
           return c;
         }
       }
     };
+
+    function updateWindowBadge() {
+      const wMeta = WINDOW_LABELS[selectedWindowSec] || WINDOW_LABELS[60];
+      const rTxt = selectedRefreshMs === 0 ? "Paused" : `${selectedRefreshMs / 1000}s`;
+      document.getElementById("window-badge").textContent = `Window: ${wMeta.title} • Poll: ${rTxt}`;
+    }
+
+    function onWindowChange(val) {
+      selectedWindowSec = parseInt(val, 10) || 60;
+      updateWindowBadge();
+      if (liveData) renderDashboard(getEffectiveData());
+      pollStats();
+    }
+
+    function onRefreshChange(val) {
+      selectedRefreshMs = parseInt(val, 10);
+      updateWindowBadge();
+      if (pollTimerId) {
+        clearInterval(pollTimerId);
+        pollTimerId = null;
+      }
+      if (selectedRefreshMs > 0) {
+        pollTimerId = setInterval(pollStats, selectedRefreshMs);
+        pollStats();
+      }
+    }
 
     function themeClasses(th) {
       if (!th || th.level === "nominal") {
@@ -280,20 +362,91 @@
       return liveData;
     }
 
-    function svgSparkline(series, strokeHex, maxVal = 100) {
-      if (!series || series.length < 2) return "";
-      const w = 520, h = 68;
-      const top = Math.max(maxVal, ...series, 1);
-      const pts = series.map((v, i) => {
-        const x = (i / (series.length - 1)) * w;
-        const y = h - Math.min(1, v / top) * (h - 10) - 5;
-        return `${x.toFixed(1)},${y.toFixed(1)}`;
-      }).join(" ");
-      return `
-        <svg viewBox="0 0 ${w} ${h}" class="w-full h-16 glass-panel border rounded-xl overflow-hidden">
-          <polyline fill="none" stroke="${strokeHex}" stroke-width="2.2" points="${pts}" />
-        </svg>
-      `;
+    // Multi-Series Time-Series SVG Chart Builder for App 1
+    function svgMultiTimeSeries({
+      seriesList, // [{ name: 'CPU %', data: [...], color: '#38bdf8', fillOpacity: 0.12 }]
+      yMin = 0,
+      yMax = 100,
+      thresholds = [], // [{ value: 90, label: '90%', shadeAbove: true }]
+      height = 95,
+      unit = "%"
+    }) {
+      const w = 480;
+      const h = height;
+      const padL = 38;
+      const padR = 10;
+      const padT = 10;
+      const padB = 16;
+      const plotW = w - padL - padR;
+      const plotH = h - padT - padB;
+      const winMeta = WINDOW_LABELS[selectedWindowSec] || WINDOW_LABELS[60];
+
+      let effectiveMax = yMax;
+      seriesList.forEach(s => {
+        if (s.data && s.data.length) {
+          const m = Math.max(...s.data);
+          if (m > effectiveMax && yMin === 0) effectiveMax = Math.ceil(m * 1.15);
+        }
+      });
+
+      const yToPx = (val) => {
+        const clamped = Math.max(yMin, Math.min(effectiveMax, val));
+        const ratio = (clamped - yMin) / Math.max(1e-6, effectiveMax - yMin);
+        return padT + plotH - ratio * plotH;
+      };
+
+      const legendHtml = seriesList.some(s => s.name)
+        ? `<div class="flex flex-wrap items-center gap-3 text-[11px] font-mono text-slate-300 pb-1">
+            ${seriesList.filter(s => s.name).map(s => {
+              const lastVal = (s.data && s.data.length) ? s.data[s.data.length - 1] : 0;
+              const fmtVal = typeof lastVal === "number" ? (lastVal % 1 === 0 ? lastVal : lastVal.toFixed(1)) : lastVal;
+              return `<span class="flex items-center gap-1"><span class="w-2.5 h-1.5 rounded-xs inline-block" style="background:${s.color}"></span><span>${s.name}: <strong>${fmtVal}${unit}</strong></span></span>`;
+            }).join("")}
+          </div>`
+        : "";
+
+      let svg = `<svg viewBox="0 0 ${w} ${h}" class="w-full h-24 glass-panel border rounded-xl overflow-visible">`;
+      [yMin, (yMin + effectiveMax) / 2, effectiveMax].forEach(gv => {
+        const py = yToPx(gv);
+        svg += `<line x1="${padL}" y1="${py}" x2="${w - padR}" y2="${py}" stroke="#1e293b" stroke-width="1" />`;
+        svg += `<text x="${padL - 4}" y="${py + 3}" text-anchor="end" fill="#64748b" font-size="8" font-family="Consolas, monospace">${gv.toFixed(gv % 1 === 0 ? 0 : 1)}${unit}</text>`;
+      });
+
+      thresholds.forEach(th => {
+        if (th.value < yMin || th.value > effectiveMax) return;
+        const ty = yToPx(th.value);
+        if (th.shadeAbove) {
+          svg += `<rect x="${padL}" y="${padT}" width="${plotW}" height="${Math.max(0, ty - padT)}" fill="rgba(225, 29, 72, 0.1)" />`;
+        }
+        if (th.shadeBelow) {
+          svg += `<rect x="${padL}" y="${ty}" width="${plotW}" height="${Math.max(0, padT + plotH - ty)}" fill="rgba(225, 29, 72, 0.1)" />`;
+        }
+        svg += `<line x1="${padL}" y1="${ty}" x2="${w - padR}" y2="${ty}" stroke="#d97706" stroke-width="1.3" stroke-dasharray="4,3" />`;
+        if (th.label) {
+          svg += `<text x="${w - padR - 2}" y="${Math.max(padT + 8, ty - 3)}" text-anchor="end" fill="#fbbf24" font-size="8" font-family="Consolas, monospace">${th.label}</text>`;
+        }
+      });
+
+      seriesList.forEach(s => {
+        const arr = s.data || [];
+        if (!arr.length) return;
+        const pts = arr.map((v, idx) => {
+          const px = padL + (idx / Math.max(1, arr.length - 1)) * plotW;
+          const py = yToPx(v);
+          return `${px.toFixed(1)},${py.toFixed(1)}`;
+        });
+        if (s.fillOpacity) {
+          const areaPts = `${padL},${padT + plotH} ` + pts.join(" ") + ` ${padL + plotW},${padT + plotH}`;
+          svg += `<polygon points="${areaPts}" fill="${s.color}" fill-opacity="${s.fillOpacity}" />`;
+        }
+        svg += `<polyline fill="none" stroke="${s.color}" stroke-width="1.9" points="${pts.join(" ")}" />`;
+      });
+
+      svg += `<text x="${padL}" y="${h - 3}" fill="#64748b" font-size="8" font-family="Consolas, monospace">${winMeta.left}</text>`;
+      svg += `<text x="${padL + plotW / 2}" y="${h - 3}" text-anchor="middle" fill="#64748b" font-size="8" font-family="Consolas, monospace">${winMeta.mid}</text>`;
+      svg += `<text x="${w - padR}" y="${h - 3}" text-anchor="end" fill="#94a3b8" font-size="8" font-family="Consolas, monospace">now</text>`;
+      svg += `</svg>`;
+      return legendHtml + svg;
     }
 
     function renderDashboard(d) {
@@ -301,10 +454,10 @@
       catalog = d.pcp_catalog || catalog;
 
       document.getElementById("host-title").textContent = `host_stats — ${d.hostname} (${d.ncpu} Logical Cores)`;
-      document.getElementById("host-clock").textContent = `Updated ${d.timestamp}`;
+      document.getElementById("host-clock").textContent = `Updated ${d.timestamp} (${d.utc_timestamp || ''})`;
 
       const srcs = [
-        ["live", "LIVE 1s (Native + PCP)"],
+        ["live", "LIVE (Native + PCP)"],
         ["io_stall", "Sim: I/O Stall (PSI-03)"],
         ["mem_thrash", "Sim: Mem Thrash (PSI-02)"],
         ["dpc_storm", "Sim: DPC Storm (PSI-04)"]
@@ -402,17 +555,14 @@
         }
       ];
 
-      // Band 1: SLO Compliance Strip (% of Good Minutes across Lens A & Lens B)
+      // Band 1: SLO Compliance Time-Series Cards (Lens A & Lens B)
       if (d.slo) {
-        const renderLensCard = (lens, key) => {
+        const renderLensCard = (lens, colorHex) => {
           const met = lens.compliance_pct >= lens.objective_pct && lens.cur_minute_good;
           const borderCls = met ? "border-emerald-500/30 bg-[#101823]" : "border-rose-500/60 bg-rose-500/10";
           const badgeCls = lens.cur_minute_good
             ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
             : "bg-rose-500/20 text-rose-300 border-rose-500/50";
-          const barsHtml = (lens.minute_bars || []).map(b =>
-            `<div class="h-3.5 flex-1 rounded-xs ${b ? 'bg-emerald-400/80' : 'bg-rose-500'}" title="${b ? 'Good Minute (100% expectations met)' : 'Bad Minute (Expectation breached)'}"></div>`
-          ).join("");
           return `
             <div onclick="selectModule('slo')" class="glass-card border ${borderCls} rounded-2xl p-3.5 cursor-pointer hover:border-sky-400/60 transition space-y-2 shadow-lg">
               <div class="flex items-center justify-between gap-2">
@@ -424,27 +574,23 @@
                   ${lens.cur_minute_good ? "MINUTE: GOOD" : "MINUTE: BAD (BURNING)"}
                 </span>
               </div>
-              <div class="flex flex-wrap items-baseline justify-between gap-2 pt-0.5 font-mono">
-                <div>
-                  <span class="text-xl font-bold ${met ? 'text-emerald-400' : 'text-rose-400'}">${lens.compliance_pct.toFixed(2)}%</span>
-                  <span class="text-xs text-slate-400 ml-1">good mins (Target ≥ ${lens.objective_pct.toFixed(2)}%)</span>
-                </div>
-                <div class="text-xs text-slate-300">
-                  Budget Left: <strong class="${lens.budget_left_min < 40 ? 'text-rose-400' : 'text-emerald-400'}">${lens.budget_left_min}m</strong> / ${lens.budget_28d_min}m (28d) · Unknown: ${lens.unknown_pct.toFixed(1)}%
-                </div>
+              <div class="flex flex-wrap items-baseline justify-between gap-2 font-mono text-xs">
+                <span>Compliance: <strong class="text-base ${met ? 'text-emerald-400' : 'text-rose-400'}">${lens.compliance_pct.toFixed(2)}%</strong> (Target ≥ ${lens.objective_pct.toFixed(2)}%)</span>
+                <span>Budget Left: <strong class="text-emerald-300">${lens.budget_left_min}m</strong> / ${lens.budget_28d_min}m</span>
               </div>
-              <div class="space-y-1">
-                <div class="flex justify-between text-[11px] font-mono text-slate-400">
-                  <span>Last 30 Judged Minutes (Green = Entire Minute Met Expectations)</span>
-                  <span>Bad Mins: ${lens.bad_minutes}m</span>
-                </div>
-                <div class="flex items-center gap-0.5">${barsHtml}</div>
-              </div>
+              ${svgMultiTimeSeries({
+                seriesList: [{ name: "Good-Minute %", data: lens.compliance_history || Array(60).fill(lens.compliance_pct), color: colorHex, fillOpacity: 0.12 }],
+                yMin: 96.0,
+                yMax: 100.0,
+                thresholds: [{ value: lens.objective_pct, label: `${lens.objective_pct}% SLO`, shadeBelow: true }],
+                height: 76,
+                unit: "%"
+              })}
             </div>
           `;
         };
         document.getElementById("slo-band").innerHTML =
-          renderLensCard(d.slo.lens_a, "a") + renderLensCard(d.slo.lens_b, "b");
+          renderLensCard(d.slo.lens_a, "#34d399") + renderLensCard(d.slo.lens_b, "#38bdf8");
       }
 
       document.getElementById("pill-bar").innerHTML = pillMods.map(m => {
@@ -463,7 +609,7 @@
         `;
       }).join("");
 
-      // pmie list
+      // Right Column: PMIE Alert Time Series + Rule List
       const badge = document.getElementById("pmie-summary-badge");
       if (firedRules.length === 0) {
         badge.textContent = "0 ALERTS (HEALTHY)";
@@ -473,17 +619,25 @@
         badge.className = "text-xs font-mono font-bold px-2.5 py-0.5 rounded bg-rose-500/20 text-rose-400 border border-rose-500/50";
       }
 
+      document.getElementById("pmie-chart-box").innerHTML = svgMultiTimeSeries({
+        seriesList: [
+          { name: "Active Alerts", data: d.events_history || Array(60).fill(0), color: "#f43f5e", fillOpacity: 0.16 }
+        ],
+        yMin: 0,
+        yMax: 4,
+        thresholds: [{ value: 1, label: "≥1 Alert", shadeAbove: true }],
+        height: 75,
+        unit: ""
+      });
+
       document.getElementById("pmie-list").innerHTML = d.pmie_rules.map(r => {
         const cls = r.fired
           ? (r.severity === "CRIT" ? "border-rose-500/50 bg-rose-500/15 text-rose-200" : "border-amber-500/50 bg-amber-500/15 text-amber-200")
           : "border-slate-800 glass-panel text-slate-400";
         return `
-          <div onmouseenter="showTooltip('${r.metric}')" class="p-2.5 rounded-xl border ${cls} space-y-1 cursor-pointer">
-            <div class="flex items-center justify-between text-xs font-mono">
-              <span class="font-bold">${r.id} • ${r.name}</span>
-              <span class="font-bold">${r.fired ? `[${r.severity}] ${r.value}` : `OK (${r.value})`}</span>
-            </div>
-            <div class="text-xs font-mono opacity-75 truncate">${r.expr}</div>
+          <div onmouseenter="showTooltip('${r.metric}')" class="p-2 rounded-xl border ${cls} flex items-center justify-between text-xs font-mono cursor-pointer">
+            <span class="font-bold truncate">${r.id} • ${r.name}</span>
+            <span class="font-bold shrink-0 ml-2">${r.fired ? `[${r.severity}] ${r.value}` : `OK (${r.value})`}</span>
           </div>
         `;
       }).join("");
@@ -502,56 +656,52 @@
         pop.innerHTML = `
           <div class="p-4 border-b border-slate-800 flex items-center justify-between ${th.pill}">
             <div>
-              <div class="text-base font-bold">CPU &amp; NT Kernel Scheduler</div>
-              <div class="text-xs font-mono text-slate-400">kernel.all.cpu.util.total • ${c.total_pct.toFixed(1)}%</div>
+              <div class="text-base font-bold">CPU &amp; NT Kernel Scheduler Time Series</div>
+              <div class="text-xs font-mono text-slate-400">kernel.all.cpu.util.total • Timer: ${c.timer_ms} ms</div>
             </div>
             <span class="px-2.5 py-1 rounded-lg text-xs font-mono font-bold border ${th.badge}">${rawTh.label}</span>
           </div>
-          <div class="p-4 space-y-4 text-xs">
+          <div class="p-4 space-y-3.5 text-xs">
             <div onmouseenter="showTooltip('kernel.all.cpu.util.total')" class="cursor-pointer">
-              ${svgSparkline(c.history, rawTh.fg || "#38bdf8", 100)}
+              <div class="font-bold text-slate-200 mb-1">1. Total, User &amp; Kernel CPU Utilization (%)</div>
+              ${svgMultiTimeSeries({
+                seriesList: [
+                  { name: "Total %", data: c.history, color: "#38bdf8", fillOpacity: 0.12 },
+                  { name: "User %", data: c.user_history, color: "#34d399", fillOpacity: 0.05 },
+                  { name: "Kernel %", data: c.sys_history, color: "#a78bfa", fillOpacity: 0.08 }
+                ],
+                yMin: 0,
+                yMax: 100,
+                thresholds: [{ value: 90, label: "90% Sat", shadeAbove: true }]
+              })}
             </div>
-            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-              <div onmouseenter="showTooltip('kernel.all.cpu.user')" class="p-2.5 rounded-xl glass-panel border cursor-pointer">
-                <div class="font-mono text-slate-400">cpu.user</div>
-                <div class="text-base font-mono font-bold text-sky-400 mt-0.5">${c.user_pct.toFixed(1)}%</div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div onmouseenter="showTooltip('kernel.all.cpu.dpc')" class="cursor-pointer">
+                <div class="font-bold text-slate-200 mb-1">2. Kernel DPC &amp; Hardware ISR (%)</div>
+                ${svgMultiTimeSeries({
+                  seriesList: [
+                    { name: "DPC+ISR", data: c.dpc_intr_history, color: "#f59e0b", fillOpacity: 0.14 },
+                    { name: "DPC %", data: c.dpc_history, color: "#38bdf8", fillOpacity: 0.05 }
+                  ],
+                  yMin: 0,
+                  yMax: 30,
+                  thresholds: [{ value: 15, label: "15% Ceiling", shadeAbove: true }]
+                })}
               </div>
-              <div onmouseenter="showTooltip('kernel.all.cpu.sys')" class="p-2.5 rounded-xl glass-panel border cursor-pointer">
-                <div class="font-mono text-slate-400">cpu.sys</div>
-                <div class="text-base font-mono font-bold text-purple-400 mt-0.5">${c.sys_pct.toFixed(1)}%</div>
-              </div>
-              <div onmouseenter="showTooltip('kernel.all.cpu.dpc')" class="p-2.5 rounded-xl glass-panel border cursor-pointer">
-                <div class="font-mono text-slate-400">cpu.dpc + intr</div>
-                <div class="text-base font-mono font-bold ${c.dpc_pct > 10 ? 'text-rose-400' : 'text-emerald-400'} mt-0.5">${(c.dpc_pct + c.intr_pct).toFixed(2)}%</div>
-              </div>
-              <div onmouseenter="showTooltip('kernel.windows.timer.current_ms')" class="p-2.5 rounded-xl glass-panel border cursor-pointer">
-                <div class="font-mono text-slate-400">timer.current_ms</div>
-                <div class="text-base font-mono font-bold text-amber-400 mt-0.5">${c.timer_ms} ms</div>
-              </div>
-            </div>
-
-            <div onmouseenter="showTooltip('kernel.all.load')" class="p-3 rounded-xl glass-panel border flex items-center justify-between font-mono cursor-pointer">
-              <span class="text-slate-400">kernel.all.load (1m / 5m / 15m)</span>
-              <span class="font-bold text-sm">${c.load[0].toFixed(2)}  /  ${c.load[1].toFixed(2)}  /  ${c.load[2].toFixed(2)}</span>
-            </div>
-
-            <div onmouseenter="showTooltip('kernel.percpu.cpu.freq_mhz')" class="space-y-2 cursor-pointer">
-              <div class="font-bold uppercase tracking-wider text-slate-400">Per-Core Utilization &amp; Clock (kernel.percpu.cpu.freq_mhz)</div>
-              <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                ${c.cores.slice(0, 12).map((cp, i) => `
-                  <div class="p-2 rounded-lg glass-panel border">
-                    <div class="flex justify-between font-mono mb-1">
-                      <span class="text-slate-400">cpu${i} (${c.freqs_mhz[i] || 0}MHz)</span>
-                      <span class="font-bold">${cp.toFixed(0)}%</span>
-                    </div>
-                    <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
-                      <div class="h-full ${cp > 85 ? 'bg-rose-400' : (cp > 65 ? 'bg-amber-400' : 'bg-sky-400')}" style="width:${cp}%"></div>
-                    </div>
-                  </div>
-                `).join("")}
+              <div onmouseenter="showTooltip('kernel.all.load')" class="cursor-pointer">
+                <div class="font-bold text-slate-200 mb-1">3. System Run-Queue Load (1m / 5m)</div>
+                ${svgMultiTimeSeries({
+                  seriesList: [
+                    { name: "Load 1m", data: c.load_1m_history, color: "#38bdf8", fillOpacity: 0.1 },
+                    { name: "Load 5m", data: c.load_5m_history, color: "#34d399", fillOpacity: 0.05 }
+                  ],
+                  yMin: 0,
+                  yMax: Math.max(d.ncpu * 1.5, 8),
+                  thresholds: [{ value: d.ncpu, label: `${d.ncpu} Cores`, shadeAbove: true }],
+                  unit: ""
+                })}
               </div>
             </div>
-
             <div class="space-y-1.5">
               <div class="font-bold uppercase tracking-wider text-slate-400">Top CPU Processes (process.psinfo.cpu_time)</div>
               ${d.processes.top_cpu.slice(0, 5).map(p => `
@@ -568,36 +718,55 @@
         pop.innerHTML = `
           <div class="p-4 border-b border-slate-800 flex items-center justify-between ${th.pill}">
             <div>
-              <div class="text-base font-bold">Memory, Page Lists &amp; Commit Charge</div>
-              <div class="text-xs font-mono text-slate-400">mem.util.used • ${m.used_gb} / ${m.total_gb} GB (${m.used_pct.toFixed(1)}%)</div>
+              <div class="text-base font-bold">Memory, Commit Charge &amp; Kernel Pools Time Series</div>
+              <div class="text-xs font-mono text-slate-400">mem.util.used • ${m.used_gb} / ${m.total_gb} GB • Handles: ${m.handles.toLocaleString()}</div>
             </div>
             <span class="px-2.5 py-1 rounded-lg text-xs font-mono font-bold border ${th.badge}">${rawTh.label}</span>
           </div>
-          <div class="p-4 space-y-4 text-xs">
-            <div onmouseenter="showTooltip('mem.util.used')" class="cursor-pointer">
-              ${svgSparkline(m.history, rawTh.fg || "#34d399", 100)}
+          <div class="p-4 space-y-3.5 text-xs">
+            <div onmouseenter="showTooltip('mem.util.commit_pct')" class="cursor-pointer">
+              <div class="font-bold text-slate-200 mb-1">1. Physical RAM Used % &amp; Commit Charge % vs. 92% OOM Limit</div>
+              ${svgMultiTimeSeries({
+                seriesList: [
+                  { name: "RAM Used %", data: m.history, color: "#34d399", fillOpacity: 0.1 },
+                  { name: "Commit %", data: m.commit_history, color: "#a78bfa", fillOpacity: 0.12 }
+                ],
+                yMin: 0,
+                yMax: 100,
+                thresholds: [{ value: 92, label: "92% OOM Limit", shadeAbove: true }]
+              })}
             </div>
-            <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-              <div onmouseenter="showTooltip('mem.util.available')" class="p-2.5 rounded-xl glass-panel border cursor-pointer">
-                <div class="font-mono text-slate-400">mem.util.available</div>
-                <div class="text-base font-mono font-bold text-emerald-400 mt-0.5">${m.avail_gb} GB</div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div onmouseenter="showTooltip('mem.util.available')" class="cursor-pointer">
+                <div class="font-bold text-slate-200 mb-1">2. Available RAM &amp; Standby Cache (GB)</div>
+                ${svgMultiTimeSeries({
+                  seriesList: [
+                    { name: "Avail GB", data: m.avail_gb_history, color: "#34d399", fillOpacity: 0.12 },
+                    { name: "Cache GB", data: m.cache_gb_history, color: "#38bdf8", fillOpacity: 0.06 }
+                  ],
+                  yMin: 0,
+                  yMax: Math.max(8, m.total_gb),
+                  thresholds: [{ value: 1.0, label: "1GB Low", shadeBelow: true }],
+                  unit: "G"
+                })}
               </div>
-              <div onmouseenter="showTooltip('mem.util.cached')" class="p-2.5 rounded-xl glass-panel border cursor-pointer">
-                <div class="font-mono text-slate-400">mem.util.cached</div>
-                <div class="text-base font-mono font-bold text-sky-400 mt-0.5">${m.cache_gb} GB</div>
+              <div onmouseenter="showTooltip('mem.pool.nonpaged_bytes')" class="cursor-pointer">
+                <div class="font-bold text-slate-200 mb-1">3. Kernel Nonpaged &amp; Paged Pool (MB)</div>
+                ${svgMultiTimeSeries({
+                  seriesList: [
+                    { name: "Nonpaged", data: m.nonpaged_mb_history, color: "#fbbf24", fillOpacity: 0.12 },
+                    { name: "Paged", data: m.paged_mb_history, color: "#a78bfa", fillOpacity: 0.06 }
+                  ],
+                  yMin: 0,
+                  yMax: Math.max(2048, m.nonpaged_mb * 1.4),
+                  thresholds: [],
+                  unit: "M"
+                })}
               </div>
-              <div onmouseenter="showTooltip('mem.util.commit_pct')" class="p-2.5 rounded-xl glass-panel border cursor-pointer">
-                <div class="font-mono text-slate-400">mem.util.commit_pct</div>
-                <div class="text-base font-mono font-bold ${m.commit_pct > 88 ? 'text-rose-400' : 'text-amber-400'} mt-0.5">${m.commit_pct.toFixed(1)}% (${m.commit_gb}/${m.commit_limit_gb}G)</div>
-              </div>
-            </div>
-            <div onmouseenter="showTooltip('mem.pool.nonpaged_bytes')" class="p-3 rounded-xl glass-panel border flex justify-between font-mono cursor-pointer">
-              <span>mem.pool.nonpaged_bytes: <strong>${m.nonpaged_mb} MB</strong></span>
-              <span>kernel.windows.objects.handles: <strong>${m.handles.toLocaleString()}</strong></span>
             </div>
             <div class="space-y-1.5">
               <div class="font-bold uppercase tracking-wider text-slate-400">Top Memory Working Set (process.memory.rss)</div>
-              ${d.processes.top_mem.slice(0, 6).map(p => `
+              ${d.processes.top_mem.slice(0, 5).map(p => `
                 <div class="px-3 py-1.5 rounded-lg glass-panel border flex justify-between font-mono">
                   <span class="font-semibold text-slate-200">${p.name} <span class="text-slate-500">(PID ${p.pid} • ${p.threads}t)</span></span>
                   <span class="font-bold text-emerald-400">${p.rss_mb.toFixed(1)} MB</span>
@@ -611,32 +780,60 @@
         pop.innerHTML = `
           <div class="p-4 border-b border-slate-800 flex items-center justify-between ${th.pill}">
             <div>
-              <div class="text-base font-bold">Network &amp; Per-Socket TCP Telemetry (Domain 154)</div>
+              <div class="text-base font-bold">Network &amp; Per-Socket TCP Time Series (Domain 154)</div>
               <div class="text-xs font-mono text-slate-400">network.persocket.* • ESTAB: ${n.state_counts.ESTAB} | LISTEN: ${n.state_counts.LISTEN} | CLOSE-WAIT: ${n.state_counts["CLOSE-WAIT"]}</div>
             </div>
             <span class="px-2.5 py-1 rounded-lg text-xs font-mono font-bold border ${th.badge}">${rawTh.label}</span>
           </div>
-          <div class="p-4 space-y-4 text-xs">
+          <div class="p-4 space-y-3.5 text-xs">
             <div onmouseenter="showTooltip('network.interface.in.bytes')" class="cursor-pointer">
-              ${svgSparkline(n.rx_history, "#38bdf8", 500)}
+              <div class="font-bold text-slate-200 mb-1">1. Interface RX &amp; TX Throughput (KB/s)</div>
+              ${svgMultiTimeSeries({
+                seriesList: [
+                  { name: "RX KB/s", data: n.rx_history, color: "#38bdf8", fillOpacity: 0.12 },
+                  { name: "TX KB/s", data: n.tx_history, color: "#a78bfa", fillOpacity: 0.1 }
+                ],
+                yMin: 0,
+                yMax: 500,
+                thresholds: [],
+                unit: "K"
+              })}
             </div>
-            <div class="grid grid-cols-2 gap-2.5 font-mono">
-              <div onmouseenter="showTooltip('network.interface.in.bytes')" class="p-2.5 rounded-xl glass-panel border cursor-pointer">
-                <span class="text-slate-400">▼ network.interface.in.bytes:</span>
-                <span class="font-bold text-sky-400 ml-1">${n.rx_kb_s.toFixed(1)} KB/s</span>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div onmouseenter="showTooltip('network.persocket.rtt')" class="cursor-pointer">
+                <div class="font-bold text-slate-200 mb-1">2. Per-Socket TCP RTT: P50 &amp; P99 (ms)</div>
+                ${svgMultiTimeSeries({
+                  seriesList: [
+                    { name: "P50 (Med)", data: n.rtt_p50_history, color: "#38bdf8", fillOpacity: 0.08 },
+                    { name: "P99 (Tail)", data: n.rtt_p99_history, color: "#fb7185", fillOpacity: 0.14 }
+                  ],
+                  yMin: 0,
+                  yMax: 200,
+                  thresholds: [{ value: 100, label: "100ms SLO", shadeAbove: true }],
+                  unit: "ms"
+                })}
               </div>
-              <div onmouseenter="showTooltip('network.interface.out.bytes')" class="p-2.5 rounded-xl glass-panel border cursor-pointer">
-                <span class="text-slate-400">▲ network.interface.out.bytes:</span>
-                <span class="font-bold text-purple-400 ml-1">${n.tx_kb_s.toFixed(1)} KB/s</span>
+              <div onmouseenter="showTooltip('network.persocket.state')" class="cursor-pointer">
+                <div class="font-bold text-slate-200 mb-1">3. Active Socket States Over Time</div>
+                ${svgMultiTimeSeries({
+                  seriesList: [
+                    { name: "ESTAB", data: n.estab_history, color: "#34d399", fillOpacity: 0.08 },
+                    { name: "CLOSE-WAIT", data: n.close_wait_history, color: "#fb7185", fillOpacity: 0.14 }
+                  ],
+                  yMin: 0,
+                  yMax: 120,
+                  thresholds: [{ value: 50, label: "50 CW Leak", shadeAbove: true }],
+                  unit: ""
+                })}
               </div>
             </div>
             <div class="space-y-1.5">
               <div class="font-bold uppercase tracking-wider text-slate-400">Live Per-Socket TCP Connections (network.persocket.process_name)</div>
-              ${n.sockets.map(sk => `
-                <div onmouseenter="showTooltip('network.persocket.process_name')" class="px-3 py-2 rounded-lg glass-panel border flex items-center justify-between font-mono cursor-pointer hover:border-sky-500/40">
+              ${n.sockets.slice(0, 6).map(sk => `
+                <div onmouseenter="showTooltip('network.persocket.process_name')" class="px-3 py-1.5 rounded-lg glass-panel border flex items-center justify-between font-mono cursor-pointer hover:border-sky-500/40">
                   <span class="font-bold text-sky-400">${sk.process} <span class="text-slate-500">(${sk.pid})</span></span>
                   <span class="text-slate-300">${sk.local} → ${sk.remote}</span>
-                  <span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-bold">${sk.state}</span>
+                  <span class="text-emerald-400 font-bold">${sk.rtt_ms}ms • ${sk.state}</span>
                 </div>
               `).join("")}
             </div>
@@ -647,38 +844,52 @@
         pop.innerHTML = `
           <div class="p-4 border-b border-slate-800 flex items-center justify-between ${th.pill}">
             <div>
-              <div class="text-base font-bold">Disk Throughput &amp; Mounted Filesystems</div>
+              <div class="text-base font-bold">Disk Latency, Throughput &amp; Volume Headroom Time Series</div>
               <div class="text-xs font-mono text-slate-400">disk.all.{read,write}_bytes • filesys.full</div>
             </div>
             <span class="px-2.5 py-1 rounded-lg text-xs font-mono font-bold border ${th.badge}">${rawTh.label}</span>
           </div>
-          <div class="p-4 space-y-4 text-xs">
+          <div class="p-4 space-y-3.5 text-xs">
             <div onmouseenter="showTooltip('disk.all.read_bytes')" class="cursor-pointer">
-              ${svgSparkline(dk.r_history, rawTh.fg || "#34d399", 50)}
+              <div class="font-bold text-slate-200 mb-1">1. Counter-Derived Disk Read &amp; Write Latency (mean, ms)</div>
+              ${svgMultiTimeSeries({
+                seriesList: [
+                  { name: "Read (mean)", data: dk.r_await_history, color: "#34d399", fillOpacity: 0.08 },
+                  { name: "Write (mean)", data: dk.w_await_history, color: "#fbbf24", fillOpacity: 0.12 }
+                ],
+                yMin: 0,
+                yMax: 40,
+                thresholds: [{ value: 25, label: "25ms Warn", shadeAbove: true }],
+                unit: "ms"
+              })}
             </div>
-            <div class="grid grid-cols-2 gap-2.5 font-mono">
-              <div onmouseenter="showTooltip('disk.all.read_bytes')" class="p-3 rounded-xl glass-panel border cursor-pointer">
-                <div class="text-slate-400">disk.all.read_bytes</div>
-                <div class="text-base font-bold text-emerald-400 mt-0.5">${dk.read_mb_s.toFixed(2)} MB/s</div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div onmouseenter="showTooltip('disk.all.read_bytes')" class="cursor-pointer">
+                <div class="font-bold text-slate-200 mb-1">2. Disk Read &amp; Write Throughput (MB/s)</div>
+                ${svgMultiTimeSeries({
+                  seriesList: [
+                    { name: "Read MB/s", data: dk.r_history, color: "#38bdf8", fillOpacity: 0.1 },
+                    { name: "Write MB/s", data: dk.w_history, color: "#a78bfa", fillOpacity: 0.1 }
+                  ],
+                  yMin: 0,
+                  yMax: 50,
+                  thresholds: [],
+                  unit: "M"
+                })}
               </div>
-              <div onmouseenter="showTooltip('disk.all.write_bytes')" class="p-3 rounded-xl glass-panel border cursor-pointer">
-                <div class="text-slate-400">disk.all.write_bytes</div>
-                <div class="text-base font-bold text-amber-400 mt-0.5">${dk.write_mb_s.toFixed(2)} MB/s</div>
+              <div onmouseenter="showTooltip('filesys.full')" class="cursor-pointer">
+                <div class="font-bold text-slate-200 mb-1">3. Disk Active % &amp; Volume Full %</div>
+                ${svgMultiTimeSeries({
+                  seriesList: [
+                    { name: "Active %", data: dk.active_pct_history, color: "#fb7185", fillOpacity: 0.12 },
+                    { name: "Volume %", data: dk.max_vol_pct_history, color: "#38bdf8", fillOpacity: 0.06 }
+                  ],
+                  yMin: 0,
+                  yMax: 100,
+                  thresholds: [{ value: 90, label: "90% Limit", shadeAbove: true }],
+                  unit: "%"
+                })}
               </div>
-            </div>
-            <div class="space-y-2">
-              <div class="font-bold uppercase tracking-wider text-slate-400">Mounted Fixed Volumes (filesys.full)</div>
-              ${dk.volumes.map(v => `
-                <div onmouseenter="showTooltip('filesys.full')" class="p-3 rounded-xl glass-panel border space-y-2 cursor-pointer">
-                  <div class="flex justify-between font-mono">
-                    <span class="font-bold text-slate-200">Volume ${v.mount} (NTFS)</span>
-                    <span>${v.used_gb} / ${v.total_gb} GB (${v.pct}%) • ${v.free_gb} GB Avail</span>
-                  </div>
-                  <div class="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden">
-                    <div class="h-full ${v.pct > 85 ? 'bg-rose-400' : 'bg-sky-400'}" style="width:${v.pct}%"></div>
-                  </div>
-                </div>
-              `).join("")}
             </div>
           </div>
         `;
@@ -687,74 +898,108 @@
         pop.innerHTML = `
           <div class="p-4 border-b border-slate-800 flex items-center justify-between ${th.pill}">
             <div>
-              <div class="text-base font-bold">Customer-Centric SLI &amp; Good-Minute SLO Matrix (Lens A &amp; Lens B)</div>
+              <div class="text-base font-bold">Customer-Centric Good-Minute SLO &amp; Burn-Rate Time Series</div>
               <div class="text-xs font-mono text-slate-400">Measure: % of judged minutes where expectations were met for the entire 60s minute</div>
             </div>
             <span class="px-2.5 py-1 rounded-lg text-xs font-mono font-bold border ${th.badge}">28d = 40,320m</span>
           </div>
-          <div class="p-4 space-y-2.5 text-xs max-h-[520px] overflow-y-auto">
-            ${slis.map(s => {
-              const cls = s.good
-                ? "border-slate-800 glass-panel text-slate-200"
-                : "border-rose-500/60 bg-rose-500/15 text-rose-200";
-              const lensBadge = (s.lens === "Availability" || s.lens === "A")
-                ? "bg-sky-500/15 text-sky-300 border-sky-500/30"
-                : "bg-purple-500/15 text-purple-300 border-purple-500/30";
-              return `
-                <div class="p-3 rounded-xl border ${cls} space-y-1">
-                  <div class="flex flex-wrap items-center justify-between gap-2 font-mono">
-                    <div class="flex items-center gap-2">
+          <div class="p-4 space-y-3.5 text-xs">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <div class="font-bold text-slate-200 mb-1">1. 28d Error Budget Remaining (Minutes)</div>
+                ${svgMultiTimeSeries({
+                  seriesList: [
+                    { name: "Lens A Rem", data: d.slo.lens_a.budget_history, color: "#34d399", fillOpacity: 0.12 },
+                    { name: "Lens B Rem", data: d.slo.lens_b.budget_history, color: "#38bdf8", fillOpacity: 0.06 }
+                  ],
+                  yMin: 0,
+                  yMax: 205,
+                  thresholds: [{ value: 40, label: "40m Reserve", shadeBelow: true }],
+                  unit: "m"
+                })}
+              </div>
+              <div>
+                <div class="font-bold text-slate-200 mb-1">2. Multi-Window Burn Rate (x)</div>
+                ${svgMultiTimeSeries({
+                  seriesList: [
+                    { name: "Fast (1h/5m)", data: d.slo.burn_fast_history, color: "#fb7185", fillOpacity: 0.15 },
+                    { name: "Slow (6h/30m)", data: d.slo.burn_slow_history, color: "#fbbf24", fillOpacity: 0.08 }
+                  ],
+                  yMin: 0,
+                  yMax: 20,
+                  thresholds: [{ value: 14.4, label: "14.4x Page", shadeAbove: true }],
+                  unit: "x"
+                })}
+              </div>
+            </div>
+            <div class="space-y-2 max-h-72 overflow-y-auto pr-1">
+              ${slis.map(s => {
+                const cls = s.good
+                  ? "border-slate-800 glass-panel text-slate-200"
+                  : "border-rose-500/60 bg-rose-500/15 text-rose-200";
+                return `
+                  <div class="p-2.5 rounded-xl border ${cls} flex items-center justify-between font-mono">
+                    <div>
                       <span class="font-bold text-sky-400">${s.id}</span>
-                      <span class="font-semibold">${s.name}</span>
-                      <span class="px-2 py-0.5 rounded text-[11px] border ${lensBadge}">Lens: ${s.lens}</span>
+                      <span class="font-semibold ml-1">${s.name}</span>
+                      <div class="text-[11px] text-slate-400">${s.detail}</div>
                     </div>
-                    <span class="font-bold ${s.good ? 'text-emerald-400' : 'text-rose-400'}">
-                      ${s.good ? 'GOOD MINUTE (PASS)' : 'BAD MINUTE (BREACH)'} • Obj: ${s.objective_pct}% (${s.budget_28d_min}m/28d)
+                    <span class="font-bold shrink-0 ml-2 ${s.good ? 'text-emerald-400' : 'text-rose-400'}">
+                      ${s.good ? 'GOOD' : 'BREACH'} (${s.objective_pct}%)
                     </span>
                   </div>
-                  <div class="font-mono text-[11px] text-slate-400">Rule: ${s.metric}</div>
-                  <div class="text-slate-300">${s.detail}</div>
-                </div>
-              `;
-            }).join("")}
+                `;
+              }).join("")}
+            </div>
           </div>
         `;
       } else {
-        // PSI or PMIE module
-        const rows = [
-          ["cpu.some", "kernel.all.pressure.cpu.some.avg", "CPU Stall (some)", "Runnable threads delayed waiting for CPU or preempted by DPC/ISR"],
-          ["memory.some", "kernel.all.pressure.memory.some.avg", "Memory Stall (some)", "Threads stalled waiting on synchronous page-in reads"],
-          ["memory.full", "kernel.all.pressure.memory.full.avg", "Memory Thrash (full)", "All active threads stalled on memory reclaim / LowMemoryWatermark"],
-          ["io.some", "kernel.all.pressure.io.some.avg", "Disk I/O Stall (some)", "Threads waiting on PhysicalDisk I/O completion"],
-          ["io.full", "kernel.all.pressure.io.full.avg", "Disk I/O Bound (full)", "Host I/O-bound across active work"],
-          ["irq.full", "kernel.all.pressure.irq.full.avg", "IRQ / DPC Stall (full)", "CPU capacity preempted by hardware interrupts & DPCs"]
-        ];
+        // PSI or PMIE module: 3 Synchronized Multi-Line PSI Time-Series Graphs
         pop.innerHTML = `
           <div class="p-4 border-b border-slate-800 flex items-center justify-between ${th.pill}">
             <div>
-              <div class="text-base font-bold">Linux PSI Parity — Pressure Stall Information</div>
+              <div class="text-base font-bold">Linux PSI Parity — Pressure Stall Time Series (% Wall Time Stalled)</div>
               <div class="text-xs font-mono text-slate-400">kernel.all.pressure.{cpu,memory,io,irq}.{some,full}.avg</div>
             </div>
             <span class="px-2.5 py-1 rounded-lg text-xs font-mono font-bold border ${th.badge}">${rawTh.label}</span>
           </div>
-          <div class="p-4 space-y-3 text-xs">
-            ${rows.map(([k, m, title, desc]) => {
-              const v = d.psi[k];
-              const col = v[0] >= 35 ? "bg-rose-400" : (v[0] >= 10 ? "bg-amber-400" : "bg-sky-400");
-              const tCol = v[0] >= 35 ? "text-rose-400" : (v[0] >= 10 ? "text-amber-400" : "text-sky-400");
-              return `
-                <div onmouseenter="showTooltip('${m}')" class="p-3 rounded-xl glass-panel border hover:border-sky-500/50 cursor-pointer space-y-1.5">
-                  <div class="flex items-center justify-between">
-                    <span class="font-bold text-slate-200">${title} <code class="font-mono text-slate-400">(${m})</code></span>
-                    <span class="font-mono font-bold ${tCol}">10s: ${v[0].toFixed(1)}% | 1m: ${v[1].toFixed(1)}% | 5m: ${v[2].toFixed(1)}%</span>
-                  </div>
-                  <div class="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
-                    <div class="h-full ${col} transition-all duration-300" style="width:${Math.min(100, v[0])}%"></div>
-                  </div>
-                  <div class="text-slate-400">${desc}</div>
-                </div>
-              `;
-            }).join("")}
+          <div class="p-4 space-y-3.5 text-xs">
+            <div onmouseenter="showTooltip('kernel.all.pressure.memory.full.avg')" class="cursor-pointer">
+              <div class="font-bold text-slate-200 mb-1">1. Memory Pressure Stall (%) — some &amp; full (Fixed 0..25%)</div>
+              ${svgMultiTimeSeries({
+                seriesList: [
+                  { name: "mem.some", data: d.psi_history["memory.some"], color: "#38bdf8", fillOpacity: 0.08 },
+                  { name: "mem.full", data: d.psi_history["memory.full"], color: "#f43f5e", fillOpacity: 0.16 }
+                ],
+                yMin: 0,
+                yMax: 25,
+                thresholds: [{ value: 10, label: "10% Crit (SLI-A5)", shadeAbove: true }]
+              })}
+            </div>
+            <div onmouseenter="showTooltip('kernel.all.pressure.cpu.some.avg')" class="cursor-pointer">
+              <div class="font-bold text-slate-200 mb-1">2. CPU &amp; DPC/ISR Pressure Stall (%) — cpu.some &amp; irq.full (Fixed 0..40%)</div>
+              ${svgMultiTimeSeries({
+                seriesList: [
+                  { name: "cpu.some", data: d.psi_history["cpu.some"], color: "#38bdf8", fillOpacity: 0.1 },
+                  { name: "irq.full", data: d.psi_history["irq.full"], color: "#f59e0b", fillOpacity: 0.15 }
+                ],
+                yMin: 0,
+                yMax: 40,
+                thresholds: [{ value: 25, label: "25% Crit (SLI-A4)", shadeAbove: true }]
+              })}
+            </div>
+            <div onmouseenter="showTooltip('kernel.all.pressure.io.some.avg')" class="cursor-pointer">
+              <div class="font-bold text-slate-200 mb-1">3. Disk I/O Pressure Stall (%) — io.some &amp; io.full (Fixed 0..50%)</div>
+              ${svgMultiTimeSeries({
+                seriesList: [
+                  { name: "io.some", data: d.psi_history["io.some"], color: "#fbbf24", fillOpacity: 0.1 },
+                  { name: "io.full", data: d.psi_history["io.full"], color: "#f43f5e", fillOpacity: 0.16 }
+                ],
+                yMin: 0,
+                yMax: 50,
+                thresholds: [{ value: 40, label: "40% Crit (SLI-A6)", shadeAbove: true }]
+              })}
+            </div>
           </div>
         `;
       }
@@ -762,7 +1007,7 @@
 
     async function pollStats() {
       try {
-        const res = await fetch("/api/stats");
+        const res = await fetch(`/api/stats?window=${selectedWindowSec}`, { cache: "no-store" });
         if (res.ok) {
           liveData = await res.json();
           renderDashboard(getEffectiveData());
@@ -770,8 +1015,9 @@
       } catch (e) {}
     }
 
+    updateWindowBadge();
     pollStats().then(() => showTooltip("kernel.all.cpu.util.total"));
-    setInterval(pollStats, 1000);
+    pollTimerId = setInterval(pollStats, selectedRefreshMs);
   </script>
 </body>
 </html>
