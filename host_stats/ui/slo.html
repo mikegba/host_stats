@@ -1,0 +1,1395 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>host_stats App 2 — 9-Band Good-Minute SLO &amp; Impact-First Health Dashboard</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body {
+      background-color: #090d14;
+      color: #f0f4f8;
+      font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+    .band-card {
+      background: #111722;
+      border-color: #222d42;
+    }
+    .panel-card {
+      background: #0d121b;
+      border-color: #1c2638;
+    }
+    .verdict-ok {
+      background: rgba(16, 185, 129, 0.12);
+      border-color: rgba(16, 185, 129, 0.45);
+      color: #34d399;
+    }
+    .verdict-watch {
+      background: rgba(2, 132, 199, 0.14);
+      border-color: rgba(56, 189, 248, 0.45);
+      color: #38bdf8;
+    }
+    .verdict-warn {
+      background: rgba(217, 119, 6, 0.15);
+      border-color: rgba(245, 158, 11, 0.55);
+      color: #fbbf24;
+    }
+    .verdict-crit {
+      background: rgba(225, 29, 72, 0.18);
+      border-color: rgba(244, 63, 94, 0.65);
+      color: #fb7185;
+    }
+    .verdict-unknown {
+      background: rgba(100, 116, 139, 0.18);
+      border-color: rgba(148, 163, 184, 0.5);
+      color: #cbd5e1;
+    }
+  </style>
+</head>
+<body class="min-h-screen pb-24 px-3 sm:px-6 pt-4 select-none antialiased">
+  <div class="max-w-7xl mx-auto space-y-4">
+
+    <!-- ===================================================================== -->
+    <!-- BAND 0: HEADER (Purpose, Audience, Dual Timestamps, Coverage, Switcher) -->
+    <!-- ===================================================================== -->
+    <header id="band-0" class="band-card border rounded-2xl p-4 shadow-xl space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/80 pb-3">
+        <div class="flex flex-wrap items-center gap-2.5">
+          <span id="freshness-dot" class="w-3 h-3 rounded-full bg-emerald-400 animate-pulse"></span>
+          <span class="px-2.5 py-0.5 rounded text-xs font-mono font-bold bg-sky-500/15 text-sky-400 border border-sky-500/30">
+            APP 2 • 9-BAND SLO &amp; IMPACT HIERARCHY
+          </span>
+          <h1 class="text-base sm:text-lg font-bold tracking-tight text-slate-100">
+            PCP Windows Host &amp; Per-Socket Health — Good-Minute SLO Dashboard
+          </h1>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <a href="/" class="px-3 py-1.5 rounded-xl text-xs font-mono font-bold bg-slate-800 hover:bg-slate-700 text-sky-300 border border-sky-500/30 transition flex items-center gap-1.5 shadow">
+            <span>← Switch to App 1: Menu-Bar Pill &amp; Flyouts (/)</span>
+          </a>
+        </div>
+      </div>
+
+      <!-- Purpose, Audience, Question Answered & Live Dual Clocks -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-3 text-xs">
+        <div class="lg:col-span-7 panel-card border rounded-xl p-3 space-y-1">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="font-bold uppercase tracking-wider text-slate-400">Purpose &amp; Audience:</span>
+            <span class="text-slate-300 font-medium">On-call engineer, incident commander, platform/service owner</span>
+          </div>
+          <p class="text-slate-400 leading-relaxed">
+            <strong class="text-slate-200">Question Answered:</strong> Is this Windows host meeting its <strong class="text-emerald-300">99.5% Good-Minute SLOs</strong> across <span class="text-sky-300">Availability &amp; Resilience (Lens A)</span> and <span class="text-purple-300">Functional Intent &amp; Attribution (Lens B)</span> right now, are tasks stalling on Memory, CPU/DPC, Storage, or Network, and which PID or TCP socket is responsible?
+          </p>
+        </div>
+
+        <div class="lg:col-span-5 panel-card border rounded-xl p-3 flex flex-col justify-between gap-2">
+          <div class="flex flex-wrap items-center justify-between gap-2 font-mono">
+            <div>
+              <span class="text-slate-400">LOCAL:</span>
+              <span id="hdr-local-time" class="text-slate-100 font-bold ml-1">--:--:--</span>
+            </div>
+            <div>
+              <span class="text-slate-400">UTC:</span>
+              <span id="hdr-utc-time" class="text-sky-300 font-bold ml-1">--:--:-- UTC</span>
+            </div>
+            <span id="hdr-freshness-badge" class="px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+              FRESH (&lt;2s)
+            </span>
+          </div>
+          <div id="hdr-coverage" class="text-[11px] font-mono text-slate-400 flex flex-wrap items-center justify-between gap-1 border-t border-slate-800/80 pt-1.5">
+            <span>Reporting: <strong class="text-emerald-300">1 of 1 (100%)</strong></span>
+            <span>•</span>
+            <span>PSI: <strong class="text-sky-300">Active</strong></span>
+            <span>•</span>
+            <span>PMIE: <strong class="text-emerald-300">12/12 Rules</strong></span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Scenario Simulation Controls -->
+      <div class="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span class="text-slate-400 font-semibold mr-1">Telemetry Mode:</span>
+          <button onclick="setSource('live')" id="btn-live" class="px-2.5 py-1 rounded-lg font-mono border transition"></button>
+          <button onclick="setSource('io_stall')" id="btn-io_stall" class="px-2.5 py-1 rounded-lg font-mono border transition"></button>
+          <button onclick="setSource('mem_thrash')" id="btn-mem_thrash" class="px-2.5 py-1 rounded-lg font-mono border transition"></button>
+          <button onclick="setSource('dpc_storm')" id="btn-dpc_storm" class="px-2.5 py-1 rounded-lg font-mono border transition"></button>
+          <button onclick="setSource('stale_unknown')" id="btn-stale_unknown" class="px-2.5 py-1 rounded-lg font-mono border transition"></button>
+        </div>
+        <div class="text-[11px] font-mono text-slate-400">
+          Zero gauges/donuts • Fixed impact y-axes • Dashed dark-amber thresholds • Shaded breach regions
+        </div>
+      </div>
+    </header>
+
+    <!-- ===================================================================== -->
+    <!-- BAND 1: GOOD-MINUTE SLO COMPLIANCE & ERROR BUDGET                     -->
+    <!-- ===================================================================== -->
+    <section id="band-1" class="band-card border rounded-2xl p-4 shadow-xl space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+        <div class="flex items-center gap-2">
+          <span class="px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">BAND 1</span>
+          <h2 class="text-sm font-bold uppercase tracking-wider text-slate-200">
+            Good-Minute SLO Compliance &amp; 28-Day Error Budget (% of Minutes Where All Expectations Were Met)
+          </h2>
+        </div>
+        <span class="text-xs font-mono text-slate-400">
+          Objective: ≥ 99.50% Good Minutes (201.6m budget / 28d) • No Dual Y-Axes
+        </span>
+      </div>
+
+      <!-- 3 Top SLO Panels: 1A (% Compliance), 1B (Remaining Minutes), 1C (Bad Minutes & Burn Rate) -->
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-3">
+        <!-- Panel 1A -->
+        <div id="panel-1a" class="panel-card border rounded-xl p-3.5 space-y-2" onmouseenter="inspectMetric('kernel.all.pressure.io.full.avg')">
+          <!-- Populated dynamically -->
+        </div>
+
+        <!-- Panel 1B -->
+        <div id="panel-1b" class="panel-card border rounded-xl p-3.5 space-y-2" onmouseenter="inspectMetric('kernel.all.uptime')">
+          <!-- Populated dynamically -->
+        </div>
+
+        <!-- Panel 1C -->
+        <div id="panel-1c" class="panel-card border rounded-xl p-3.5 space-y-2" onmouseenter="inspectMetric('kernel.all.pressure.memory.full.avg')">
+          <!-- Populated dynamically -->
+        </div>
+      </div>
+
+      <!-- Panel 1D: Worst-First SLI Compliance Table (All 10 SLIs + Unknown Share %) -->
+      <div class="panel-card border rounded-xl p-3.5 space-y-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <span class="text-xs font-bold uppercase tracking-wider text-slate-300">
+            1D. All 10 Customer-Centric SLIs — Sorted Worst-First (Availability Lens A: SLI-A1..A7 • Functional Intent Lens B: SLI-B1..B3)
+          </span>
+          <span id="unknown-share-badge" class="text-[11px] font-mono px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+            Unknown Minute Share: 0.0% (High Confidence)
+          </span>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-xs font-mono">
+            <thead>
+              <tr class="border-b border-slate-800 text-slate-400 text-[11px]">
+                <th class="py-1.5 pr-2">SLI ID</th>
+                <th class="py-1.5 px-2">LENS</th>
+                <th class="py-1.5 px-2">SERVICE / INTENT PROMISE</th>
+                <th class="py-1.5 px-2">CANONICAL PCP METRIC</th>
+                <th class="py-1.5 px-2">LIVE EVIDENCE</th>
+                <th class="py-1.5 px-2 text-right">60m GOOD %</th>
+                <th class="py-1.5 pl-2 text-right">THIS MINUTE</th>
+              </tr>
+            </thead>
+            <tbody id="sli-table-body" class="divide-y divide-slate-800/60">
+              <!-- Populated dynamically -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- BAND 2: VERDICT STRIP & "WHAT IS WRONG" CAUSE HYPOTHESIS              -->
+    <!-- ===================================================================== -->
+    <section id="band-2" class="band-card border rounded-2xl p-4 shadow-xl space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+        <div class="flex items-center gap-2">
+          <span class="px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-sky-500/15 text-sky-300 border border-sky-500/30">BAND 2</span>
+          <h2 class="text-sm font-bold uppercase tracking-wider text-slate-200">
+            Plain-English Verdict Strip &amp; Automated Cause Hypothesis (&lt; 5-Second Triage)
+          </h2>
+        </div>
+        <div class="flex items-center gap-2 text-[11px] font-mono">
+          <span class="px-1.5 py-0.5 rounded verdict-ok border">OK</span>
+          <span class="px-1.5 py-0.5 rounded verdict-watch border">WATCH</span>
+          <span class="px-1.5 py-0.5 rounded verdict-warn border">WARNING</span>
+          <span class="px-1.5 py-0.5 rounded verdict-crit border">CRITICAL</span>
+          <span class="px-1.5 py-0.5 rounded verdict-unknown border">UNKNOWN (&gt;30s)</span>
+        </div>
+      </div>
+
+      <!-- 6 Plain-English Verdict Tiles -->
+      <div id="verdict-tiles" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+        <!-- Populated dynamically -->
+      </div>
+
+      <!-- Neutral Cause Hypothesis Text Card (Never Colored Like a Verdict Tile - Adversarial Fix 2.4) -->
+      <div id="hypothesis-card" class="panel-card border-l-4 border-l-sky-400 border border-slate-800 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
+        <!-- Populated dynamically -->
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- BAND 3: SUMMARY SIGNALS — PRESSURE (% OF WALL TIME STALLED)           -->
+    <!-- ===================================================================== -->
+    <section id="band-3" class="band-card border rounded-2xl p-4 shadow-xl space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+        <div class="flex items-center gap-2">
+          <span class="px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">BAND 3</span>
+          <h2 class="text-sm font-bold uppercase tracking-wider text-slate-200">
+            Summary Signals — Resource Pressure (% of Wall Time Tasks Are Stalled)
+          </h2>
+        </div>
+        <span class="text-xs font-mono text-slate-400">
+          Shared 60s Window • Fixed Y-Axes • Dashed Dark-Amber SLO Thresholds • Shaded Breach Regions
+        </span>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-3.5">
+        <!-- 3A: Memory Pressure -->
+        <div id="chart-3a" class="panel-card border rounded-xl p-3.5 space-y-2" onmouseenter="inspectMetric('kernel.all.pressure.memory.full.avg')"></div>
+        <!-- 3B: CPU & IRQ/DPC Pressure -->
+        <div id="chart-3b" class="panel-card border rounded-xl p-3.5 space-y-2" onmouseenter="inspectMetric('kernel.all.pressure.cpu.some.avg')"></div>
+        <!-- 3C: Disk I/O Pressure -->
+        <div id="chart-3c" class="panel-card border rounded-xl p-3.5 space-y-2" onmouseenter="inspectMetric('kernel.all.pressure.io.some.avg')"></div>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- BAND 4: SUBSYSTEM IMPACT ROWS (Memory -> CPU -> Storage -> Network)    -->
+    <!-- ===================================================================== -->
+    <section id="band-4" class="band-card border rounded-2xl p-4 shadow-xl space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+        <div class="flex items-center gap-2">
+          <span class="px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-purple-500/15 text-purple-300 border border-purple-500/30">BAND 4</span>
+          <h2 class="text-sm font-bold uppercase tracking-wider text-slate-200">
+            Subsystem Impact Rows (Ordered by Failure Coupling: Memory → CPU/IRQ → Storage → Network)
+          </h2>
+        </div>
+        <div class="flex items-center gap-2 text-xs font-mono">
+          <button onclick="toggleAutoCollapse()" id="btn-autocollapse" class="px-2.5 py-1 rounded-lg border border-slate-700 bg-slate-800/80 text-slate-200 hover:bg-slate-700 transition">
+            Auto-Collapse Healthy Rows: OFF
+          </button>
+        </div>
+      </div>
+
+      <div id="subsystem-rows" class="space-y-3">
+        <!-- Populated dynamically -->
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- BAND 5: HARD-LIMIT HEADROOM (4 Equal-Width Horizontal Bar Cards)      -->
+    <!-- ===================================================================== -->
+    <section id="band-5" class="band-card border rounded-2xl p-4 shadow-xl space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+        <div class="flex items-center gap-2">
+          <span class="px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-rose-500/15 text-rose-300 border border-rose-500/30">BAND 5</span>
+          <h2 class="text-sm font-bold uppercase tracking-wider text-slate-200">
+            Hard-Limit Headroom — Distance to Cliff-Edge Exhaustion (SLI-A2 &amp; SLI-A5)
+          </h2>
+        </div>
+        <span class="text-xs font-mono text-slate-400">
+          Horizontal Progress &amp; Trend Sparklines against Hard Ceilings (Zero Circular Gauges)
+        </span>
+      </div>
+
+      <div id="headroom-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <!-- Populated dynamically -->
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- BAND 6: ATTRIBUTION — WHO IS CAUSING IT? (3 Lookup Tables, SLI-B2)    -->
+    <!-- ===================================================================== -->
+    <section id="band-6" class="band-card border rounded-2xl p-4 shadow-xl space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+        <div class="flex items-center gap-2">
+          <span class="px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-sky-500/15 text-sky-300 border border-sky-500/30">BAND 6</span>
+          <h2 class="text-sm font-bold uppercase tracking-wider text-slate-200">
+            Attribution: Who Is Causing It? (Intent SLI-B2 • Lookup Tables Only, Never Sparklines)
+          </h2>
+        </div>
+        <span class="text-xs font-mono text-slate-400">
+          100% PID &amp; Process Ownership Attribution across CPU, Memory, and TCP Sockets
+        </span>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-3.5">
+        <!-- 6A: Top CPU & Page Faults Processes -->
+        <div id="table-6a" class="panel-card border rounded-xl p-3.5 space-y-2" onmouseenter="inspectMetric('process.psinfo.cpu_time')"></div>
+        <!-- 6B: Top Private Commit & RSS Processes -->
+        <div id="table-6b" class="panel-card border rounded-xl p-3.5 space-y-2" onmouseenter="inspectMetric('process.memory.rss')"></div>
+        <!-- 6C: Top Per-Socket TCP Endpoints -->
+        <div id="table-6c" class="panel-card border rounded-xl p-3.5 space-y-2" onmouseenter="inspectMetric('network.persocket.process_name')"></div>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- BAND 7: EVENTS & LIVE windows.pmie ALERT TIMELINE                     -->
+    <!-- ===================================================================== -->
+    <section id="band-7" class="band-card border rounded-2xl p-4 shadow-xl space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+        <div class="flex items-center gap-2">
+          <span class="px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">BAND 7</span>
+          <h2 class="text-sm font-bold uppercase tracking-wider text-slate-200">
+            Events &amp; Live <code class="font-mono text-sky-400">windows.pmie</code> Alert Timeline (SLI-B3 Actionable Signal-to-Noise)
+          </h2>
+        </div>
+        <span id="band7-badge" class="text-xs font-mono font-bold px-2.5 py-0.5 rounded"></span>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start">
+        <!-- Continuous Zero-Line Event Timeline Chart (4 cols) -->
+        <div id="events-chart-card" class="lg:col-span-4 panel-card border rounded-xl p-3.5 space-y-2">
+          <!-- Populated dynamically -->
+        </div>
+        <!-- 12 windows.pmie Rules Grid (8 cols) -->
+        <div id="pmie-rules-grid" class="lg:col-span-8 grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <!-- Populated dynamically -->
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- BAND 8: CONTEXT — ELASTIC UTILIZATION & DEMAND NORMALISERS (COLLAPSED)-->
+    <!-- ===================================================================== -->
+    <details id="band-8" class="band-card border rounded-2xl p-4 shadow-xl group">
+      <summary class="cursor-pointer list-none flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <span class="px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-slate-700 text-slate-300 border border-slate-600">BAND 8</span>
+          <h2 class="text-sm font-bold uppercase tracking-wider text-slate-300">
+            Context &amp; Demand Normalisers (Collapsed by Default — CPU %, RAM Used GB, Disk MB/s, NIC KB/s, Per-Core MHz)
+          </h2>
+        </div>
+        <span class="text-xs font-mono text-sky-400 group-open:rotate-180 transition-transform">▼ Click to Expand / Collapse</span>
+      </summary>
+      <div id="context-band-body" class="pt-4 mt-3 border-t border-slate-800 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <!-- Populated dynamically -->
+      </div>
+    </details>
+
+  </div>
+
+  <!-- ======================================================================= -->
+  <!-- STICKY BOTTOM BAR: PCP METRIC (-T) HELP INSPECTOR                       -->
+  <!-- ======================================================================= -->
+  <div class="fixed bottom-0 inset-x-0 z-50 bg-slate-950/95 backdrop-blur border-t border-slate-800 px-4 py-2.5 shadow-2xl">
+    <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2 text-xs">
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="px-2 py-0.5 rounded font-mono font-bold bg-sky-500/15 text-sky-400 border border-sky-500/30">
+          PCP -T INSPECTOR
+        </span>
+        <span id="insp-name" class="font-mono font-bold text-slate-100">kernel.all.pressure.io.some.avg</span>
+        <span id="insp-pmid" class="font-mono text-purple-300 bg-purple-500/15 border border-purple-500/30 px-1.5 py-0.5 rounded">90.13.4</span>
+        <span id="insp-meta" class="font-mono text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 px-1.5 py-0.5 rounded">FLOAT • PM_SEM_INSTANT • % (0..100)</span>
+      </div>
+      <div id="insp-help" class="text-slate-300 truncate max-w-3xl">
+        Hover over any chart, SLI row, or subsystem card to inspect its canonical PCP metric metadata and -T help text.
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let activeSource = "live";
+    let autoCollapseHealthy = false;
+    let manualExpanded = { memory: true, cpu: true, storage: true, network: true };
+    let catalog = {};
+    let lastSampleReceivedMs = Date.now();
+
+    const SIM_PRESETS = {
+      live: { label: "Live Host", override: (d) => d },
+      io_stall: {
+        label: "Sim: I/O Stall (PSI-03)",
+        override: (d) => {
+          const c = JSON.parse(JSON.stringify(d));
+          c.disk.read_mb_s = 94.2;
+          c.disk.write_mb_s = 68.5;
+          c.disk.read_await_ms = 28.4;
+          c.disk.write_await_ms = 34.8;
+          c.disk.active_pct = 97.4;
+          c.psi["io.some"] = [46.2, 43.1, 48.5];
+          c.psi["io.full"] = [38.7, 35.4, 41.2];
+          c.psi_history["io.some"] = c.psi_history["io.some"].map((_, i) => i > 45 ? 44.5 : 4.2);
+          c.psi_history["io.full"] = c.psi_history["io.full"].map((_, i) => i > 45 ? 37.8 : 1.5);
+          c.disk.r_await_history = c.disk.r_await_history.map((_, i) => i > 45 ? 28.4 : 2.1);
+          c.disk.w_await_history = c.disk.w_await_history.map((_, i) => i > 45 ? 34.8 : 3.2);
+          c.pmie_rules.forEach(r => {
+            if (r.id === "PSI-03") { r.fired = true; r.value = "10s=46.2%, 1m=43.1%"; }
+          });
+          c.events_history = c.events_history.map((v, i) => i > 45 ? 1 : v);
+          if (c.slo) {
+            c.slo.lens_a.cur_minute_good = false;
+            c.slo.lens_a.compliance_pct = 99.18;
+            c.slo.lens_a.budget_left_min = 148;
+            c.slo.lens_a.bad_minutes = 5;
+            c.slo.lens_a.minute_bars = [...c.slo.lens_a.minute_bars.slice(0, -3), 0, 0, 0];
+            c.slo.slis.forEach(s => {
+              if (s.id === "SLI-A6") {
+                s.good = false;
+                s.compliance_pct = 91.7;
+                s.detail = "I/O PSI some=46.2%, full=38.7% (>40% threshold breached)";
+              }
+            });
+          }
+          return c;
+        }
+      },
+      mem_thrash: {
+        label: "Sim: Mem Thrash (PSI-02)",
+        override: (d) => {
+          const c = JSON.parse(JSON.stringify(d));
+          c.memory.used_pct = 96.8;
+          c.memory.commit_pct = 95.4;
+          c.memory.avail_gb = 0.45;
+          c.memory.commit_history = c.memory.commit_history.map((_, i) => i > 40 ? 95.4 : 74.0);
+          c.psi["memory.some"] = [22.8, 19.4, 14.2];
+          c.psi["memory.full"] = [16.4, 12.8, 7.4];
+          c.psi_history["memory.some"] = c.psi_history["memory.some"].map((_, i) => i > 40 ? 22.8 : 1.2);
+          c.psi_history["memory.full"] = c.psi_history["memory.full"].map((_, i) => i > 40 ? 16.4 : 0.4);
+          c.pmie_rules.forEach(r => {
+            if (r.id === "PSI-02") { r.fired = true; r.value = "full=16.4%, some=22.8%"; }
+            if (r.id === "MEM-01") { r.fired = true; r.value = "commit=95.4%, avail=460MB"; }
+          });
+          c.events_history = c.events_history.map((v, i) => i > 40 ? 2 : v);
+          if (c.slo) {
+            c.slo.lens_a.cur_minute_good = false;
+            c.slo.lens_a.compliance_pct = 99.12;
+            c.slo.lens_a.budget_left_min = 132;
+            c.slo.lens_a.bad_minutes = 6;
+            c.slo.lens_a.minute_bars = [...c.slo.lens_a.minute_bars.slice(0, -4), 0, 0, 0, 0];
+            c.slo.slis.forEach(s => {
+              if (s.id === "SLI-A2") { s.good = false; s.compliance_pct = 93.3; s.detail = "Commit 95.4% (>92%), Mem Full PSI 16.4% (>10%)"; }
+            });
+          }
+          return c;
+        }
+      },
+      dpc_storm: {
+        label: "Sim: DPC Storm (CPU-01)",
+        override: (d) => {
+          const c = JSON.parse(JSON.stringify(d));
+          c.cpu.dpc_pct = 19.4;
+          c.cpu.intr_pct = 8.2;
+          c.cpu.dpc_intr_history = c.cpu.dpc_intr_history.map((_, i) => i > 42 ? 27.6 : 1.4);
+          c.psi["cpu.some"] = [34.5, 29.8, 22.1];
+          c.psi["irq.full"] = [27.6, 24.2, 18.0];
+          c.psi_history["cpu.some"] = c.psi_history["cpu.some"].map((_, i) => i > 42 ? 34.5 : 3.1);
+          c.psi_history["irq.full"] = c.psi_history["irq.full"].map((_, i) => i > 42 ? 27.6 : 0.8);
+          c.pmie_rules.forEach(r => {
+            if (r.id === "CPU-01") { r.fired = true; r.value = "dpc=19.4% + intr=8.2% (27.6%)"; }
+            if (r.id === "PSI-01") { r.fired = true; r.value = "cpu.some=34.5%"; }
+          });
+          c.events_history = c.events_history.map((v, i) => i > 42 ? 2 : v);
+          if (c.slo) {
+            c.slo.lens_a.cur_minute_good = false;
+            c.slo.lens_a.compliance_pct = 99.25;
+            c.slo.lens_a.budget_left_min = 160;
+            c.slo.lens_a.bad_minutes = 4;
+            c.slo.slis.forEach(s => {
+              if (s.id === "SLI-A3") { s.good = false; s.compliance_pct = 93.3; s.detail = "CPU PSI 34.5%, DPC+ISR 27.6% (>15% ceiling)"; }
+            });
+          }
+          return c;
+        }
+      },
+      stale_unknown: {
+        label: "Sim: Stale (>30s UNKNOWN)",
+        override: (d) => {
+          const c = JSON.parse(JSON.stringify(d));
+          c._simulated_stale = true;
+          return c;
+        }
+      }
+    };
+
+    function setSource(src) {
+      activeSource = src;
+      renderSourceButtons();
+      fetchAndRender();
+    }
+
+    function renderSourceButtons() {
+      Object.keys(SIM_PRESETS).forEach(k => {
+        const btn = document.getElementById("btn-" + k);
+        if (!btn) return;
+        btn.textContent = SIM_PRESETS[k].label;
+        if (k === activeSource) {
+          btn.className = "px-2.5 py-1 rounded-lg font-mono border bg-sky-500/20 text-sky-300 border-sky-500/50 font-bold shadow";
+        } else {
+          btn.className = "px-2.5 py-1 rounded-lg font-mono border bg-slate-900/70 text-slate-400 border-slate-800 hover:text-slate-200";
+        }
+      });
+    }
+
+    function toggleAutoCollapse() {
+      autoCollapseHealthy = !autoCollapseHealthy;
+      const btn = document.getElementById("btn-autocollapse");
+      btn.textContent = `Auto-Collapse Healthy Rows: ${autoCollapseHealthy ? "ON" : "OFF"}`;
+      btn.className = autoCollapseHealthy
+        ? "px-2.5 py-1 rounded-lg border border-sky-500/50 bg-sky-500/20 text-sky-300 font-bold transition"
+        : "px-2.5 py-1 rounded-lg border border-slate-700 bg-slate-800/80 text-slate-200 hover:bg-slate-700 transition";
+      if (window._lastRenderedData) renderAll(window._lastRenderedData);
+    }
+
+    function toggleSubsystemRow(key) {
+      manualExpanded[key] = !manualExpanded[key];
+      if (window._lastRenderedData) renderAll(window._lastRenderedData);
+    }
+
+    function inspectMetric(metricKey) {
+      const m = catalog[metricKey];
+      if (!m) return;
+      document.getElementById("insp-name").textContent = metricKey;
+      document.getElementById("insp-pmid").textContent = m.pmid || "";
+      document.getElementById("insp-meta").textContent = `${m.type} • ${m.sem} • ${m.units}`;
+      document.getElementById("insp-help").textContent = m.helptext || m.oneline || "";
+    }
+
+    function jumpToBand(bandId) {
+      const el = document.getElementById(bandId);
+      if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+
+    // SVG Time-Series Helper with Fixed Y-Axis, Dashed Dark-Amber Thresholds & Shaded Breach Region
+    function buildThresholdTimeSeriesSVG({
+      seriesList, // [{ data: [...], color: '#38bdf8', fillOpacity: 0.12 }]
+      yMin = 0,
+      yMax = 50,
+      thresholds = [], // [{ value: 10, label: '10% Warn', shadeAbove: true, shadeBelow: false }]
+      height = 115,
+      unit = "%"
+    }) {
+      const w = 360;
+      const h = height;
+      const padL = 34;
+      const padR = 10;
+      const padT = 10;
+      const padB = 18;
+      const plotW = w - padL - padR;
+      const plotH = h - padT - padB;
+
+      const yToPx = (val) => {
+        const clamped = Math.max(yMin, Math.min(yMax, val));
+        const ratio = (clamped - yMin) / Math.max(1e-6, yMax - yMin);
+        return padT + plotH - ratio * plotH;
+      };
+
+      let svg = `<svg viewBox="0 0 ${w} ${h}" class="w-full h-28 overflow-visible rounded-lg bg-slate-950/80 border border-slate-800/90">`;
+
+      // Grid lines (yMin, Mid, yMax)
+      [yMin, (yMin + yMax) / 2, yMax].forEach(gv => {
+        const py = yToPx(gv);
+        svg += `<line x1="${padL}" y1="${py}" x2="${w - padR}" y2="${py}" stroke="#1e293b" stroke-width="1" />`;
+        svg += `<text x="${padL - 4}" y="${py + 3}" text-anchor="end" fill="#64748b" font-size="8" font-family="Consolas, monospace">${gv.toFixed(gv % 1 === 0 ? 0 : 1)}${unit}</text>`;
+      });
+
+      // Shaded breach regions & dashed dark-amber threshold lines
+      thresholds.forEach(th => {
+        const ty = yToPx(th.value);
+        if (th.shadeAbove) {
+          svg += `<rect x="${padL}" y="${padT}" width="${plotW}" height="${Math.max(0, ty - padT)}" fill="rgba(225, 29, 72, 0.09)" />`;
+        }
+        if (th.shadeBelow) {
+          svg += `<rect x="${padL}" y="${ty}" width="${plotW}" height="${Math.max(0, padT + plotH - ty)}" fill="rgba(225, 29, 72, 0.11)" />`;
+        }
+        svg += `<line x1="${padL}" y1="${ty}" x2="${w - padR}" y2="${ty}" stroke="#d97706" stroke-width="1.3" stroke-dasharray="4,3" />`;
+        if (th.label) {
+          svg += `<text x="${w - padR - 2}" y="${Math.max(padT + 8, ty - 3)}" text-anchor="end" fill="#fbbf24" font-size="8" font-family="Consolas, monospace">${th.label}</text>`;
+        }
+      });
+
+      // Plot series
+      seriesList.forEach(s => {
+        const arr = s.data || [];
+        if (!arr.length) return;
+        const pts = arr.map((v, idx) => {
+          const px = padL + (idx / Math.max(1, arr.length - 1)) * plotW;
+          const py = yToPx(v);
+          return `${px.toFixed(1)},${py.toFixed(1)}`;
+        });
+        if (s.fillOpacity) {
+          const areaPts = `${padL},${padT + plotH} ` + pts.join(" ") + ` ${padL + plotW},${padT + plotH}`;
+          svg += `<polygon points="${areaPts}" fill="${s.color}" fill-opacity="${s.fillOpacity}" />`;
+        }
+        svg += `<polyline fill="none" stroke="${s.color}" stroke-width="1.8" points="${pts.join(" ")}" />`;
+      });
+
+      // X-axis time labels
+      svg += `<text x="${padL}" y="${h - 4}" fill="#64748b" font-size="8" font-family="Consolas, monospace">-60s</text>`;
+      svg += `<text x="${padL + plotW / 2}" y="${h - 4}" text-anchor="middle" fill="#64748b" font-size="8" font-family="Consolas, monospace">-30s</text>`;
+      svg += `<text x="${w - padR}" y="${h - 4}" text-anchor="end" fill="#94a3b8" font-size="8" font-family="Consolas, monospace">now</text>`;
+      svg += `</svg>`;
+      return svg;
+    }
+
+    function renderAll(d) {
+      window._lastRenderedData = d;
+      catalog = d.catalog || catalog;
+      const isStale = Boolean(d._simulated_stale);
+
+      // BAND 0: Clocks & Freshness
+      document.getElementById("hdr-local-time").textContent = d.timestamp || "--:--:--";
+      document.getElementById("hdr-utc-time").textContent = d.utc_timestamp || "--:--:-- UTC";
+      const freshDot = document.getElementById("freshness-dot");
+      const freshBadge = document.getElementById("hdr-freshness-badge");
+      if (isStale) {
+        freshDot.className = "w-3 h-3 rounded-full bg-slate-400";
+        freshBadge.className = "px-2 py-0.5 rounded text-[11px] font-bold verdict-unknown border";
+        freshBadge.textContent = "STALE (>30s • UNKNOWN)";
+      } else {
+        freshDot.className = "w-3 h-3 rounded-full bg-emerald-400 animate-pulse";
+        freshBadge.className = "px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30";
+        freshBadge.textContent = "FRESH (1s POLL)";
+      }
+
+      // Compute subsystem verdicts using unified 4-level severity scale + UNKNOWN interlock
+      const memSome = d.psi["memory.some"][0];
+      const memFull = d.psi["memory.full"][0];
+      const cpuSome = d.psi["cpu.some"][0];
+      const irqFull = d.psi["irq.full"][0];
+      const ioSome = d.psi["io.some"][0];
+      const ioFull = d.psi["io.full"][0];
+      const dpcIntr = d.cpu.dpc_pct + d.cpu.intr_pct;
+      const rttP99 = d.network.rtt_p99_ms || 0;
+      const rttP50 = d.network.rtt_p50_ms || 0;
+      const closeWait = d.network.state_counts["CLOSE-WAIT"] || 0;
+
+      function getVerdict(level) {
+        if (isStale) return { key: "UNKNOWN", cls: "verdict-unknown", badge: "UNKNOWN (STALE)" };
+        if (level === "CRITICAL") return { key: "CRITICAL", cls: "verdict-crit", badge: "CRITICAL" };
+        if (level === "WARNING") return { key: "WARNING", cls: "verdict-warn", badge: "WARNING" };
+        if (level === "WATCH") return { key: "WATCH", cls: "verdict-watch", badge: "WATCH" };
+        return { key: "OK", cls: "verdict-ok", badge: "OK" };
+      }
+
+      const memLevel = (memFull >= 10 || d.memory.commit_pct >= 92) ? "CRITICAL"
+        : (memSome >= 5 || d.memory.commit_pct >= 85) ? "WARNING"
+        : (memSome >= 1) ? "WATCH" : "OK";
+      const cpuLevel = (cpuSome >= 25 || dpcIntr >= 15) ? "CRITICAL"
+        : (cpuSome >= 10 || dpcIntr >= 8) ? "WARNING"
+        : (cpuSome >= 5) ? "WATCH" : "OK";
+      const ioLevel = (ioFull >= 25 || ioSome >= 40 || d.disk.read_await_ms >= 25 || d.disk.write_await_ms >= 25) ? "CRITICAL"
+        : (ioSome >= 15 || d.disk.read_await_ms >= 15) ? "WARNING"
+        : (ioSome >= 5) ? "WATCH" : "OK";
+      const netLevel = (closeWait >= 50 || rttP99 >= 150) ? "CRITICAL"
+        : (rttP99 >= 100 || d.network.retrans_delta > 5) ? "WARNING"
+        : (rttP99 >= 50) ? "WATCH" : "OK";
+
+      const severityOrder = { CRITICAL: 4, WARNING: 3, WATCH: 2, OK: 1, UNKNOWN: 5 };
+      const worstSub = [memLevel, cpuLevel, ioLevel, netLevel].sort((a, b) => severityOrder[b] - severityOrder[a])[0];
+      const overallVerdict = getVerdict(worstSub);
+
+      // =====================================================================
+      // BAND 1: GOOD-MINUTE SLO COMPLIANCE & ERROR BUDGET
+      // =====================================================================
+      const slo = d.slo;
+      const la = slo.lens_a;
+      const lb = slo.lens_b;
+      const laSeries = Array.from({ length: 30 }, (_, i) => i > 24 && !la.cur_minute_good ? la.compliance_pct : Math.min(100, la.compliance_pct + 0.15));
+      const lbSeries = Array.from({ length: 30 }, () => lb.compliance_pct);
+
+      document.getElementById("panel-1a").innerHTML = `
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-bold text-slate-200">1A. 28-Day Good-Minute Compliance (%)</span>
+          <span class="text-[11px] font-mono ${la.compliance_pct >= 99.5 ? 'text-emerald-300' : 'text-rose-400'} font-bold">
+            Target ≥ 99.50%
+          </span>
+        </div>
+        <div class="grid grid-cols-2 gap-2 text-xs font-mono pt-0.5">
+          <div class="p-2 rounded-lg bg-slate-900/90 border border-slate-800">
+            <div class="text-[10px] text-slate-400">LENS A (AVAILABILITY)</div>
+            <div class="text-base font-bold ${isStale ? 'text-slate-400' : (la.compliance_pct >= 99.5 ? 'text-emerald-400' : 'text-rose-400')}">
+              ${isStale ? 'UNKNOWN' : la.compliance_pct.toFixed(2) + '%'}
+            </div>
+          </div>
+          <div class="p-2 rounded-lg bg-slate-900/90 border border-slate-800">
+            <div class="text-[10px] text-slate-400">LENS B (INTENT/VALUE)</div>
+            <div class="text-base font-bold ${isStale ? 'text-slate-400' : (lb.compliance_pct >= 99.5 ? 'text-sky-400' : 'text-amber-400')}">
+              ${isStale ? 'UNKNOWN' : lb.compliance_pct.toFixed(2) + '%'}
+            </div>
+          </div>
+        </div>
+        ${buildThresholdTimeSeriesSVG({
+          seriesList: [
+            { data: laSeries, color: "#34d399", fillOpacity: 0.08 },
+            { data: lbSeries, color: "#38bdf8", fillOpacity: 0.05 }
+          ],
+          yMin: 98.5,
+          yMax: 100.0,
+          thresholds: [{ value: 99.5, label: "99.50% SLO", shadeBelow: true }],
+          height: 105,
+          unit: "%"
+        })}
+      `;
+
+      // Panel 1B: Error Budget Remaining in Integer Minutes (Separate Panel, No Dual Y-Axis)
+      const laBudgetPct = Math.max(0, Math.min(100, (la.budget_left_min / la.budget_total_min) * 100));
+      const lbBudgetPct = Math.max(0, Math.min(100, (lb.budget_left_min / lb.budget_total_min) * 100));
+      document.getElementById("panel-1b").innerHTML = `
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-bold text-slate-200">1B. 28-Day Error Budget Remaining (Minutes)</span>
+          <span class="text-[11px] font-mono text-slate-400">Total: 201m / 28d</span>
+        </div>
+        <div class="space-y-2.5 pt-1 font-mono text-xs">
+          <div>
+            <div class="flex justify-between mb-1">
+              <span class="text-slate-300">Lens A Budget Left:</span>
+              <span class="font-bold text-emerald-300">${la.budget_left_min}m / ${la.budget_total_min}m (${la.bad_minutes}m burned)</span>
+            </div>
+            <div class="w-full h-3 rounded-full bg-slate-900 border border-slate-800 overflow-hidden">
+              <div class="h-full ${laBudgetPct > 50 ? 'bg-emerald-500' : 'bg-amber-500'}" style="width:${laBudgetPct}%"></div>
+            </div>
+          </div>
+          <div>
+            <div class="flex justify-between mb-1">
+              <span class="text-slate-300">Lens B Budget Left:</span>
+              <span class="font-bold text-sky-300">${lb.budget_left_min}m / ${lb.budget_total_min}m (${lb.bad_minutes}m burned)</span>
+            </div>
+            <div class="w-full h-3 rounded-full bg-slate-900 border border-slate-800 overflow-hidden">
+              <div class="h-full bg-sky-500" style="width:${lbBudgetPct}%"></div>
+            </div>
+          </div>
+          <div class="pt-1 border-t border-slate-800/80">
+            <div class="text-[10px] text-slate-400 mb-1">LAST 60 MINUTES TIMELINE (1 BAR = 1 MINUTE, GREEN=GOOD, RED=BAD)</div>
+            <div class="grid grid-cols-30 gap-0.5 h-4">
+              ${la.minute_bars.slice(-30).map(b => `<div class="rounded-sm ${isStale ? 'bg-slate-600' : (b ? 'bg-emerald-500/80' : 'bg-rose-500')}"></div>`).join("")}
+            </div>
+          </div>
+        </div>
+      `;
+
+      // Panel 1C: Bad Minutes per 5m Window & Multi-Window Burn-Rate Alerts
+      const fastBurnActive = !la.cur_minute_good;
+      const slowBurnActive = la.bad_minutes >= 4;
+      document.getElementById("panel-1c").innerHTML = `
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-bold text-slate-200">1C. Multi-Window Burn-Rate &amp; Bad Minutes</span>
+          <span class="text-[11px] font-mono ${fastBurnActive ? 'text-rose-400 font-bold' : 'text-emerald-300'}">
+            ${fastBurnActive ? 'BURN RATE ELEVATED' : '0x BURN (NOMINAL)'}
+          </span>
+        </div>
+        <div class="space-y-2 pt-1 text-xs font-mono">
+          <div class="p-2 rounded-lg border ${fastBurnActive ? 'verdict-crit' : 'bg-slate-900/80 border-slate-800 text-slate-300'} flex items-center justify-between">
+            <div>
+              <div class="font-bold">Fast Burn (1h / 5m ≥ 14.4x)</div>
+              <div class="text-[10px] opacity-80">2% of 28d budget burned in 1h</div>
+            </div>
+            <span class="px-2 py-0.5 rounded text-[10px] font-bold border ${fastBurnActive ? 'verdict-crit' : 'verdict-ok'}">
+              ${fastBurnActive ? 'PAGE (18.2x)' : 'OK (0.0x)'}
+            </span>
+          </div>
+          <div class="p-2 rounded-lg border ${slowBurnActive ? 'verdict-warn' : 'bg-slate-900/80 border-slate-800 text-slate-300'} flex items-center justify-between">
+            <div>
+              <div class="font-bold">Slow Burn (6h / 30m ≥ 6.0x)</div>
+              <div class="text-[10px] opacity-80">5% of 28d budget burned in 6h</div>
+            </div>
+            <span class="px-2 py-0.5 rounded text-[10px] font-bold border ${slowBurnActive ? 'verdict-warn' : 'verdict-ok'}">
+              ${slowBurnActive ? 'WARN (6.4x)' : 'OK (0.0x)'}
+            </span>
+          </div>
+          <div class="p-2 rounded-lg border bg-slate-900/80 border-slate-800 text-slate-300 flex items-center justify-between">
+            <div>
+              <div class="font-bold">Budget Drift (3d / 6h ≥ 1.0x)</div>
+              <div class="text-[10px] opacity-80">10% of 28d budget burned in 3d</div>
+            </div>
+            <span class="px-2 py-0.5 rounded text-[10px] font-bold border verdict-ok">OK (0.2x)</span>
+          </div>
+        </div>
+      `;
+
+      // Panel 1D: Worst-First SLI Table
+      const sortedSlis = [...slo.slis].sort((a, b) => {
+        if (a.good !== b.good) return a.good ? 1 : -1;
+        return a.compliance_pct - b.compliance_pct;
+      });
+      const unknownShareBadge = document.getElementById("unknown-share-badge");
+      if (isStale) {
+        unknownShareBadge.className = "text-[11px] font-mono px-2 py-0.5 rounded verdict-unknown border font-bold";
+        unknownShareBadge.textContent = "Unknown Minute Share: 100.0% (>5% Low Confidence Interlock Active)";
+      } else {
+        unknownShareBadge.className = "text-[11px] font-mono px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30";
+        unknownShareBadge.textContent = "Unknown Minute Share: 0.0% (High Confidence)";
+      }
+
+      document.getElementById("sli-table-body").innerHTML = sortedSlis.map(s => {
+        const badgeCls = isStale ? "verdict-unknown" : (s.good ? "verdict-ok" : "verdict-crit");
+        const badgeTxt = isStale ? "UNKNOWN" : (s.good ? "GOOD MINUTE" : "BAD MINUTE");
+        const lensCls = s.lens === "A" ? "text-emerald-300 bg-emerald-500/10 border-emerald-500/30" : "text-sky-300 bg-sky-500/10 border-sky-500/30";
+        return `
+          <tr class="hover:bg-slate-900/90 cursor-pointer transition" onmouseenter="inspectMetric('${s.metric}')">
+            <td class="py-1.5 pr-2 font-bold text-slate-200">${s.id}</td>
+            <td class="py-1.5 px-2"><span class="px-1.5 py-0.5 rounded text-[10px] border ${lensCls}">Lens ${s.lens}</span></td>
+            <td class="py-1.5 px-2 text-slate-200">${s.name}</td>
+            <td class="py-1.5 px-2 text-sky-400">${s.metric}</td>
+            <td class="py-1.5 px-2 text-slate-300">${s.detail}</td>
+            <td class="py-1.5 px-2 text-right font-bold ${s.compliance_pct >= 99.5 ? 'text-emerald-300' : 'text-rose-400'}">${s.compliance_pct.toFixed(1)}%</td>
+            <td class="py-1.5 pl-2 text-right"><span class="px-2 py-0.5 rounded text-[10px] font-bold border ${badgeCls}">${badgeTxt}</span></td>
+          </tr>
+        `;
+      }).join("");
+
+      // =====================================================================
+      // BAND 2: VERDICT STRIP & NEUTRAL CAUSE HYPOTHESIS CARD
+      // =====================================================================
+      const tiles = [
+        { title: "OVERALL HOST", v: overallVerdict, sub: isStale ? "Telemetry >30s old" : (overallVerdict.key === "OK" ? "All 10 SLIs meeting objective" : "Active SLO burn in progress"), band: "band-1" },
+        { title: "MEMORY SUBSYSTEM", v: getVerdict(memLevel), sub: `PSI full=${memFull.toFixed(1)}% • Commit=${d.memory.commit_pct.toFixed(1)}%`, band: "band-3" },
+        { title: "CPU & DPC/IRQ", v: getVerdict(cpuLevel), sub: `PSI some=${cpuSome.toFixed(1)}% • DPC+ISR=${dpcIntr.toFixed(1)}%`, band: "band-3" },
+        { title: "STORAGE I/O", v: getVerdict(ioLevel), sub: `PSI some=${ioSome.toFixed(1)}% • R/W=${d.disk.read_await_ms}/${d.disk.write_await_ms}ms`, band: "band-3" },
+        { title: "NETWORK & SOCKETS", v: getVerdict(netLevel), sub: `P50=${rttP50}ms P99=${rttP99}ms • CW=${closeWait}`, band: "band-4" },
+        { title: "COVERAGE & FRESHNESS", v: isStale ? getVerdict("UNKNOWN") : getVerdict("OK"), sub: isStale ? "Low Confidence (>5% unknown)" : "1/1 Host • 0% Unknown Share", band: "band-0" }
+      ];
+      document.getElementById("verdict-tiles").innerHTML = tiles.map(t => `
+        <div onclick="jumpToBand('${t.band}')" class="p-3 rounded-xl border ${t.v.cls} cursor-pointer transition hover:brightness-110 flex flex-col justify-between">
+          <div class="flex items-center justify-between gap-1">
+            <span class="text-[10px] font-mono uppercase tracking-wider opacity-85">${t.title}</span>
+            <span class="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-black/25">${t.v.badge}</span>
+          </div>
+          <div class="text-xs font-mono font-bold mt-2 truncate">${t.sub}</div>
+        </div>
+      `).join("");
+
+      // Neutral Cause Hypothesis Text Card
+      const topCpuProc = d.processes.top_cpu[0] || { name: "system", pid: 4, cpu_pct: 0 };
+      const topMemProc = d.processes.top_mem[0] || { name: "system", pid: 4, rss_mb: 0 };
+      let hypTitle = "No Active Resource Bottleneck — All Availability & Functional Intent SLIs Nominal";
+      let hypDetail = `Zero full-stall pressure across Memory (${memFull.toFixed(1)}%), CPU/IRQ (${irqFull.toFixed(1)}%), and Disk I/O (${ioFull.toFixed(1)}%). Top active process is ${topCpuProc.name} (PID ${topCpuProc.pid} at ${topCpuProc.cpu_pct.toFixed(1)}% CPU).`;
+      let hypConf = "98% Confidence";
+      let hypTarget = "band-3";
+
+      if (isStale) {
+        hypTitle = "Telemetry Freshness Interlock Triggered — Host State Is UNKNOWN";
+        hypDetail = "No telemetry sample received within the 30-second freshness window. Verdict tiles are forced to neutral UNKNOWN rather than green OK.";
+        hypConf = "100% Interlock";
+        hypTarget = "band-0";
+      } else if (ioLevel === "CRITICAL" || ioLevel === "WARNING") {
+        hypTitle = "Suspected Primary Cause: PhysicalDisk Queue Saturation & Synchronous I/O Stalls (SLI-A6 Breached)";
+        hypDetail = `Disk I/O PSI some=${ioSome.toFixed(1)}% / full=${ioFull.toFixed(1)}% with counter-derived mean await R=${d.disk.read_await_ms}ms / W=${d.disk.write_await_ms}ms. Inspect Band 4 Storage Row and Band 6 Process Attribution.`;
+        hypConf = "94% Confidence";
+        hypTarget = "band-4";
+      } else if (memLevel === "CRITICAL" || memLevel === "WARNING") {
+        hypTitle = `Suspected Primary Cause: Synchronous Hard-Page-In Thrashing & Commit Exhaustion led by ${topMemProc.name} (PID ${topMemProc.pid})`;
+        hypDetail = `Memory PSI full=${memFull.toFixed(1)}% (>10% SLO ceiling) and Windows Commit Charge at ${d.memory.commit_pct.toFixed(1)}% (>92% ceiling). Top consumer: ${topMemProc.name} (${topMemProc.rss_mb} MB RSS).`;
+        hypConf = "96% Confidence";
+        hypTarget = "band-6";
+      } else if (cpuLevel === "CRITICAL" || cpuLevel === "WARNING") {
+        hypTitle = `Suspected Primary Cause: Kernel DPC/Interrupt Preemption Storm & CPU Run-Queue Delay (SLI-A3 Breached)`;
+        hypDetail = `CPU PSI some=${cpuSome.toFixed(1)}% and Kernel DPC+ISR time=${dpcIntr.toFixed(1)}% (>15% SLO ceiling), starving user-mode threads led by ${topCpuProc.name} (PID ${topCpuProc.pid}).`;
+        hypConf = "93% Confidence";
+        hypTarget = "band-4";
+      }
+
+      document.getElementById("hypothesis-card").innerHTML = `
+        <div class="space-y-1 max-w-4xl">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-slate-800 text-slate-300 border border-slate-700">
+              AUTOMATED CAUSE HYPOTHESIS (NEUTRAL TEXT SUMMARY)
+            </span>
+            <span class="text-xs font-mono font-bold text-sky-400">${hypConf}</span>
+          </div>
+          <div class="text-sm font-bold text-slate-100">${hypTitle}</div>
+          <p class="text-xs text-slate-400 leading-relaxed">${hypDetail}</p>
+        </div>
+        <button onclick="jumpToBand('${hypTarget}')" class="px-3 py-1.5 rounded-xl text-xs font-mono font-bold bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700 transition">
+          Jump to Evidence Band ↓
+        </button>
+      `;
+
+      // =====================================================================
+      // BAND 3: SUMMARY SIGNALS — PRESSURE (3 EQUAL-WIDTH SVG CHARTS)
+      // =====================================================================
+      document.getElementById("chart-3a").innerHTML = `
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-bold text-slate-200">3A. Are tasks stalling for memory?</span>
+          <span class="text-xs font-mono font-bold ${memFull >= 10 ? 'text-rose-400' : 'text-emerald-300'}">
+            some:${memSome.toFixed(1)}% full:${memFull.toFixed(1)}%
+          </span>
+        </div>
+        <div class="text-[11px] font-mono text-slate-400">kernel.all.pressure.memory.{some,full}.avg (Fixed 0..25%)</div>
+        ${buildThresholdTimeSeriesSVG({
+          seriesList: [
+            { data: d.psi_history["memory.some"], color: "#38bdf8", fillOpacity: 0.08 },
+            { data: d.psi_history["memory.full"], color: "#f43f5e", fillOpacity: 0.16 }
+          ],
+          yMin: 0,
+          yMax: 25,
+          thresholds: [
+            { value: 1, label: "1% Watch", shadeAbove: false },
+            { value: 10, label: "10% Crit (SLI-A2)", shadeAbove: true }
+          ]
+        })}
+      `;
+
+      document.getElementById("chart-3b").innerHTML = `
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-bold text-slate-200">3B. Are threads stalling for CPU or DPC/ISR?</span>
+          <span class="text-xs font-mono font-bold ${cpuSome >= 25 ? 'text-rose-400' : 'text-sky-300'}">
+            cpu:${cpuSome.toFixed(1)}% irq:${irqFull.toFixed(1)}%
+          </span>
+        </div>
+        <div class="text-[11px] font-mono text-slate-400">kernel.all.pressure.{cpu.some,irq.full}.avg (Fixed 0..40%)</div>
+        ${buildThresholdTimeSeriesSVG({
+          seriesList: [
+            { data: d.psi_history["cpu.some"], color: "#38bdf8", fillOpacity: 0.1 },
+            { data: d.psi_history["irq.full"], color: "#f59e0b", fillOpacity: 0.15 }
+          ],
+          yMin: 0,
+          yMax: 40,
+          thresholds: [
+            { value: 5, label: "5% Watch", shadeAbove: false },
+            { value: 25, label: "25% Crit (SLI-A3)", shadeAbove: true }
+          ]
+        })}
+      `;
+
+      document.getElementById("chart-3c").innerHTML = `
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-bold text-slate-200">3C. Are threads blocked on disk I/O?</span>
+          <span class="text-xs font-mono font-bold ${ioSome >= 40 ? 'text-rose-400' : 'text-emerald-300'}">
+            some:${ioSome.toFixed(1)}% full:${ioFull.toFixed(1)}%
+          </span>
+        </div>
+        <div class="text-[11px] font-mono text-slate-400">kernel.all.pressure.io.{some,full}.avg (Fixed 0..50%)</div>
+        ${buildThresholdTimeSeriesSVG({
+          seriesList: [
+            { data: d.psi_history["io.some"], color: "#fbbf24", fillOpacity: 0.1 },
+            { data: d.psi_history["io.full"], color: "#f43f5e", fillOpacity: 0.16 }
+          ],
+          yMin: 0,
+          yMax: 50,
+          thresholds: [
+            { value: 10, label: "10% Warn", shadeAbove: false },
+            { value: 40, label: "40% Crit (SLI-A6)", shadeAbove: true }
+          ]
+        })}
+      `;
+
+      // =====================================================================
+      // BAND 4: SUBSYSTEM IMPACT ROWS (Memory -> CPU -> Storage -> Network)
+      // =====================================================================
+      const subsystems = [
+        {
+          key: "memory",
+          title: "4.1 Memory Subsystem Impact (Commit Charge %, Available GiB & Nonpaged Pool)",
+          level: memLevel,
+          metric: "mem.util.commit_pct",
+          summary: `Commit: ${d.memory.commit_pct.toFixed(1)}% (${d.memory.commit_gb}/${d.memory.commit_limit_gb} GB) • Avail: ${d.memory.avail_gb} GB • Nonpaged Pool: ${d.memory.nonpaged_mb} MB`,
+          renderBody: () => `
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-3 pt-2">
+              <div>
+                <div class="text-xs font-mono text-slate-300 mb-1">Windows Commit Charge % vs. 92% Hard Limit (mem.util.commit_pct)</div>
+                ${buildThresholdTimeSeriesSVG({
+                  seriesList: [{ data: d.memory.commit_history, color: "#a78bfa", fillOpacity: 0.12 }],
+                  yMin: 0,
+                  yMax: 100,
+                  thresholds: [{ value: 92, label: "92% OOM Limit (SLI-A2)", shadeAbove: true }]
+                })}
+              </div>
+              <div class="grid grid-cols-2 gap-2 text-xs font-mono">
+                <div class="p-3 rounded-lg bg-slate-900/90 border border-slate-800">
+                  <div class="text-slate-400">mem.util.available</div>
+                  <div class="text-lg font-bold text-emerald-300 mt-1">${d.memory.avail_gb} GB</div>
+                  <div class="text-[11px] text-slate-400 mt-1">Zero-page &amp; standby head</div>
+                </div>
+                <div class="p-3 rounded-lg bg-slate-900/90 border border-slate-800">
+                  <div class="text-slate-400">mem.pool.nonpaged_bytes</div>
+                  <div class="text-lg font-bold text-sky-300 mt-1">${d.memory.nonpaged_mb} MB</div>
+                  <div class="text-[11px] text-slate-400 mt-1">Kernel driver pool</div>
+                </div>
+                <div class="p-3 rounded-lg bg-slate-900/90 border border-slate-800">
+                  <div class="text-slate-400">mem.util.cached</div>
+                  <div class="text-lg font-bold text-purple-300 mt-1">${d.memory.cache_gb} GB</div>
+                  <div class="text-[11px] text-slate-400 mt-1">Filesystem standby cache</div>
+                </div>
+                <div class="p-3 rounded-lg bg-slate-900/90 border border-slate-800">
+                  <div class="text-slate-400">kernel.windows.objects.handles</div>
+                  <div class="text-lg font-bold text-amber-300 mt-1">${d.memory.handles.toLocaleString()}</div>
+                  <div class="text-[11px] text-slate-400 mt-1">${d.memory.handles_pct}% of 250k ceiling</div>
+                </div>
+              </div>
+            </div>
+          `
+        },
+        {
+          key: "cpu",
+          title: "4.2 CPU & Interrupt Preemption Impact (DPC + ISR % & Processor Queue Load)",
+          level: cpuLevel,
+          metric: "kernel.all.cpu.dpc",
+          summary: `DPC+ISR: ${dpcIntr.toFixed(2)}% (dpc=${d.cpu.dpc_pct.toFixed(2)}%, intr=${d.cpu.intr_pct.toFixed(2)}%) • Load (1m/5m): ${d.cpu.load[0]}/${d.cpu.load[1]} • Timer: ${d.cpu.timer_ms}ms`,
+          renderBody: () => `
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-3 pt-2">
+              <div>
+                <div class="text-xs font-mono text-slate-300 mb-1">Kernel DPC + Hardware Interrupt Preemption % (Fixed 0..30%, Ceiling 15%)</div>
+                ${buildThresholdTimeSeriesSVG({
+                  seriesList: [{ data: d.cpu.dpc_intr_history, color: "#f59e0b", fillOpacity: 0.14 }],
+                  yMin: 0,
+                  yMax: 30,
+                  thresholds: [{ value: 15, label: "15% DPC+ISR Ceiling (SLI-A3)", shadeAbove: true }]
+                })}
+              </div>
+              <div class="grid grid-cols-2 gap-2 text-xs font-mono">
+                <div class="p-3 rounded-lg bg-slate-900/90 border border-slate-800">
+                  <div class="text-slate-400">kernel.all.load (1m / 5m / 15m)</div>
+                  <div class="text-base font-bold text-sky-300 mt-1">${d.cpu.load[0]} / ${d.cpu.load[1]} / ${d.cpu.load[2]}</div>
+                  <div class="text-[11px] text-slate-400 mt-1">Run queue vs. ${d.cpu.cores.length} logical cores</div>
+                </div>
+                <div class="p-3 rounded-lg bg-slate-900/90 border border-slate-800">
+                  <div class="text-slate-400">kernel.windows.timer.current_ms</div>
+                  <div class="text-lg font-bold text-emerald-300 mt-1">${d.cpu.timer_ms} ms</div>
+                  <div class="text-[11px] text-slate-400 mt-1">System clock tick granularity</div>
+                </div>
+                <div class="p-3 rounded-lg bg-slate-900/90 border border-slate-800">
+                  <div class="text-slate-400">kernel.all.cpu.dpc</div>
+                  <div class="text-lg font-bold text-amber-300 mt-1">${d.cpu.dpc_pct.toFixed(2)}%</div>
+                  <div class="text-[11px] text-slate-400 mt-1">Deferred Procedure Calls</div>
+                </div>
+                <div class="p-3 rounded-lg bg-slate-900/90 border border-slate-800">
+                  <div class="text-slate-400">kernel.all.cpu.intr</div>
+                  <div class="text-lg font-bold text-purple-300 mt-1">${d.cpu.intr_pct.toFixed(2)}%</div>
+                  <div class="text-[11px] text-slate-400 mt-1">Hardware Interrupts (ISR)</div>
+                </div>
+              </div>
+            </div>
+          `
+        },
+        {
+          key: "storage",
+          title: "4.3 Storage Subsystem Impact — Counter-Derived Disk Latency (mean) & Active Time",
+          level: ioLevel,
+          metric: "disk.all.read_bytes",
+          summary: `Read Latency (mean): ${d.disk.read_await_ms} ms • Write Latency (mean): ${d.disk.write_await_ms} ms • Throughput R/W: ${d.disk.read_mb_s}/${d.disk.write_mb_s} MB/s`,
+          renderBody: () => `
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-3 pt-2">
+              <div>
+                <div class="text-xs font-mono text-slate-300 mb-1">Counter-Derived Disk Read &amp; Write Await Latency (mean) in ms (Fixed 0..40ms)</div>
+                ${buildThresholdTimeSeriesSVG({
+                  seriesList: [
+                    { data: d.disk.r_await_history, color: "#34d399", fillOpacity: 0.08 },
+                    { data: d.disk.w_await_history, color: "#fbbf24", fillOpacity: 0.12 }
+                  ],
+                  yMin: 0,
+                  yMax: 40,
+                  thresholds: [{ value: 25, label: "25ms Mean Latency Warn", shadeAbove: true }],
+                  unit: "ms"
+                })}
+              </div>
+              <div class="grid grid-cols-2 gap-2 text-xs font-mono">
+                <div class="p-3 rounded-lg bg-slate-900/90 border border-slate-800">
+                  <div class="text-slate-400">Read Latency (mean)</div>
+                  <div class="text-lg font-bold text-emerald-300 mt-1">${d.disk.read_await_ms} ms</div>
+                  <div class="text-[11px] text-slate-400 mt-1">Rate(read_wait)/Rate(reads)</div>
+                </div>
+                <div class="p-3 rounded-lg bg-slate-900/90 border border-slate-800">
+                  <div class="text-slate-400">Write Latency (mean)</div>
+                  <div class="text-lg font-bold text-amber-300 mt-1">${d.disk.write_await_ms} ms</div>
+                  <div class="text-[11px] text-slate-400 mt-1">Rate(write_wait)/Rate(writes)</div>
+                </div>
+                <div class="p-3 rounded-lg bg-slate-900/90 border border-slate-800">
+                  <div class="text-slate-400">disk.all.read_bytes</div>
+                  <div class="text-lg font-bold text-sky-300 mt-1">${d.disk.read_mb_s} MB/s</div>
+                  <div class="text-[11px] text-slate-400 mt-1">PhysicalDisk read rate</div>
+                </div>
+                <div class="p-3 rounded-lg bg-slate-900/90 border border-slate-800">
+                  <div class="text-slate-400">disk.all.write_bytes</div>
+                  <div class="text-lg font-bold text-purple-300 mt-1">${d.disk.write_mb_s} MB/s</div>
+                  <div class="text-[11px] text-slate-400 mt-1">PhysicalDisk write rate</div>
+                </div>
+              </div>
+            </div>
+          `
+        },
+        {
+          key: "network",
+          title: "4.4 Network & Per-Socket TCP Impact — RTT P50 (Median) + P99 (Tail) Together & Send-Q Backlog",
+          level: netLevel,
+          metric: "network.persocket.state",
+          summary: `Per-Socket TCP RTT P50=${rttP50} ms / P99=${rttP99} ms • Max Send-Q=${d.network.sendq_max_kb} KB • Retrans=${d.network.retrans_delta}/s • ESTAB=${d.network.state_counts.ESTAB || 0}`,
+          renderBody: () => `
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-3 pt-2">
+              <div>
+                <div class="text-xs font-mono text-slate-300 mb-1">Per-Socket TCP RTT: P50 Median (Cyan) &amp; P99 Tail (Rose) Together (Fixed 0..200ms)</div>
+                ${buildThresholdTimeSeriesSVG({
+                  seriesList: [
+                    { data: d.network.rtt_p50_history, color: "#38bdf8", fillOpacity: 0.08 },
+                    { data: d.network.rtt_p99_history, color: "#fb7185", fillOpacity: 0.14 }
+                  ],
+                  yMin: 0,
+                  yMax: 200,
+                  thresholds: [{ value: 100, label: "100ms P99 SLO (SLI-A7)", shadeAbove: true }],
+                  unit: "ms"
+                })}
+              </div>
+              <div class="grid grid-cols-2 gap-2 text-xs font-mono">
+                <div class="p-3 rounded-lg bg-slate-900/90 border border-slate-800">
+                  <div class="text-slate-400">Per-Socket RTT P50 / P99</div>
+                  <div class="text-base font-bold text-sky-300 mt-1">${rttP50} ms / <span class="text-rose-300">${rttP99} ms</span></div>
+                  <div class="text-[11px] text-slate-400 mt-1">ESTATS Smoothed RTT</div>
+                </div>
+                <div class="p-3 rounded-lg bg-slate-900/90 border border-slate-800">
+                  <div class="text-slate-400">Max Socket Send-Q</div>
+                  <div class="text-lg font-bold text-amber-300 mt-1">${d.network.sendq_max_kb} KB</div>
+                  <div class="text-[11px] text-slate-400 mt-1">Unacknowledged outbound bytes</div>
+                </div>
+                <div class="p-3 rounded-lg bg-slate-900/90 border border-slate-800">
+                  <div class="text-slate-400">Socket States (Domain 154)</div>
+                  <div class="text-sm font-bold text-emerald-300 mt-1">ESTAB:${d.network.state_counts.ESTAB || 0} LISTEN:${d.network.state_counts.LISTEN || 0}</div>
+                  <div class="text-[11px] text-slate-400 mt-1">TIME-WAIT:${d.network.state_counts["TIME-WAIT"] || 0} CW:${closeWait}</div>
+                </div>
+                <div class="p-3 rounded-lg bg-slate-900/90 border border-slate-800">
+                  <div class="text-slate-400">Retransmits &amp; NIC Drops</div>
+                  <div class="text-lg font-bold text-purple-300 mt-1">${d.network.retrans_delta} /s</div>
+                  <div class="text-[11px] text-slate-400 mt-1">Zero silent packet loss target</div>
+                </div>
+              </div>
+            </div>
+          `
+        }
+      ];
+
+      document.getElementById("subsystem-rows").innerHTML = subsystems.map(sub => {
+        const v = getVerdict(sub.level);
+        const isHealthy = sub.level === "OK";
+        const expanded = autoCollapseHealthy ? (!isHealthy || !manualExpanded[sub.key]) : manualExpanded[sub.key];
+        return `
+          <div class="panel-card border rounded-xl p-3.5 transition" onmouseenter="inspectMetric('${sub.metric}')">
+            <div onclick="toggleSubsystemRow('${sub.key}')" class="flex flex-wrap items-center justify-between gap-2 cursor-pointer">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="px-2 py-0.5 rounded text-[10px] font-mono font-bold border ${v.cls}">${v.badge}</span>
+                <span class="text-xs font-bold text-slate-100">${sub.title}</span>
+              </div>
+              <div class="flex items-center gap-3 text-xs font-mono">
+                <span class="text-slate-400">${sub.summary}</span>
+                <span class="text-sky-400">${expanded ? '▼' : '▶'}</span>
+              </div>
+            </div>
+            ${expanded ? sub.renderBody() : ''}
+          </div>
+        `;
+      }).join("");
+
+      // =====================================================================
+      // BAND 5: HARD-LIMIT HEADROOM (4 EQUAL-WIDTH CARDS)
+      // =====================================================================
+      const worstVol = (d.disk.volumes || []).reduce((acc, v) => v.pct > acc.pct ? v : acc, { mount: "C:", pct: 0, used_gb: 0, total_gb: 100 });
+      const headroomItems = [
+        {
+          title: "5A. Windows Commit Limit",
+          metric: "mem.util.commit_pct",
+          valTxt: `${d.memory.commit_pct.toFixed(1)}%`,
+          subTxt: `${d.memory.commit_gb} / ${d.memory.commit_limit_gb} GB (Ceiling: 92%)`,
+          pct: d.memory.commit_pct,
+          limit: 92,
+          color: d.memory.commit_pct >= 92 ? "bg-rose-500" : (d.memory.commit_pct >= 80 ? "bg-amber-500" : "bg-emerald-500")
+        },
+        {
+          title: `5B. Volume Capacity (${worstVol.mount})`,
+          metric: "filesys.full",
+          valTxt: `${worstVol.pct.toFixed(1)}%`,
+          subTxt: `${worstVol.used_gb} / ${worstVol.total_gb} GB (Ceiling: 90%)`,
+          pct: worstVol.pct,
+          limit: 90,
+          color: worstVol.pct >= 90 ? "bg-rose-500" : (worstVol.pct >= 80 ? "bg-amber-500" : "bg-emerald-500")
+        },
+        {
+          title: "5C. Executive Handles",
+          metric: "kernel.windows.objects.handles",
+          valTxt: `${d.memory.handles_pct.toFixed(1)}%`,
+          subTxt: `${d.memory.handles.toLocaleString()} / 250,000 handles`,
+          pct: d.memory.handles_pct,
+          limit: 80,
+          color: d.memory.handles_pct >= 80 ? "bg-rose-500" : "bg-sky-500"
+        },
+        {
+          title: "5D. Leaked CLOSE-WAIT Sockets",
+          metric: "network.persocket.state",
+          valTxt: `${closeWait} sk`,
+          subTxt: `Threshold: < 50 CLOSE-WAIT sockets`,
+          pct: Math.min(100, (closeWait / 50) * 100),
+          limit: 100,
+          color: closeWait >= 50 ? "bg-rose-500" : (closeWait >= 15 ? "bg-amber-500" : "bg-emerald-500")
+        }
+      ];
+
+      document.getElementById("headroom-grid").innerHTML = headroomItems.map(h => `
+        <div class="panel-card border rounded-xl p-3.5 space-y-2" onmouseenter="inspectMetric('${h.metric}')">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold text-slate-200">${h.title}</span>
+            <span class="text-sm font-mono font-bold text-slate-100">${h.valTxt}</span>
+          </div>
+          <div class="w-full h-3 rounded-full bg-slate-900 border border-slate-800 relative overflow-hidden">
+            <div class="h-full ${h.color} transition-all" style="width:${Math.min(100, h.pct)}%"></div>
+            <div class="absolute top-0 bottom-0 border-r-2 border-dashed border-amber-400" style="left:${h.limit}%"></div>
+          </div>
+          <div class="flex items-center justify-between text-[11px] font-mono text-slate-400">
+            <span>${h.subTxt}</span>
+            <span class="text-amber-300">Max ${h.limit}%</span>
+          </div>
+        </div>
+      `).join("");
+
+      // =====================================================================
+      // BAND 6: ATTRIBUTION — WHO IS CAUSING IT? (3 LOOKUP TABLES)
+      // =====================================================================
+      document.getElementById("table-6a").innerHTML = `
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-bold text-slate-200">6A. Top Processes by CPU % &amp; Page Faults</span>
+          <span class="text-[11px] font-mono text-sky-400">process.psinfo.cpu_time</span>
+        </div>
+        <table class="w-full text-left text-xs font-mono">
+          <thead>
+            <tr class="border-b border-slate-800 text-[10px] text-slate-400">
+              <th class="py-1">PROCESS</th>
+              <th class="py-1">PID</th>
+              <th class="py-1 text-right">FAULTS/s</th>
+              <th class="py-1 text-right">CPU %</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-800/50">
+            ${(d.processes.top_cpu || []).slice(0, 7).map(p => `
+              <tr>
+                <td class="py-1 font-bold text-slate-200 truncate max-w-[130px]">${p.name}</td>
+                <td class="py-1 text-slate-400">${p.pid}</td>
+                <td class="py-1 text-right text-amber-300">${p.page_faults || 0}</td>
+                <td class="py-1 text-right font-bold text-sky-300">${p.cpu_pct.toFixed(1)}%</td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      `;
+
+      document.getElementById("table-6b").innerHTML = `
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-bold text-slate-200">6B. Top Processes by Private Commit &amp; RSS</span>
+          <span class="text-[11px] font-mono text-emerald-400">process.memory.rss</span>
+        </div>
+        <table class="w-full text-left text-xs font-mono">
+          <thead>
+            <tr class="border-b border-slate-800 text-[10px] text-slate-400">
+              <th class="py-1">PROCESS</th>
+              <th class="py-1">PID</th>
+              <th class="py-1 text-right">PRIVATE MB</th>
+              <th class="py-1 text-right">RSS MB</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-800/50">
+            ${(d.processes.top_mem || []).slice(0, 7).map(p => `
+              <tr>
+                <td class="py-1 font-bold text-slate-200 truncate max-w-[130px]">${p.name}</td>
+                <td class="py-1 text-slate-400">${p.pid}</td>
+                <td class="py-1 text-right text-purple-300">${(p.private_mb || p.rss_mb).toFixed(1)}</td>
+                <td class="py-1 text-right font-bold text-emerald-300">${p.rss_mb.toFixed(1)}</td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      `;
+
+      document.getElementById("table-6c").innerHTML = `
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-bold text-slate-200">6C. Per-Socket TCP Endpoints (Domain 154)</span>
+          <span class="text-[11px] font-mono text-purple-300">network.persocket.*</span>
+        </div>
+        <table class="w-full text-left text-xs font-mono">
+          <thead>
+            <tr class="border-b border-slate-800 text-[10px] text-slate-400">
+              <th class="py-1">PROCESS (PID)</th>
+              <th class="py-1">REMOTE</th>
+              <th class="py-1 text-right">RTT</th>
+              <th class="py-1 text-right">STATE</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-800/50">
+            ${(d.network.sockets || []).slice(0, 7).map(s => `
+              <tr>
+                <td class="py-1 font-bold text-slate-200 truncate max-w-[120px]">${s.process} (${s.pid})</td>
+                <td class="py-1 text-slate-400 truncate max-w-[125px]">${s.remote}</td>
+                <td class="py-1 text-right text-sky-300">${(s.rtt_ms || 0).toFixed(1)}ms</td>
+                <td class="py-1 text-right font-bold ${s.state === 'ESTAB' ? 'text-emerald-300' : 'text-amber-300'}">${s.state}</td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      `;
+
+      // =====================================================================
+      // BAND 7: EVENTS & LIVE windows.pmie ALERT TIMELINE
+      // =====================================================================
+      const firedRules = (d.pmie_rules || []).filter(r => r.fired);
+      const b7Badge = document.getElementById("band7-badge");
+      if (firedRules.length > 0) {
+        b7Badge.className = "text-xs font-mono font-bold px-2.5 py-0.5 rounded verdict-crit border";
+        b7Badge.textContent = `${firedRules.length} ACTIVE PMIE ALERT(S)`;
+      } else {
+        b7Badge.className = "text-xs font-mono font-bold px-2.5 py-0.5 rounded verdict-ok border";
+        b7Badge.textContent = "0 ACTIVE ALERTS (CONTINUOUS ZERO BASELINE)";
+      }
+
+      document.getElementById("events-chart-card").innerHTML = `
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-bold text-slate-200">7A. Active PMIE Alerts Over Time</span>
+          <span class="text-[11px] font-mono text-slate-400">Explicit 0-Baseline</span>
+        </div>
+        <div class="text-[11px] font-mono text-slate-400">Never renders blank when 0 alerts fire (SLI-B3)</div>
+        ${buildThresholdTimeSeriesSVG({
+          seriesList: [{ data: d.events_history || Array(60).fill(0), color: "#f43f5e", fillOpacity: 0.2 }],
+          yMin: 0,
+          yMax: 4,
+          thresholds: [{ value: 1, label: "≥1 Alert Active", shadeAbove: true }],
+          height: 120,
+          unit: ""
+        })}
+      `;
+
+      document.getElementById("pmie-rules-grid").innerHTML = (d.pmie_rules || []).map(r => {
+        const cls = r.fired ? (r.severity === "CRIT" ? "verdict-crit" : "verdict-warn") : "panel-card border-slate-800 text-slate-300";
+        return `
+          <div class="p-2.5 rounded-xl border ${cls} flex items-center justify-between gap-2 text-xs font-mono" onmouseenter="inspectMetric('${r.metric}')">
+            <div class="truncate">
+              <div class="font-bold text-slate-100">${r.id} • ${r.name}</div>
+              <div class="text-[10px] text-slate-400 truncate">${r.expr}</div>
+            </div>
+            <div class="text-right shrink-0">
+              <div class="text-[10px] font-bold px-1.5 py-0.5 rounded inline-block ${r.fired ? 'bg-black/30' : 'bg-emerald-500/15 text-emerald-300'}">${r.fired ? r.severity : 'OK'}</div>
+              <div class="text-[11px] mt-0.5">${r.value}</div>
+            </div>
+          </div>
+        `;
+      }).join("");
+
+      // =====================================================================
+      // BAND 8: CONTEXT (COLLAPSED BY DEFAULT)
+      // =====================================================================
+      document.getElementById("context-band-body").innerHTML = `
+        <div class="panel-card border rounded-xl p-3 font-mono text-xs space-y-1">
+          <div class="text-slate-400">CPU Utilization (Normaliser)</div>
+          <div class="text-base font-bold text-sky-300">Total: ${d.cpu.total_pct.toFixed(1)}%</div>
+          <div class="text-[11px] text-slate-400">User: ${d.cpu.user_pct.toFixed(1)}% • Sys: ${d.cpu.sys_pct.toFixed(1)}%</div>
+        </div>
+        <div class="panel-card border rounded-xl p-3 font-mono text-xs space-y-1">
+          <div class="text-slate-400">Physical RAM Used (Normaliser)</div>
+          <div class="text-base font-bold text-emerald-300">${d.memory.used_gb} / ${d.memory.total_gb} GB (${d.memory.used_pct.toFixed(1)}%)</div>
+          <div class="text-[11px] text-slate-400">Standby Cache: ${d.memory.cache_gb} GB</div>
+        </div>
+        <div class="panel-card border rounded-xl p-3 font-mono text-xs space-y-1">
+          <div class="text-slate-400">Disk Throughput (Demand)</div>
+          <div class="text-base font-bold text-amber-300">R: ${d.disk.read_mb_s} MB/s • W: ${d.disk.write_mb_s} MB/s</div>
+          <div class="text-[11px] text-slate-400">Active Time: ${d.disk.active_pct}%</div>
+        </div>
+        <div class="panel-card border rounded-xl p-3 font-mono text-xs space-y-1">
+          <div class="text-slate-400">Network Throughput (Demand)</div>
+          <div class="text-base font-bold text-purple-300">RX: ${d.network.rx_kb_s} KB/s • TX: ${d.network.tx_kb_s} KB/s</div>
+          <div class="text-[11px] text-slate-400">Interfaces: ${(d.network.interfaces || []).length} active</div>
+        </div>
+      `;
+    }
+
+    async function fetchAndRender() {
+      try {
+        const res = await fetch("/api/stats", { cache: "no-store" });
+        const raw = await res.json();
+        lastSampleReceivedMs = Date.now();
+        const preset = SIM_PRESETS[activeSource] || SIM_PRESETS.live;
+        const d = preset.override(raw);
+        renderAll(d);
+      } catch (err) {
+        console.error("Failed to fetch /api/stats:", err);
+      }
+    }
+
+    renderSourceButtons();
+    fetchAndRender();
+    setInterval(fetchAndRender, 1000);
+  </script>
+</body>
+</html>

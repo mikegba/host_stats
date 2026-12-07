@@ -1,0 +1,53 @@
+"""
+Companion App 2 Launcher (`python -m host_stats.slo_app`):
+Starts the host_stats Dual-App HTTP server if not already listening on the requested port
+and opens the 9-Band Good-Minute SLO & Impact-First Health Dashboard (`http://127.0.0.1:8765/slo`).
+"""
+
+from __future__ import annotations
+
+import argparse
+import socket
+import threading
+import time
+import webbrowser
+from http.server import HTTPServer
+from .web_server import StatsHandler
+
+
+def _port_is_open(host: str, port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.settimeout(0.4)
+        return sock.connect_ex((host, port)) == 0
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Launch host_stats App 2: 9-Band Good-Minute SLO & Impact-First Health Dashboard"
+    )
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--no-browser", action="store_true", help="Do not automatically open the browser")
+    args = parser.parse_args()
+
+    url = f"http://{args.host}:{args.port}/slo"
+    already_running = _port_is_open(args.host, args.port)
+
+    if already_running:
+        print(f"host_stats server already active on {args.host}:{args.port} -> opening {url}")
+        if not args.no_browser:
+            webbrowser.open(url)
+        return
+
+    srv = HTTPServer((args.host, args.port), StatsHandler)
+    print(f"Starting host_stats App 2 (9-Band Good-Minute SLO & Impact Dashboard) at {url}")
+    if not args.no_browser:
+        threading.Timer(0.6, lambda: webbrowser.open(url)).start()
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

@@ -36,21 +36,35 @@ Windows 11 lacks a native equivalent to macOS menu-bar micro-widgets because cla
 
 ---
 
-## Quick Start
+## Quick Start — Two Companion Apps in One Repository
 
-### 1. Launch the Native Desktop Pill & Flyout App (`tkinter`)
-```powershell
-python -m host_stats.app
-```
-- **Click any module** (`CPU`, `RAM`, `DISK`, `NET`, `PSI`) on the pill bar to open/close its diagnostic popover.
-- **Drag the grip (`⋮⋮`)** on the left edge of the pill to reposition it anywhere on screen.
-- **Right-click** the pill to toggle Always-on-Top, switch between Top-Right / Bottom-Right docking presets, or exit.
+`host_stats` provides **two complementary operational UIs** sharing a single unified Windows + PCP telemetry collector (`host_stats/collector.py`), canonical PCP metric catalog (`host_stats/pcp_catalog.py`), and Good-Minute SLI/SLO engine:
 
-### 2. Launch the Local Web Dashboard + JSON Telemetry Server
+| Companion App | Target Persona & Use Case | Web Route | Standalone CLI Launcher |
+| :--- | :--- | :--- | :--- |
+| **App 1: Menu-Bar Micro-Widget Pill & Popover Flyouts** | Developer / power-user desktop glanceability (`exelban/stats` spirit + PSI impact color themes & `-T` help inspector) | `http://127.0.0.1:8765/` | `python -m host_stats.app` *(native `tkinter` pill)* |
+| **App 2: 9-Band Good-Minute SLO & Impact-First Health Dashboard** | On-call engineer / incident commander `< 5s` triage (`% of Good Minutes`, error budget burn, plain-English verdicts, fixed-axis PSI stall charts, auto-collapsing subsystem impact rows, and PID/socket culprit tables) | `http://127.0.0.1:8765/slo` | `python -m host_stats.slo_app` |
+
+Both web apps include a **1-click header switcher** to toggle instantaneously between App 1 (`/`) and App 2 (`/slo`).
+
+### 1. Launch the Dual-App Web Server (`/` and `/slo`) + JSON Telemetry API (`/api/stats`)
 ```powershell
 python -m host_stats.web_server --port 8765
 ```
-Open `http://127.0.0.1:8765` in any browser (or launch as a frameless Edge/Chrome `--app=http://127.0.0.1:8765` window).
+- **App 1 (Menu-Bar Pill & Flyouts):** Open `http://127.0.0.1:8765/`
+- **App 2 (9-Band Good-Minute SLO & Impact Hierarchy):** Open `http://127.0.0.1:8765/slo`
+- **Direct App 2 Launcher (starts server if needed and opens `/slo` in browser):**
+  ```powershell
+  python -m host_stats.slo_app --port 8765
+  ```
+
+### 2. Launch the Native Desktop Pill & Flyout App (`tkinter`)
+```powershell
+python -m host_stats.app
+```
+- **Click any module** (`CPU`, `RAM`, `DISK`, `NET`, `PSI`, `PMIE`) on the pill bar to open/close its diagnostic popover.
+- **Drag the grip (`⋮⋮`)** on the left edge of the pill to reposition it anywhere on screen.
+- **Right-click** the pill to toggle Always-on-Top, switch between Top-Right / Bottom-Right docking presets, or exit.
 
 ---
 
