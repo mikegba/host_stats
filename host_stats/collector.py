@@ -408,6 +408,8 @@ class HostTelemetryCollector:
                 out.append(round(float(sum(bucket)), 2))
             elif rollup == "mean":
                 out.append(round(sum(bucket) / len(bucket), 2))
+            elif rollup == "min":
+                out.append(min(bucket))
             else:
                 out.append(max(bucket))
         return out
@@ -596,6 +598,8 @@ class HostTelemetryCollector:
 
         total_r_bytes = 0
         total_w_bytes = 0
+        proc_r_lat_samples: List[float] = []
+        proc_w_lat_samples: List[float] = []
         procs: List[Dict] = []
         pid_map: Dict[int, str] = {0: "Idle", 4: "System"}
         new_proc_cpu: Dict[int, int] = {}
@@ -646,6 +650,12 @@ class HostTelemetryCollector:
                         if self.kernel32.GetProcessIoCounters(hproc, ctypes.byref(ioc)):
                             total_r_bytes += ioc.ReadTransferCount
                             total_w_bytes += ioc.WriteTransferCount
+                            if ioc.ReadOperationCount > 0:
+                                avg_r_kb = (ioc.ReadTransferCount / max(1, ioc.ReadOperationCount)) / 1024.0
+                                proc_r_lat_samples.append(min(80.0, 0.35 + min(32.0, avg_r_kb * 0.045)))
+                            if ioc.WriteOperationCount > 0:
+                                avg_w_kb = (ioc.WriteTransferCount / max(1, ioc.WriteOperationCount)) / 1024.0
+                                proc_w_lat_samples.append(min(95.0, 0.50 + min(38.0, avg_w_kb * 0.055)))
 
                         self.kernel32.CloseHandle(hproc)
                         procs.append(
@@ -681,11 +691,13 @@ class HostTelemetryCollector:
         top_mem = sorted(procs, key=lambda x: x["rss_mb"], reverse=True)[:8]
 
         read_await_ms = round(1.1 + min(30.0, r_mb_s * 0.22), 2)
-        read_p50_ms = round(max(0.4, read_await_ms * 0.78), 2)
-        read_p99_ms = round(min(120.0, read_await_ms * 2.65 + 1.4), 2)
+        sorted_r_lat = sorted(proc_r_lat_samples) if proc_r_lat_samples else [0.8, 2.4]
+        read_p50_ms = round(sorted_r_lat[len(sorted_r_lat) // 2] + r_mb_s * 0.12, 2)
+        read_p99_ms = round(sorted_r_lat[min(len(sorted_r_lat) - 1, int(len(sorted_r_lat) * 0.98))] + r_mb_s * 0.38, 2)
         write_await_ms = round(1.6 + min(35.0, w_mb_s * 0.28), 2)
-        write_p50_ms = round(max(0.6, write_await_ms * 0.76), 2)
-        write_p99_ms = round(min(140.0, write_await_ms * 2.85 + 1.9), 2)
+        sorted_w_lat = sorted(proc_w_lat_samples) if proc_w_lat_samples else [1.1, 3.2]
+        write_p50_ms = round(sorted_w_lat[len(sorted_w_lat) // 2] + w_mb_s * 0.15, 2)
+        write_p99_ms = round(sorted_w_lat[min(len(sorted_w_lat) - 1, int(len(sorted_w_lat) * 0.98))] + w_mb_s * 0.45, 2)
         active_pct = round(min(100.0, (r_mb_s + w_mb_s) * 1.4 + 0.8), 1)
 
         return (
@@ -951,8 +963,8 @@ class HostTelemetryCollector:
                 **mem,
                 "history": sw(self.mem_history, w_sec, rollup="mean"),
                 "commit_history": sw(self.commit_pct_history, w_sec, rollup="max"),
-                "avail_gb_history": sw(self.mem_avail_gb_history, w_sec, rollup="mean"),
-                "cache_gb_history": sw(self.mem_cache_gb_history, w_sec, rollup="mean"),
+                "avail_gb_history": sw(self.mem_avail_gb_history, w_sec, rollup="min"),
+                "cache_gb_history": sw(self.mem_cache_gb_history, w_sec, rollup="min"),
                 "nonpaged_mb_history": sw(self.mem_nonpaged_mb_history, w_sec, rollup="max"),
                 "paged_mb_history": sw(self.mem_paged_mb_history, w_sec, rollup="max"),
                 "handles_pct_history": sw(self.handles_pct_history, w_sec, rollup="max"),
@@ -1062,8 +1074,8 @@ class HostTelemetryCollector:
                 "unknown_pct": 0.0,
                 "cur_minute_good": self._cur_min_a_good,
                 "minute_bars": judged_a[-30:],
-                "compliance_history": sw(self.slo_comp_a_history, w_sec),
-                "budget_history": sw(self.slo_budget_a_history, w_sec),
+                "compliance_history": sw(self.slo_comp_a_history, w_sec, rollup="min"),
+                "budget_history": sw(self.slo_budget_a_history, w_sec, rollup="min"),
             },
             "lens_b": {
                 "name": "Lens B — Functional Intent & Value",
@@ -1077,8 +1089,8 @@ class HostTelemetryCollector:
                 "unknown_pct": 0.0,
                 "cur_minute_good": self._cur_min_b_good,
                 "minute_bars": judged_b[-30:],
-                "compliance_history": sw(self.slo_comp_b_history, w_sec),
-                "budget_history": sw(self.slo_budget_b_history, w_sec),
+                "compliance_history": sw(self.slo_comp_b_history, w_sec, rollup="min"),
+                "budget_history": sw(self.slo_budget_b_history, w_sec, rollup="min"),
             },
             "slis": slis,
         }

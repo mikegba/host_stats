@@ -229,55 +229,33 @@
     </div>
 
     <!-- ===================================================================== -->
-    <!-- WIDESCREEN TIER 2: BAND 3 (PRESSURE, 6 COLS) + BAND 5 (HEADROOM, 6)   -->
+    <!-- BAND 3: SUMMARY SIGNALS — PRESSURE (% OF WALL TIME STALLED)           -->
     <!-- ===================================================================== -->
-    <div class="grid grid-cols-1 xl:grid-cols-12 gap-3 items-stretch">
-
-      <!-- BAND 3: SUMMARY SIGNALS — PRESSURE (% OF WALL TIME STALLED) (6 COLS) -->
-      <section id="band-3" class="xl:col-span-6 band-card border rounded-xl p-3 shadow-xl flex flex-col justify-between space-y-2">
-        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-1.5">
-          <div class="flex items-center gap-2">
-            <span class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">BAND 3</span>
-            <h2 class="text-xs font-bold uppercase tracking-wider text-slate-200">
-              Summary Signals — Resource Pressure (% Wall Time Stalled)
-            </h2>
-          </div>
-          <span class="text-[10px] font-mono text-slate-400">
-            rate(kernel.all.pressure.*.total) • Fixed Y + Overflow Markers
-          </span>
+    <section id="band-3" class="band-card border rounded-xl p-2.5 shadow-xl space-y-1.5">
+      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-1">
+        <div class="flex items-center gap-2">
+          <span class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">BAND 3</span>
+          <h2 class="text-xs font-bold uppercase tracking-wider text-slate-200">
+            Summary Signals — Resource Pressure Time Series (% of Wall Time Tasks Are Stalled)
+          </h2>
         </div>
+        <span class="text-[10px] font-mono text-slate-400">
+          rate(kernel.all.pressure.*.total) • Strictly Fixed Y-Axes with Overflow Markers • Dotted Watch / Dashed Crit Lines
+        </span>
+      </div>
 
-        <div class="grid grid-cols-1 lg:grid-cols-3 gap-2.5">
-          <div id="chart-3a" class="panel-card border rounded-xl p-2 space-y-1" onmouseenter="inspectMetric('kernel.all.pressure.memory.full.avg')"></div>
-          <div id="chart-3b" class="panel-card border rounded-xl p-2 space-y-1" onmouseenter="inspectMetric('kernel.all.pressure.cpu.some.avg')"></div>
-          <div id="chart-3c" class="panel-card border rounded-xl p-2 space-y-1" onmouseenter="inspectMetric('kernel.all.pressure.io.some.avg')"></div>
-        </div>
-      </section>
-
-      <!-- BAND 5: HARD-LIMIT HEADROOM TRAJECTORY (6 COLS) -->
-      <section id="band-5" class="xl:col-span-6 band-card border rounded-xl p-3 shadow-xl flex flex-col justify-between space-y-2">
-        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-1.5">
-          <div class="flex items-center gap-2">
-            <span class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-rose-500/15 text-rose-300 border border-rose-500/30">BAND 5</span>
-            <h2 class="text-xs font-bold uppercase tracking-wider text-slate-200">
-              Hard-Limit Headroom Trajectory vs. Cliff-Edge Ceilings
-            </h2>
-          </div>
-          <span class="text-[10px] font-mono text-slate-400">
-            SLI-A5..A7 • 4 Synchronized Time-Series (Zero Gauges)
-          </span>
-        </div>
-
-        <div id="headroom-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5"></div>
-      </section>
-
-    </div>
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-2.5">
+        <div id="chart-3a" class="panel-card border rounded-xl p-2 space-y-1" onmouseenter="inspectMetric('kernel.all.pressure.memory.full.avg')"></div>
+        <div id="chart-3b" class="panel-card border rounded-xl p-2 space-y-1" onmouseenter="inspectMetric('kernel.all.pressure.cpu.some.avg')"></div>
+        <div id="chart-3c" class="panel-card border rounded-xl p-2 space-y-1" onmouseenter="inspectMetric('kernel.all.pressure.io.some.avg')"></div>
+      </div>
+    </section>
 
     <!-- ===================================================================== -->
     <!-- BAND 4: SUBSYSTEM IMPACT (2x2 WIDESCREEN QUAD GRID = 6 CHARTS/ROW)    -->
     <!-- ===================================================================== -->
-    <section id="band-4" class="band-card border rounded-xl p-3 shadow-xl space-y-2">
-      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-1.5">
+    <section id="band-4" class="band-card border rounded-xl p-2.5 shadow-xl space-y-1.5">
+      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-1">
         <div class="flex items-center gap-2">
           <span class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-purple-500/15 text-purple-300 border border-purple-500/30">BAND 4</span>
           <h2 class="text-xs font-bold uppercase tracking-wider text-slate-200">
@@ -295,6 +273,25 @@
       </div>
 
       <div id="subsystem-rows" class="grid grid-cols-1 xl:grid-cols-2 gap-2.5"></div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- BAND 5: HARD-LIMIT HEADROOM TRAJECTORY (4-ACROSS WIDESCREEN STRIP)    -->
+    <!-- ===================================================================== -->
+    <section id="band-5" class="band-card border rounded-xl p-2.5 shadow-xl space-y-1.5">
+      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-1">
+        <div class="flex items-center gap-2">
+          <span class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-rose-500/15 text-rose-300 border border-rose-500/30">BAND 5</span>
+          <h2 class="text-xs font-bold uppercase tracking-wider text-slate-200">
+            Hard-Limit Headroom Trajectory — Time Series vs. Cliff-Edge Ceilings (SLI-A5, SLI-A6, SLI-A7)
+          </h2>
+        </div>
+        <span class="text-[10px] font-mono text-slate-400">
+          4 Synchronized Time-Series Graphs Showing Rate of Approach Toward Exhaustion (Zero Gauges)
+        </span>
+      </div>
+
+      <div id="headroom-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5"></div>
     </section>
 
     <!-- ===================================================================== -->
@@ -866,11 +863,11 @@
       const closeWait = d.network.state_counts["CLOSE-WAIT"] || 0;
 
       function getVerdict(level) {
-        if (isStale) return { key: "UNKNOWN", cls: "verdict-unknown", badge: "UNKNOWN (STALE)" };
-        if (level === "CRITICAL") return { key: "CRITICAL", cls: "verdict-crit", badge: "CRITICAL" };
-        if (level === "WARNING") return { key: "WARNING", cls: "verdict-warn", badge: "WARNING" };
-        if (level === "WATCH") return { key: "WATCH", cls: "verdict-watch", badge: "WATCH" };
-        return { key: "OK", cls: "verdict-ok", badge: "OK" };
+        if (isStale) return { key: "UNKNOWN", cls: "verdict-unknown", badge: "? UNKNOWN (STALE)" };
+        if (level === "CRITICAL") return { key: "CRITICAL", cls: "verdict-crit", badge: "✖ CRITICAL" };
+        if (level === "WARNING") return { key: "WARNING", cls: "verdict-warn", badge: "▲ WARNING" };
+        if (level === "WATCH") return { key: "WATCH", cls: "verdict-watch", badge: "◉ WATCH" };
+        return { key: "OK", cls: "verdict-ok", badge: "✓ OK" };
       }
 
       const memLevel = (memFull >= 10 || d.memory.commit_pct >= 92) ? "CRITICAL"
