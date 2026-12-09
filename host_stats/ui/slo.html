@@ -298,8 +298,11 @@
           </h2>
         </div>
         <div class="flex items-center gap-2 text-xs font-mono">
-          <button onclick="toggleAutoCollapse()" id="btn-autocollapse" class="px-2.5 py-1 rounded-lg border border-slate-700 bg-slate-800/80 text-slate-200 hover:bg-slate-700 transition">
-            Auto-Collapse Healthy Rows: OFF
+          <button onclick="copyDeepLink()" id="btn-deeplink" class="px-2.5 py-1 rounded-lg border border-slate-700 bg-slate-800/80 text-sky-300 hover:bg-slate-700 transition">
+            🔗 Copy Deep Link
+          </button>
+          <button onclick="toggleAutoCollapse()" id="btn-autocollapse" class="px-2.5 py-1 rounded-lg border border-sky-500/50 bg-sky-500/20 text-sky-300 font-bold transition">
+            Auto-Collapse Healthy Rows: ON
           </button>
         </div>
       </div>
@@ -419,9 +422,65 @@
     let selectedWindowSec = 60;
     let selectedRefreshMs = 1000;
     let pollTimerId = null;
-    let autoCollapseHealthy = false;
-    let manualExpanded = { memory: true, cpu: true, storage: true, network: true };
+    let autoCollapseHealthy = true;
+    let manualExpanded = { memory: false, cpu: false, storage: false, network: false };
     let catalog = {};
+
+    // Parse URL query parameters for Alarm-to-Dashboard Deep-Link Contract (Finding 1.5 / I1)
+    (function initFromUrlParams() {
+      const params = new URLSearchParams(window.location.search);
+      if (params.has("window")) {
+        const w = parseInt(params.get("window"), 10);
+        if ([30, 60, 300, 900, 1800, 3600].includes(w)) selectedWindowSec = w;
+      }
+      if (params.has("refresh")) {
+        const r = parseInt(params.get("refresh"), 10);
+        if ([0, 500, 1000, 2000, 5000, 10000].includes(r)) selectedRefreshMs = r;
+      }
+      if (params.has("mode")) {
+        const m = params.get("mode");
+        if (["live", "io_stall", "mem_thrash", "dpc_storm", "stale_unknown"].includes(m)) activeSource = m;
+      }
+      if (params.get("expand") === "all") {
+        autoCollapseHealthy = false;
+        manualExpanded = { memory: true, cpu: true, storage: true, network: true };
+      }
+      window.addEventListener("DOMContentLoaded", () => {
+        const wSel = document.getElementById("select-window");
+        const rSel = document.getElementById("select-refresh");
+        if (wSel) wSel.value = String(selectedWindowSec);
+        if (rSel) rSel.value = String(selectedRefreshMs);
+        const btn = document.getElementById("btn-autocollapse");
+        if (btn) {
+          btn.textContent = `Auto-Collapse Healthy Rows: ${autoCollapseHealthy ? "ON" : "OFF"}`;
+        }
+      });
+    })();
+
+    function copyDeepLink(anchor = "band-4") {
+      const url = `${window.location.origin}/slo?window=${selectedWindowSec}&refresh=${selectedRefreshMs}&mode=${activeSource}#${anchor}`;
+      window.history.replaceState(null, "", `/slo?window=${selectedWindowSec}&refresh=${selectedRefreshMs}&mode=${activeSource}#${anchor}`);
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(url).catch(() => {});
+      }
+      const btn = document.getElementById("btn-deeplink");
+      if (btn) {
+        btn.textContent = "✓ Deep Link Pinned in URL";
+        setTimeout(() => { btn.textContent = "🔗 Copy Deep Link"; }, 2000);
+      }
+    }
+
+    function buildMiniSparklineSVG(series, color = "#38bdf8", width = 88, height = 20) {
+      const arr = (series && series.length) ? series.slice(-30) : [0, 0];
+      const minV = Math.min(...arr, 0);
+      const maxV = Math.max(...arr, 1);
+      const pts = arr.map((v, i) => {
+        const x = 2 + (i / Math.max(1, arr.length - 1)) * (width - 4);
+        const y = height - 2 - ((v - minV) / Math.max(1e-6, maxV - minV)) * (height - 4);
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      }).join(" ");
+      return `<svg viewBox="0 0 ${width} ${height}" class="w-20 h-5 inline-block align-middle rounded bg-slate-950/80 border border-slate-800/80"><polyline fill="none" stroke="${color}" stroke-width="1.6" points="${pts}" /></svg>`;
+    }
 
     const WINDOW_LABELS = {
       30: { title: "Last 30s", left: "-30s", mid: "-15s" },
@@ -615,6 +674,9 @@
 
     function toggleAutoCollapse() {
       autoCollapseHealthy = !autoCollapseHealthy;
+      if (!autoCollapseHealthy) {
+        manualExpanded = { memory: true, cpu: true, storage: true, network: true };
+      }
       const btn = document.getElementById("btn-autocollapse");
       btn.textContent = `Auto-Collapse Healthy Rows: ${autoCollapseHealthy ? "ON" : "OFF"}`;
       btn.className = autoCollapseHealthy
@@ -747,6 +809,21 @@
         }
         svg += `<polyline fill="none" stroke="${s.color}" stroke-width="1.8" points="${pts.join(" ")}" />`;
       });
+
+      // Event Onset vertical annotation marker if an alert transitioned 0 -> >=1 in window (Finding 2.5)
+      const evArr = (window._lastRenderedData && window._lastRenderedData.events_history) || [];
+      let onsetIdx = -1;
+      for (let i = 1; i < evArr.length; i++) {
+        if (evArr[i] > 0 && evArr[i - 1] === 0) {
+          onsetIdx = i;
+          break;
+        }
+      }
+      if (onsetIdx > 0 && evArr.length > 1) {
+        const ox = padL + (onsetIdx / (evArr.length - 1)) * plotW;
+        svg += `<line x1="${ox.toFixed(1)}" y1="${padT}" x2="${ox.toFixed(1)}" y2="${padT + plotH}" stroke="#38bdf8" stroke-width="1.1" stroke-dasharray="2,2" />`;
+        svg += `<text x="${Math.min(w - padR - 2, ox + 2).toFixed(1)}" y="${padT + 7}" fill="#38bdf8" font-size="7" font-family="Consolas, monospace">▼ONSET</text>`;
+      }
 
       // High-contrast Overflow Marker if fixedY was exceeded (Guide p. 16, p. 22, Finding 3.3)
       if (hasOverflow) {
@@ -902,12 +979,12 @@
       document.getElementById("panel-1c").innerHTML = `
         <div class="flex items-center justify-between">
           <span class="text-xs font-bold text-slate-200">1C. Are customers being hurt right now? (Bad Mins &amp; Burn)</span>
-          <span class="text-[10px] font-mono ${!la.cur_minute_good ? 'text-rose-400 font-bold' : 'text-emerald-300'}">
-            ${!la.cur_minute_good ? 'PAGE (Fast Burn ≥14.4x)' : '0 Bad Mins (Nominal)'}
+          <span class="text-[10px] font-mono px-1.5 py-0.5 rounded border ${!la.cur_minute_good ? 'verdict-crit font-bold' : 'verdict-ok'}">
+            ${!la.cur_minute_good ? 'TIER 1 PAGE (≥14.4x)' : 'TIER 1 PAGE: OK (<1x)'}
           </span>
         </div>
         <div class="text-[10px] font-mono text-slate-400">
-          Bad minutes per 5m (crimson bars) &amp; Burn rate (x) • ▲ High is bad (≥6x Slow, ≥14.4x Fast Page)
+          Only SLO burn-rate alarms page (Finding F5) • Bad mins/5m (bars) &amp; Burn rate (x) • ▲ High is bad
         </div>
         ${buildThresholdTimeSeriesSVG({
           seriesList: [
@@ -966,12 +1043,12 @@
       // =====================================================================
       const evalStamp = isStale ? "STALE (>30s)" : `eval ${d.timestamp}`;
       const tiles = [
-        { title: "OVERALL HOST", rule: "SLI-A1..B3", v: overallVerdict, sub: isStale ? "Telemetry >30s old" : (overallVerdict.key === "OK" ? "10/10 SLIs Good" : "Active SLO Burn"), band: "band-1" },
-        { title: "MEMORY SUBSYSTEM", rule: "PSI-02 / MEM-02", v: getVerdict(memLevel), sub: `full=${memFull.toFixed(1)}% • Commit=${d.memory.commit_pct.toFixed(1)}%`, band: "band-3" },
-        { title: "CPU & DPC/IRQ", rule: "PSI-01 / CPU-02", v: getVerdict(cpuLevel), sub: `DPC P50=${dpcP50}% P99=${dpcP99}%`, band: "band-3" },
-        { title: "STORAGE I/O", rule: "PSI-03 / FS-01", v: getVerdict(ioLevel), sub: `R P99=${rP99}ms • W P99=${wP99}ms`, band: "band-3" },
-        { title: "NETWORK & SOCKETS", rule: "SCK-04 / NET-01", v: getVerdict(netLevel), sub: `RTT P50=${rttP50}ms P99=${rttP99}ms`, band: "band-4" },
-        { title: "COVERAGE & FRESHNESS", rule: "SLI-A2 / SLI-B1", v: isStale ? getVerdict("UNKNOWN") : getVerdict("OK"), sub: isStale ? "Low Confidence (>5%)" : "6/6 Domains • 0% Unk", band: "band-0" }
+        { title: "OVERALL HOST", rule: "SLI-A1..B3", v: overallVerdict, sub: isStale ? "Telemetry >30s old" : (overallVerdict.key === "OK" ? "10/10 SLIs Good" : "Active SLO Burn"), spark: la.compliance_history, col: "#34d399", band: "band-1" },
+        { title: "MEMORY SUBSYSTEM", rule: "PSI-02 / MEM-02", v: getVerdict(memLevel), sub: `full=${memFull.toFixed(1)}% • Commit=${d.memory.commit_pct.toFixed(1)}%`, spark: d.psi_history["memory.some"], col: "#a78bfa", band: "band-3" },
+        { title: "CPU & DPC/IRQ", rule: "PSI-01 / CPU-02", v: getVerdict(cpuLevel), sub: `DPC P50=${dpcP50}% P99=${dpcP99}%`, spark: d.cpu.dpc_p99_history, col: "#f59e0b", band: "band-3" },
+        { title: "STORAGE I/O", rule: "PSI-03 / FS-01", v: getVerdict(ioLevel), sub: `R P99=${rP99}ms • W P99=${wP99}ms`, spark: d.disk.r_p99_history, col: "#38bdf8", band: "band-3" },
+        { title: "NETWORK & SOCKETS", rule: "SCK-04 / NET-01", v: getVerdict(netLevel), sub: `RTT P50=${rttP50}ms P99=${rttP99}ms`, spark: d.network.rtt_p99_history, col: "#fb7185", band: "band-4" },
+        { title: "COVERAGE & FRESHNESS", rule: "SLI-A2 / SLI-B1", v: isStale ? getVerdict("UNKNOWN") : getVerdict("OK"), sub: isStale ? "Low Confidence (>5%)" : "6/6 Domains • 0% Unk", spark: d.events_history, col: "#34d399", band: "band-0" }
       ];
       document.getElementById("verdict-tiles").innerHTML = tiles.map(t => `
         <div onclick="jumpToBand('${t.band}')" class="p-3 rounded-xl border ${t.v.cls} cursor-pointer transition hover:brightness-110 flex flex-col justify-between space-y-1.5">
@@ -979,7 +1056,10 @@
             <span class="text-[10px] font-mono uppercase tracking-wider font-bold">${t.title}</span>
             <span class="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-black/30">${t.v.badge}</span>
           </div>
-          <div class="text-xs font-mono font-bold truncate">${t.sub}</div>
+          <div class="flex items-center justify-between gap-1">
+            <span class="text-xs font-mono font-bold truncate">${t.sub}</span>
+            ${buildMiniSparklineSVG(t.spark, t.col, 64, 18)}
+          </div>
           <div class="flex items-center justify-between text-[9px] font-mono opacity-80 border-t border-current/20 pt-1">
             <span>Rule: ${t.rule}</span>
             <span>${evalStamp}</span>
@@ -1016,6 +1096,18 @@
         hypTarget = "band-4";
       }
 
+      // Active Signals Beyond Threshold deep-link pills (Finding 1.4 & 2.5)
+      const activeBreaches = (d.pmie_rules || []).filter(r => r.fired);
+      const breachLinksHtml = activeBreaches.length > 0
+        ? `<div class="flex flex-wrap items-center gap-1.5 pt-1 text-[11px] font-mono">
+            <span class="text-rose-300 font-bold">What Is Wrong Now (Click to Drill In):</span>
+            ${activeBreaches.map(r => `<button onclick="jumpToBand('band-4')" class="px-2 py-0.5 rounded bg-rose-500/15 border border-rose-500/40 text-rose-300 hover:bg-rose-500/25">[${r.id}] ${r.name}: ${r.value} ↓</button>`).join("")}
+            <span class="text-slate-400 ml-1">• Recovery Criterion: Verdict back at OK for 15m sustained</span>
+          </div>`
+        : `<div class="text-[11px] font-mono text-emerald-300/90 pt-0.5">
+            ✓ What Is Wrong Now: 0 Signals Beyond Threshold • Recovery Criterion: Sustained OK ≥ 15m (Active)
+          </div>`;
+
       document.getElementById("hypothesis-card").innerHTML = `
         <div class="space-y-1 max-w-4xl">
           <div class="flex flex-wrap items-center gap-2">
@@ -1026,6 +1118,7 @@
           </div>
           <div class="text-sm font-bold text-slate-100">${hypTitle}</div>
           <p class="text-xs text-slate-400 leading-relaxed">${hypDetail}</p>
+          ${breachLinksHtml}
         </div>
         <button onclick="jumpToBand('${hypTarget}')" class="px-3 py-1.5 rounded-xl text-xs font-mono font-bold bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700 transition">
           Jump to Evidence Band ↓
@@ -1344,10 +1437,17 @@
         }
       ];
 
+      const sparkBySub = {
+        memory: { data: d.memory.commit_history, col: "#a78bfa" },
+        cpu: { data: d.cpu.dpc_p99_history, col: "#f59e0b" },
+        storage: { data: d.disk.r_p99_history, col: "#34d399" },
+        network: { data: d.network.rtt_p99_history, col: "#38bdf8" }
+      };
       document.getElementById("subsystem-rows").innerHTML = subsystems.map(sub => {
         const v = getVerdict(sub.level);
         const isHealthy = sub.level === "OK";
-        const expanded = autoCollapseHealthy ? (!isHealthy || !manualExpanded[sub.key]) : manualExpanded[sub.key];
+        const expanded = autoCollapseHealthy ? (!isHealthy || Boolean(manualExpanded[sub.key])) : Boolean(manualExpanded[sub.key]);
+        const sp = sparkBySub[sub.key] || { data: [0, 0], col: "#38bdf8" };
         return `
           <div class="panel-card border rounded-xl p-3.5 transition" onmouseenter="inspectMetric('${sub.metric}')">
             <div onclick="toggleSubsystemRow('${sub.key}')" class="flex flex-wrap items-center justify-between gap-2 cursor-pointer">
@@ -1356,8 +1456,9 @@
                 <span class="text-xs font-bold text-slate-100">${sub.title}</span>
               </div>
               <div class="flex items-center gap-3 text-xs font-mono">
+                ${!expanded ? buildMiniSparklineSVG(sp.data, sp.col, 84, 18) : ''}
                 <span class="text-slate-400">${sub.summary}</span>
-                <span class="text-sky-400">${expanded ? '▼' : '▶'}</span>
+                <span class="text-sky-400 font-bold">${expanded ? '▼ Collapse' : '▶ Expand 3 Graphs'}</span>
               </div>
             </div>
             ${expanded ? sub.renderBody() : ''}
@@ -1533,11 +1634,11 @@
       const firedRules = (d.pmie_rules || []).filter(r => r.fired);
       const b7Badge = document.getElementById("band7-badge");
       if (firedRules.length > 0) {
-        b7Badge.className = "text-xs font-mono font-bold px-2.5 py-0.5 rounded verdict-crit border";
-        b7Badge.textContent = `${firedRules.length} ACTIVE PMIE ALERT(S): ${firedRules.map(r => r.id).join(", ")}`;
+        b7Badge.className = "text-xs font-mono font-bold px-2.5 py-0.5 rounded verdict-warn border";
+        b7Badge.textContent = `TIER 2 TICKET • ${firedRules.length} ACTIVE HOST RULE(S): ${firedRules.map(r => r.id).join(", ")}`;
       } else {
         b7Badge.className = "text-xs font-mono font-bold px-2.5 py-0.5 rounded verdict-ok border";
-        b7Badge.textContent = "0 ACTIVE ALERTS (CONTINUOUS ZERO BASELINE)";
+        b7Badge.textContent = "TIER 2 TICKET • 0 ACTIVE ALERTS (CONTINUOUS ZERO BASELINE)";
       }
 
       document.getElementById("events-chart-card").innerHTML = `

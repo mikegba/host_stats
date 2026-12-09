@@ -174,6 +174,32 @@
     let liveData = null;
     let catalog = {};
 
+    (function initApp1UrlParams() {
+      const params = new URLSearchParams(window.location.search);
+      if (params.has("window")) {
+        const w = parseInt(params.get("window"), 10);
+        if ([30, 60, 300, 900, 1800, 3600].includes(w)) selectedWindowSec = w;
+      }
+      if (params.has("refresh")) {
+        const r = parseInt(params.get("refresh"), 10);
+        if ([0, 500, 1000, 2000, 5000, 10000].includes(r)) selectedRefreshMs = r;
+      }
+      if (params.has("mode")) {
+        const m = params.get("mode");
+        if (["live", "io_stall", "mem_thrash", "dpc_storm"].includes(m)) activeSource = m;
+      }
+      if (params.has("module")) {
+        const mod = params.get("module");
+        if (["cpu", "memory", "disk", "network", "psi", "pmie", "slo"].includes(mod)) activeModule = mod;
+      }
+      window.addEventListener("DOMContentLoaded", () => {
+        const wSel = document.getElementById("select-window");
+        const rSel = document.getElementById("select-refresh");
+        if (wSel) wSel.value = String(selectedWindowSec);
+        if (rSel) rSel.value = String(selectedRefreshMs);
+      });
+    })();
+
     const WINDOW_LABELS = {
       30: { title: "Last 30s", left: "-30s", mid: "-15s" },
       60: { title: "Last 1m (60s)", left: "-1m", mid: "-30s" },

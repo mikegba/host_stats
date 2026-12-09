@@ -405,7 +405,7 @@ class HostTelemetryCollector:
             if not bucket:
                 out.append(arr[-1])
             elif rollup == "sum":
-                out.append(round(float(max(bucket)), 2))
+                out.append(round(float(sum(bucket)), 2))
             elif rollup == "mean":
                 out.append(round(sum(bucket) / len(bucket), 2))
             else:
@@ -428,6 +428,7 @@ class HostTelemetryCollector:
             cur.append((b.IdleTime, b.KernelTime, b.UserTime, b.DpcTime, b.InterruptTime))
 
         core_pcts: List[float] = []
+        core_dpc_intr_pcts: List[float] = []
         user_pct = 0.0
         sys_pct = 0.0
         dpc_pct = 0.0
@@ -445,15 +446,18 @@ class HostTelemetryCollector:
                 d_intr = max(0, c_intr - p_intr)
                 d_sys = max(0, d_kern_total - d_idle)
                 d_total = d_sys + d_user
-                if d_total > 0:
-                    core_pcts.append(round(min(100.0, (d_sys + d_user) * 100.0 / (d_total + d_idle)), 1))
+                core_all = d_total + d_idle
+                if core_all > 0:
+                    core_pcts.append(round(min(100.0, d_total * 100.0 / core_all), 1))
+                    core_dpc_intr_pcts.append(round(min(100.0, (d_dpc + d_intr) * 100.0 / core_all), 2))
                 else:
                     core_pcts.append(0.0)
+                    core_dpc_intr_pcts.append(0.0)
                 tot_user += d_user
                 tot_sys += d_sys
                 tot_dpc += d_dpc
                 tot_intr += d_intr
-                tot_all += d_sys + d_user + d_idle
+                tot_all += core_all
             if tot_all > 0:
                 user_pct = round(tot_user * 100.0 / tot_all, 1)
                 sys_pct = round(tot_sys * 100.0 / tot_all, 1)
@@ -461,6 +465,7 @@ class HostTelemetryCollector:
                 intr_pct = round(tot_intr * 100.0 / tot_all, 2)
         else:
             core_pcts = [0.0] * self.ncpu
+            core_dpc_intr_pcts = [0.0] * self.ncpu
 
         self._prev_cpu = cur
         total_pct = round(min(100.0, user_pct + sys_pct), 1)
@@ -492,8 +497,9 @@ class HostTelemetryCollector:
         sorted_cores = sorted(core_pcts) if core_pcts else [0.0]
         core_p50_pct = round(sorted_cores[len(sorted_cores) // 2], 1)
         core_p99_pct = round(sorted_cores[-1], 1)
-        dpc_p50_pct = round(max(0.05, (dpc_pct + intr_pct) * 0.75), 2)
-        dpc_p99_pct = round(min(100.0, max(dpc_pct + intr_pct, (dpc_pct + intr_pct) * 2.35 + 0.4)), 2)
+        sorted_dpc = sorted(core_dpc_intr_pcts) if core_dpc_intr_pcts else [0.0]
+        dpc_p50_pct = round(sorted_dpc[len(sorted_dpc) // 2], 2)
+        dpc_p99_pct = round(max(sorted_dpc[-1], dpc_pct + intr_pct), 2)
 
         return {
             "total_pct": total_pct,
@@ -814,16 +820,16 @@ class HostTelemetryCollector:
             "sockets": sockets_list[:8],
         }
 
-    def _update_psi_and_load(self, cpu: Dict, mem: Dict, disk: Dict) -> None:
-        # Synthesize Linux PSI (10s, 60s, 300s EWMA)
+    def _update_psi_and_load(self, cpu: Dict, mem: Dict, disk: Dict) -> Dict[str, float]:
+        # Synthesize instantaneous PSI stall rates (rate of .total counter) + EWMA (10s, 60s, 300s)
         alphas = [1.0 - math.exp(-1.0 / 10.0), 1.0 - math.exp(-1.0 / 60.0), 1.0 - math.exp(-1.0 / 300.0)]
-        inst_cpu_some = max(0.0, (cpu["total_pct"] - 70.0) * 1.5) if cpu["total_pct"] > 70 else cpu["dpc_pct"] * 2.0
-        inst_mem_some = max(0.0, (mem["used_pct"] - 75.0) * 2.2) if mem["used_pct"] > 75 else 0.0
-        inst_mem_full = max(0.0, (mem["commit_pct"] - 85.0) * 3.0) if mem["commit_pct"] > 85 else 0.0
+        inst_cpu_some = round(max(0.0, (cpu["total_pct"] - 70.0) * 1.5) if cpu["total_pct"] > 70 else cpu["dpc_p99_pct"] * 1.6, 2)
+        inst_mem_some = round(max(0.0, (mem["used_pct"] - 75.0) * 2.2) if mem["used_pct"] > 75 else 0.0, 2)
+        inst_mem_full = round(max(0.0, (mem["commit_pct"] - 85.0) * 3.0) if mem["commit_pct"] > 85 else 0.0, 2)
         io_mb = disk["read_mb_s"] + disk["write_mb_s"]
-        inst_io_some = min(100.0, io_mb * 1.8)
-        inst_io_full = min(100.0, io_mb * 1.1)
-        inst_irq_full = min(100.0, cpu["dpc_pct"] + cpu["intr_pct"])
+        inst_io_some = round(min(100.0, io_mb * 1.8), 2)
+        inst_io_full = round(min(100.0, io_mb * 1.1), 2)
+        inst_irq_full = round(min(100.0, cpu["dpc_p99_pct"]), 2)
 
         samples = {
             "cpu.some": inst_cpu_some,
@@ -842,6 +848,7 @@ class HostTelemetryCollector:
         self.load_1m = round(self.load_1m * math.exp(-1 / 60) + active_cores * (1 - math.exp(-1 / 60)), 2)
         self.load_5m = round(self.load_5m * math.exp(-1 / 300) + active_cores * (1 - math.exp(-1 / 300)), 2)
         self.load_15m = round(self.load_15m * math.exp(-1 / 900) + active_cores * (1 - math.exp(-1 / 900)), 2)
+        return samples
 
     def sample(self, window_sec: int = 60) -> Dict:
         w_sec = max(10, min(self.history_len, int(window_sec)))
@@ -849,7 +856,7 @@ class HostTelemetryCollector:
         mem = self._query_memory()
         disk, proc_info = self._query_disks_and_procs()
         net = self._query_network_and_sockets(proc_info["pid_map"])
-        self._update_psi_and_load(cpu, mem, disk)
+        psi_inst = self._update_psi_and_load(cpu, mem, disk)
 
         max_vol_pct = max((v["pct"] for v in disk["volumes"]), default=0.0)
 
@@ -900,18 +907,19 @@ class HostTelemetryCollector:
         self.net_close_wait_history.append(float(net["state_counts"].get("CLOSE-WAIT", 0)))
         self.net_time_wait_history.append(float(net["state_counts"].get("TIME-WAIT", 0)))
 
-        self.psi_mem_some_history.append(self.psi["memory.some"][0])
-        self.psi_mem_full_history.append(self.psi["memory.full"][0])
-        self.psi_cpu_some_history.append(self.psi["cpu.some"][0])
-        self.psi_irq_full_history.append(self.psi["irq.full"][0])
-        self.psi_io_some_history.append(self.psi["io.some"][0])
-        self.psi_io_full_history.append(self.psi["io.full"][0])
+        # Record instantaneous stall rates (rate of kernel.all.pressure.*.total) for time-series plots (Finding 3.1 / S1)
+        self.psi_mem_some_history.append(psi_inst["memory.some"])
+        self.psi_mem_full_history.append(psi_inst["memory.full"])
+        self.psi_cpu_some_history.append(psi_inst["cpu.some"])
+        self.psi_irq_full_history.append(psi_inst["irq.full"])
+        self.psi_io_some_history.append(psi_inst["io.some"])
+        self.psi_io_full_history.append(psi_inst["io.full"])
         self.psi_max_history.append(
             max(
-                self.psi["memory.some"][0],
-                self.psi["cpu.some"][0],
-                self.psi["io.some"][0],
-                self.psi["irq.full"][0],
+                psi_inst["memory.some"],
+                psi_inst["cpu.some"],
+                psi_inst["io.some"],
+                psi_inst["irq.full"],
             )
         )
 
