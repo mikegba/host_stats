@@ -83,7 +83,7 @@
   "panels": [
     {
       "gridPos": {
-        "h": 4,
+        "h": 3,
         "w": 16,
         "x": 0,
         "y": 0
@@ -95,7 +95,7 @@
           "showLineNumbers": false,
           "showMiniMap": false
         },
-        "content": "### Windows Host & Per-Socket Health Dashboard (`pmda_windows` Domain 90 + `pmda_sockets` Domain 154)\n**Audience:** On-call engineer, incident commander, platform/service owner \u00b7 **Question Answered:** *Are we meeting user expectations (`% of good minutes`), what is this host's verdict, which subsystem is hurting, and which process or TCP socket is causing it?* \u00b7 **Time Zone:** Local (`Australia/Melbourne` AEDT/AEST) + `UTC` \u00b7 **Native Resolution:** `10s` PCP / `1m` Incident View (`180` points over `3h`) \u00b7 **90d SLO Range:** `4h` step\n\n\ud83d\udcd6 **[Unified Severity Glossary (Critical \u00b7 Warning \u00b7 Watch \u00b7 OK \u00b7 Unknown)](https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#glossary-and-unified-severity-scale)** \u00b7 \ud83d\udcd8 **[SLI/SLO & Runbook Specification](https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md)** \u00b7 \ud83d\udda5\ufe0f **[Live `host_stats` Micro-Widget & Flyout UI](http://127.0.0.1:8765/)**",
+        "content": "### Windows Host & Per-Socket Health Dashboard (`pmda_windows` Domain 90 + `pmda_sockets` Domain 154 \u2022 4K 16:9 Widescreen Layout)\n**Audience:** On-call engineer, incident commander, platform/service owner \u00b7 **Question Answered:** *Are we meeting user expectations (`% of good minutes`), what is this host's verdict, which subsystem is hurting, and which process or TCP socket is causing it?* \u00b7 **Time Zone:** Local (`Australia/Melbourne` AEDT/AEST) + `UTC` \u00b7 **Native Resolution:** `10s` PCP / `1m` Incident View (`180` points over `3h`) \u00b7 **90d SLO Range:** `4h` step\n\n\ud83d\udcd6 **[Unified Severity Glossary (Critical \u00b7 Warning \u00b7 Watch \u00b7 OK \u00b7 Unknown)](https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#glossary-and-unified-severity-scale)** \u00b7 \ud83d\udcd8 **[SLI/SLO & Runbook Specification](https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md)** \u00b7 \ud83d\udda5\ufe0f **[Live `host_stats` Micro-Widget & Flyout UI](http://127.0.0.1:8765/)**",
         "mode": "markdown"
       },
       "title": "0. Header \u2014 Purpose, Audience, Time Zone & Navigation",
@@ -167,7 +167,7 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 4,
+        "h": 3,
         "w": 8,
         "x": 16,
         "y": 0
@@ -268,10 +268,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 7,
+        "h": 5,
         "w": 7,
         "x": 0,
-        "y": 4
+        "y": 3
       },
       "id": 3,
       "links": [
@@ -390,10 +390,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 7,
+        "h": 5,
         "w": 6,
         "x": 7,
-        "y": 4
+        "y": 3
       },
       "id": 4,
       "links": [
@@ -512,10 +512,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 7,
+        "h": 5,
         "w": 6,
         "x": 13,
-        "y": 4
+        "y": 3
       },
       "id": 5,
       "links": [
@@ -602,10 +602,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 7,
+        "h": 5,
         "w": 5,
         "x": 19,
-        "y": 4
+        "y": 3
       },
       "id": 6,
       "links": [
@@ -746,10 +746,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 4,
+        "h": 3,
         "w": 5,
         "x": 0,
-        "y": 11
+        "y": 8
       },
       "id": 7,
       "links": [
@@ -881,10 +881,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 4,
+        "h": 3,
         "w": 5,
         "x": 5,
-        "y": 11
+        "y": 8
       },
       "id": 8,
       "links": [
@@ -1016,10 +1016,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 4,
+        "h": 3,
         "w": 5,
         "x": 10,
-        "y": 11
+        "y": 8
       },
       "id": 9,
       "links": [
@@ -1059,10 +1059,10 @@
     },
     {
       "gridPos": {
-        "h": 4,
+        "h": 3,
         "w": 9,
         "x": 15,
-        "y": 11
+        "y": 8
       },
       "id": 10,
       "options": {
@@ -1137,10 +1137,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 7,
+        "h": 5,
         "w": 8,
         "x": 0,
-        "y": 15
+        "y": 11
       },
       "id": 11,
       "links": [
@@ -1248,10 +1248,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 7,
+        "h": 5,
         "w": 8,
         "x": 8,
-        "y": 15
+        "y": 11
       },
       "id": 12,
       "links": [
@@ -1359,10 +1359,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 7,
+        "h": 5,
         "w": 8,
         "x": 16,
-        "y": 15
+        "y": 11
       },
       "id": 13,
       "links": [
@@ -1470,10 +1470,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 7,
+        "h": 5,
         "w": 6,
         "x": 0,
-        "y": 22
+        "y": 16
       },
       "id": 14,
       "links": [
@@ -1581,10 +1581,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 7,
+        "h": 5,
         "w": 6,
         "x": 6,
-        "y": 22
+        "y": 16
       },
       "id": 15,
       "links": [
@@ -1692,10 +1692,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 7,
+        "h": 5,
         "w": 6,
         "x": 12,
-        "y": 22
+        "y": 16
       },
       "id": 16,
       "links": [
@@ -1794,10 +1794,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 7,
+        "h": 5,
         "w": 6,
         "x": 18,
-        "y": 22
+        "y": 16
       },
       "id": 17,
       "links": [
@@ -1905,10 +1905,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 7,
+        "h": 5,
         "w": 6,
         "x": 0,
-        "y": 29
+        "y": 21
       },
       "id": 18,
       "links": [
@@ -2016,10 +2016,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 7,
+        "h": 5,
         "w": 6,
         "x": 6,
-        "y": 29
+        "y": 21
       },
       "id": 19,
       "links": [
@@ -2127,10 +2127,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 7,
+        "h": 5,
         "w": 6,
         "x": 12,
-        "y": 29
+        "y": 21
       },
       "id": 20,
       "links": [
@@ -2238,10 +2238,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 7,
+        "h": 5,
         "w": 6,
         "x": 18,
-        "y": 29
+        "y": 21
       },
       "id": 21,
       "links": [
@@ -2349,10 +2349,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 7,
+        "h": 5,
         "w": 6,
         "x": 0,
-        "y": 36
+        "y": 26
       },
       "id": 22,
       "links": [
@@ -2469,10 +2469,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 7,
+        "h": 5,
         "w": 6,
         "x": 6,
-        "y": 36
+        "y": 26
       },
       "id": 23,
       "links": [
@@ -2589,10 +2589,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 7,
+        "h": 5,
         "w": 6,
         "x": 12,
-        "y": 36
+        "y": 26
       },
       "id": 24,
       "links": [
@@ -2691,10 +2691,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 7,
+        "h": 5,
         "w": 6,
         "x": 18,
-        "y": 36
+        "y": 26
       },
       "id": 25,
       "links": [
@@ -2793,10 +2793,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 7,
+        "h": 5,
         "w": 6,
         "x": 0,
-        "y": 43
+        "y": 31
       },
       "id": 26,
       "links": [
@@ -2913,10 +2913,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 7,
+        "h": 5,
         "w": 6,
         "x": 6,
-        "y": 43
+        "y": 31
       },
       "id": 27,
       "links": [
@@ -3024,10 +3024,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 7,
+        "h": 5,
         "w": 6,
         "x": 12,
-        "y": 43
+        "y": 31
       },
       "id": 28,
       "links": [
@@ -3135,10 +3135,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 7,
+        "h": 5,
         "w": 6,
         "x": 18,
-        "y": 43
+        "y": 31
       },
       "id": 29,
       "links": [
@@ -3255,10 +3255,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 7,
+        "h": 5,
         "w": 6,
         "x": 0,
-        "y": 50
+        "y": 36
       },
       "id": 30,
       "links": [
@@ -3366,10 +3366,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 7,
+        "h": 5,
         "w": 6,
         "x": 6,
-        "y": 50
+        "y": 36
       },
       "id": 31,
       "links": [
@@ -3468,10 +3468,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 7,
+        "h": 5,
         "w": 6,
         "x": 12,
-        "y": 50
+        "y": 36
       },
       "id": 32,
       "links": [
@@ -3588,10 +3588,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 7,
+        "h": 5,
         "w": 6,
         "x": 18,
-        "y": 50
+        "y": 36
       },
       "id": 33,
       "links": [
@@ -3678,10 +3678,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 8,
+        "h": 6,
         "w": 8,
         "x": 0,
-        "y": 57
+        "y": 41
       },
       "id": 34,
       "links": [
@@ -3767,10 +3767,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 8,
+        "h": 6,
         "w": 8,
         "x": 8,
-        "y": 57
+        "y": 41
       },
       "id": 35,
       "links": [
@@ -3856,10 +3856,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 8,
+        "h": 6,
         "w": 8,
         "x": 16,
-        "y": 57
+        "y": 41
       },
       "id": 36,
       "links": [
@@ -3966,10 +3966,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 6,
+        "h": 5,
         "w": 24,
         "x": 0,
-        "y": 65
+        "y": 47
       },
       "id": 37,
       "links": [
@@ -4041,7 +4041,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 71
+        "y": 52
       },
       "id": 38,
       "panels": [
@@ -4097,10 +4097,10 @@
             "overrides": []
           },
           "gridPos": {
-            "h": 7,
+            "h": 5,
             "w": 6,
             "x": 0,
-            "y": 72
+            "y": 53
           },
           "id": 39,
           "links": [
@@ -4208,10 +4208,10 @@
             "overrides": []
           },
           "gridPos": {
-            "h": 7,
+            "h": 5,
             "w": 6,
             "x": 6,
-            "y": 72
+            "y": 53
           },
           "id": 40,
           "links": [
@@ -4319,10 +4319,10 @@
             "overrides": []
           },
           "gridPos": {
-            "h": 7,
+            "h": 5,
             "w": 6,
             "x": 12,
-            "y": 72
+            "y": 53
           },
           "id": 41,
           "links": [
@@ -4421,10 +4421,10 @@
             "overrides": []
           },
           "gridPos": {
-            "h": 7,
+            "h": 5,
             "w": 6,
             "x": 18,
-            "y": 72
+            "y": 53
           },
           "id": 42,
           "links": [

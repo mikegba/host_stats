@@ -234,16 +234,16 @@ def build_dashboard() -> Dict[str, Any]:
     panels: List[Dict[str, Any]] = []
 
     # =========================================================================
-    # BAND 0: HEADER (y=0, h=4) — Purpose, Audience, Time Zone, Coverage, Links
+    # BAND 0: HEADER (y=0, h=3) — 4K 16:9 Widescreen Landscape Density
     # =========================================================================
     panels.append(
         {
-            "gridPos": {"h": 4, "w": 16, "x": 0, "y": 0},
+            "gridPos": {"h": 3, "w": 16, "x": 0, "y": 0},
             "id": 1,
             "options": {
                 "code": {"language": "markdown", "showLineNumbers": False, "showMiniMap": False},
                 "content": (
-                    "### Windows Host & Per-Socket Health Dashboard (`pmda_windows` Domain 90 + `pmda_sockets` Domain 154)\n"
+                    "### Windows Host & Per-Socket Health Dashboard (`pmda_windows` Domain 90 + `pmda_sockets` Domain 154 • 4K 16:9 Widescreen Layout)\n"
                     "**Audience:** On-call engineer, incident commander, platform/service owner · "
                     "**Question Answered:** *Are we meeting user expectations (`% of good minutes`), what is this host's verdict, which subsystem is hurting, and which process or TCP socket is causing it?* · "
                     "**Time Zone:** Local (`Australia/Melbourne` AEDT/AEST) + `UTC` · "
@@ -273,7 +273,7 @@ def build_dashboard() -> Dict[str, Any]:
                 "Subtitle: Telemetry freshness (<=30s), 6-domain coverage, PSI availability, and ESTATS privilege mode | Bad direction: Stale (>30s) or <6 domains -> Grey Unknown.\n"
                 "PCP Metrics: pmcd.agent.status, kernel.all.uptime, pmda.elevated, pmcd.pmie.numrules"
             ),
-            grid_pos={"h": 4, "w": 8, "x": 16, "y": 0},
+            grid_pos={"h": 3, "w": 8, "x": 16, "y": 0},
             expr=(
                 "((time() - timestamp(kernel_all_uptime{host=~\"$host\"})) <= 30) "
                 "* (1 + (pmda_elevated{host=~\"$host\"} or vector(1)))"
@@ -1550,6 +1550,28 @@ def build_dashboard() -> Dict[str, Any]:
             "type": "row",
         }
     )
+
+    # Ensure compact 4K 16:9 widescreen row heights across all panels
+    y_cursor = 0
+    last_orig_y = None
+    last_row_h = 0
+    for p in panels:
+        gp = p.get("gridPos", {})
+        orig_y = gp.get("y", 0)
+        orig_h = gp.get("h", 5)
+        new_h = 1 if p["type"] == "row" else (3 if orig_h <= 4 else (5 if orig_h <= 7 else 6))
+        if last_orig_y is None:
+            y_cursor = 0
+        elif orig_y != last_orig_y:
+            y_cursor += last_row_h
+        gp["y"] = y_cursor
+        gp["h"] = new_h
+        last_orig_y = orig_y
+        last_row_h = new_h
+        if p["type"] == "row":
+            for cp in p.get("panels", []):
+                cp["gridPos"]["y"] = y_cursor + 1
+                cp["gridPos"]["h"] = 5
 
     dashboard: Dict[str, Any] = {
         "annotations": {

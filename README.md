@@ -42,8 +42,8 @@ Windows 11 lacks a native equivalent to macOS menu-bar micro-widgets because cla
 
 | Companion App | Target Persona & Use Case | Web Route | Standalone CLI Launcher |
 | :--- | :--- | :--- | :--- |
-| **App 1: Menu-Bar Micro-Widget Pill & Popover Flyouts** | Developer / power-user desktop glanceability (`exelban/stats` spirit + PSI impact color themes & `-T` help inspector) | `http://127.0.0.1:8765/` | `python -m host_stats.app` *(native `tkinter` pill)* |
-| **App 2: 9-Band Good-Minute SLO & Impact-First Health Dashboard** | On-call engineer / incident commander `< 5s` triage (`% of Good Minutes`, error budget burn, plain-English verdicts, fixed-axis PSI stall charts, auto-collapsing subsystem impact rows, and PID/socket culprit tables) | `http://127.0.0.1:8765/slo` | `python -m host_stats.slo_app` |
+| **App 1: Menu-Bar Micro-Widget Pill & Popover Flyouts (4K 16:9 Widescreen)** | Developer / power-user desktop glanceability (`exelban/stats` spirit + side-by-side SLO & 7-module Pill Bar header tier, 3-across widescreen time-series diagnostic popover charts, and `-T` help inspector) | `http://127.0.0.1:8765/` | `python -m host_stats.app` *(native `tkinter` pill)* |
+| **App 2: 9-Band Good-Minute SLO & Impact-First Health Dashboard (4K 16:9 Widescreen)** | On-call engineer / incident commander `< 5s` triage designed for 4K 16:9 landscape monitors (`w-full max-w-[3840px]`): side-by-side Band 1 (SLOs) + Band 2 (Verdict & Hypothesis), side-by-side Band 3 (PSI Pressure) + Band 5 (Hard-Limit Headroom), 2x2 Quad Band 4 (6 time-series charts per horizontal row with `P50`+`P99` percentiles), and side-by-side Band 6 (Attribution) + Band 7 (Events/PMIE) | `http://127.0.0.1:8765/slo` | `python -m host_stats.slo_app` |
 
 Both web apps include a **1-click header switcher** to toggle instantaneously between App 1 (`/`) and App 2 (`/slo`).
 
