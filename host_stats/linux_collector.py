@@ -32,6 +32,7 @@ from __future__ import annotations
 import os
 import platform
 import pwd
+import re
 import socket
 import struct
 import time
@@ -234,6 +235,36 @@ def parse_proc_pid_stat(text: str) -> Tuple[str, int, int, int]:
     utime, stime = int(rest[11]), int(rest[12])
     threads = int(rest[17])
     return comm, utime + stime, minflt + majflt, threads
+
+
+_INTERPRETERS = re.compile(r"^(python[0-9.]*|pypy[0-9.]*|node|perl|ruby|java|bash|sh|php[0-9.]*)$")
+_NAME_MAX = 40
+
+
+def process_display_name(cmdline: bytes, comm: str) -> str:
+    """Readable process name from /proc/<pid>/cmdline (NUL-separated), falling back to comm.
+
+    ``comm`` is truncated to 15 characters and threads can rename it (e.g. Python's
+    "MainThread"), so the command line is preferred: the basename of argv[0]; for an
+    interpreter, plus the module (``-m mod``) or script it runs. A process that rewrote its
+    argv[0] into a title (``sshd: mg [priv]``) keeps that title. Kernel threads have no
+    command line and keep ``comm``. The result is at most 40 characters.
+    """
+    args = [a.decode("utf-8", "replace") for a in cmdline.split(b"\x00") if a]
+    if not args:
+        return comm[:_NAME_MAX]
+    argv0 = args[0]
+    if " " in argv0 and "/" not in argv0.split(" ", 1)[0]:
+        return argv0[:_NAME_MAX]
+    base = os.path.basename(argv0.split(" ", 1)[0]) or comm
+    if _INTERPRETERS.match(base):
+        rest = args[1:]
+        if "-m" in rest and rest.index("-m") + 1 < len(rest):
+            return f"{base} {rest[rest.index('-m') + 1]}"[:_NAME_MAX]
+        target = next((a for a in rest if not a.startswith("-")), None)
+        if target:
+            return f"{base} {os.path.basename(target)}"[:_NAME_MAX]
+    return base[:_NAME_MAX]
 
 
 def nearest_rank_percentile(values: Sequence[float], pct: float) -> float:
@@ -522,6 +553,11 @@ class LinuxHostTelemetryCollector(HostTelemetryCollector):
             },
         }
 
+    def _self_rss_bytes(self) -> Optional[int]:
+        """This process's resident set size (bytes), from /proc/self/statm."""
+        statm = _read_optional("/proc/self/statm")
+        return int(statm.split()[1]) * self._page_size if statm else None
+
     @staticmethod
     def _overcommit_mode() -> int:
         raw = _read_optional("/proc/sys/vm/overcommit_memory")
@@ -756,6 +792,11 @@ class LinuxHostTelemetryCollector(HostTelemetryCollector):
                     statm = _read(f"/proc/{pid}/statm").split()
                 except (OSError, ValueError, IndexError):
                     continue  # process exited between listing and reading
+                try:
+                    with open(f"/proc/{pid}/cmdline", "rb") as fh:
+                        comm = process_display_name(fh.read(4096), comm)
+                except OSError:
+                    pass  # process exited: keep the name from stat
                 pid_map[pid] = comm
                 new_cpu[pid] = ticks
                 cpu_pct = 0.0

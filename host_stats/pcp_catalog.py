@@ -6,7 +6,7 @@ full -T help text) plus the 32 production windows.pmie alerting rules.
 """
 
 from __future__ import annotations
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 PCP_METRIC_CATALOG: Dict[str, Dict[str, str]] = {
     # CPU & Kernel Scheduling
@@ -463,7 +463,7 @@ def evaluate_pmie_rules(snapshot: Dict) -> List[Dict]:
             "metric": "filesys.full",
             "expr": "some_inst ( filesys.full > 90 )",
             "value": f"max {max_vol_pct:.1f}%",
-            "fired": max_vol_pct > 90.0,
+            "fired": max_vol_pct >= FS_FULL_PCT,
             "message": f"Mounted NTFS volume >90% full ({max_vol_pct:.1f}%)",
         },
         {
@@ -537,6 +537,15 @@ def _apply_linux_rule_wording(rules: List[Dict], snapshot: Dict) -> None:
     for rule in rules:
         rule.update(wording.get(rule["id"], {}))
 
+
+#: Filesystem fullness (%) at or above which FS-01 fires and SLI-A6 counts the minute as bad.
+#: One constant and one comparison (>=) so the alert and the SLO can never disagree.
+FS_FULL_PCT = 90.0
+
+#: Collector self-measurement limits for SLI-A2 (collection time) and SLI-A3 (overhead).
+COLLECT_MS_LIMIT = 2000.0
+OVERHEAD_CPU_HOST_PCT_LIMIT = 2.0
+OVERHEAD_RSS_MB_LIMIT = 256.0
 
 #: Hypervisor CPU steal (% of CPU time) above which CPU-STEAL fires and, on Linux, SLI-A4
 #: counts the minute as bad. One constant so the alert and the SLO can never disagree.
@@ -704,6 +713,14 @@ def evaluate_sli_sample(snapshot: Dict) -> List[Dict]:
     )
     rules_evaluated = len(rules) >= 12
 
+    # Collector self-measurements (absent -> the dependent SLIs are not good: never assumed).
+    collector = snapshot.get("collector") or {}
+    collect_ms = collector.get("collect_ms")
+    cpu_host_pct = collector.get("cpu_host_pct")
+    rss_mb = collector.get("rss_mb")
+    gap_s = collector.get("gap_s")
+    gap_txt = f"{gap_s:.1f} s" if gap_s is not None else "n/a (first sample)"
+
     raw_slis = [
         # Lens A — Availability & Resilience SLIs
         {
@@ -712,29 +729,46 @@ def evaluate_sli_sample(snapshot: Dict) -> List[Dict]:
             "lens": "Availability",
             "objective_pct": 99.9,
             "budget_28d_min": 40,
-            "metric": "pmcd.agent.status == 0 && up == 1",
+            "metric": "collector produced this sample",
+            # A sample that exists is, by construction, a live pipeline; outages show up as
+            # minutes with no sample at all, which this per-sample check cannot see.
             "good": True,
-            "detail": "pmcd / Win32 collector online, 0 PDU errors",
+            "detail": (
+                f"Collector produced this sample (gap since previous {gap_txt}); "
+                "minutes with no sample are not judged here"
+            ),
         },
         {
             "id": "SLI-A2",
-            "name": "Sample Freshness & Rule Cadence",
+            "name": "Sample Collection Time & Rule Cadence",
             "lens": "Availability",
             "objective_pct": 99.9,
             "budget_28d_min": 40,
-            "metric": "age(kernel.all.uptime) <= 30s && pmie.eval >= 95%",
-            "good": rules_evaluated,
-            "detail": f"Sample age <=2s (<30s max), {len(rules)} rules active",
+            "metric": f"collect_ms <= {COLLECT_MS_LIMIT:g} && rules evaluated >= 12",
+            "good": collect_ms is not None and collect_ms <= COLLECT_MS_LIMIT and rules_evaluated,
+            "detail": (
+                f"Collected in {collect_ms:.0f} ms (<= {COLLECT_MS_LIMIT:g} ms), {len(rules)} rules evaluated"
+                if collect_ms is not None
+                else f"Collection time not measured, {len(rules)} rules evaluated"
+            ),
         },
         {
             "id": "SLI-A3",
-            "name": "Observability Overhead (<2% CPU)",
+            "name": "Observability Overhead (<2% CPU, <256 MB)",
             "lens": "Availability",
             "objective_pct": 99.9,
             "budget_28d_min": 40,
-            "metric": "pmcd.cputime.per_pdu_in < 500us && rss < 256MB",
-            "good": True,
-            "detail": "Collector overhead <1.0% CPU, <64 MB RSS",
+            "metric": f"collector cpu_host_pct < {OVERHEAD_CPU_HOST_PCT_LIMIT:g} && rss_mb < {OVERHEAD_RSS_MB_LIMIT:g}",
+            "good": (
+                cpu_host_pct is not None and rss_mb is not None
+                and cpu_host_pct < OVERHEAD_CPU_HOST_PCT_LIMIT and rss_mb < OVERHEAD_RSS_MB_LIMIT
+            ),
+            "detail": (
+                f"Collector {cpu_host_pct:.2f}% host CPU (< {OVERHEAD_CPU_HOST_PCT_LIMIT:g}%), "
+                f"{rss_mb:.0f} MB RSS (< {OVERHEAD_RSS_MB_LIMIT:g} MB)"
+                if cpu_host_pct is not None and rss_mb is not None
+                else "Collector overhead not measured"
+            ),
         },
         {
             "id": "SLI-A4",
@@ -763,7 +797,7 @@ def evaluate_sli_sample(snapshot: Dict) -> List[Dict]:
             "objective_pct": 99.5,
             "budget_28d_min": 201,
             "metric": "pressure.io.some <= 40% && filesys.full < 90%",
-            "good": psi["io.some"][0] <= 40.0 and psi["io.full"][0] <= 20.0 and max_vol_pct < 90.0,
+            "good": psi["io.some"][0] <= 40.0 and psi["io.full"][0] <= 20.0 and max_vol_pct < FS_FULL_PCT,
             "detail": f"I/O PSI {psi['io.some'][0]:.1f}% (<=40%), Max Vol {max_vol_pct:.1f}% (<90%)",
         },
         {
@@ -811,7 +845,9 @@ def evaluate_sli_sample(snapshot: Dict) -> List[Dict]:
     if _is_linux(snapshot):
         _apply_linux_sli_semantics(raw_slis, snapshot)
     for s in raw_slis:
-        s["compliance_pct"] = 100.0 if s["good"] else 95.0
+        # Filled by the collector from this SLI's good/bad minute history; a single sample
+        # carries no compliance of its own.
+        s["compliance_pct"] = None
     return raw_slis
 
 
@@ -832,7 +868,6 @@ def _apply_linux_sli_semantics(slis: List[Dict], snapshot: Dict) -> None:
     backing_name = "Commit (strict)" if mem.get("overcommit_mode") == 2 else "Backing"
     a5_good = mem["commit_pct"] < 92.0 and psi["memory.full"][0] <= 10.0 and mem.get("handles_pct", 0.0) < 80.0
     by_id = {s["id"]: s for s in slis}
-    by_id["SLI-A1"].update(detail="Linux /proc + sock_diag collector online")
     steal = float(cpu.get("steal_pct", 0.0))
     by_id["SLI-A4"].update(
         name="Host Compute & IRQ Responsiveness",
@@ -1025,3 +1060,19 @@ def metric_catalog_for(os_name: str, overcommit_mode: int = 0) -> Dict[str, Dict
             catalog["mem.util.commit_pct"], display_name="mem.util.committed_AS / commitLimit"
         )
     return catalog
+
+
+_SEVERITY_RANK = {"CRIT": 0, "WARN": 1, "INFO": 2}
+
+
+def order_rules_for_display(rules: List[Dict], limit: Optional[int] = None) -> List[Dict]:
+    """Rules in display order: fired first (CRIT, WARN, INFO), then the rest in catalog order.
+
+    With ``limit`` (a surface that only has room for N rows), a fired rule can therefore never
+    be hidden behind quiet ones.
+    """
+    ordered = sorted(
+        rules,
+        key=lambda r: (0, _SEVERITY_RANK.get(r.get("severity", ""), 3)) if r.get("fired") else (1, 0),
+    )
+    return ordered[:limit] if limit is not None else ordered

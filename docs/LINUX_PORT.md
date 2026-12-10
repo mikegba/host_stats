@@ -179,6 +179,23 @@ rules. All were also rendered in Grafana 13.1.3.
 | SLI-B2/B3 | Socket attribution by uid/cgroup. "tcp_info fidelity" replaces "ESTATS" | pmdasockets has no PID. tcp_info is open to every user, so there is no privilege tier |
 | Host verdict (panel 2A) | The highest tier wins | The Windows sum needs watch, warn and crit together before it reads CRITICAL |
 
+## Local pmie rules that evaluate to unknown
+
+The Grafana SLI-A2 counts a minute bad if any pmie rule evaluated to *unknown* in it. pmie reports
+unknown when a rule's metrics have no value, for example a rule on `kernel.all.pressure.irq` on a
+kernel without IRQ PSI, or on a PMDA that is not installed. To find the offending rules on a host,
+without changing anything:
+
+```
+pminfo -f pmcd.pmie.configfile pmcd.pmie.eval.unknown   # which pmie instances, and their unknown counts
+pmie -C -c <configfile>                                # parse-check one config; lists its rules
+pmie -v -c <configfile> -t 10sec -T 30sec               # evaluate verbosely for 30 s; prints "<rule>: unknown"
+```
+
+Fix the rule (or install the PMDA it needs), or disable it with `pmieconf -f <configfile> modify
+<rule> enabled no`. host_stats deliberately does not relax SLI-A2: an unknown evaluation is a rule
+that cannot see what it was written to watch.
+
 ## Deferred Work Register
 
 | Item | Reason deferred | Follow-up |
@@ -187,18 +204,18 @@ rules. All were also rendered in Grafana 13.1.3.
 | Windows backend not split into its own module | Kept the Windows diff minimal because Windows cannot be exercised locally | Do it once the `windows-latest` CI job is green on the seam |
 | Windows signals marked `synthesized` in provenance (PSI, disk latency, socket RTT/send-Q/retrans) | Pre-existing; outside this slice | Real sources: ETW/PDH disk latency, `GetPerTcpConnectionEStats` |
 | Disk P50/P99 are temporal, not per-I/O | Per-I/O latency distributions need eBPF (biolatency) | Optional eBPF/PCP `bpf` PMDA source |
-| Hard-coded SLIs: A1, A3 always good; per-SLI `compliance_pct` is 100/95 | Pre-existing, shared by both OSes | Measure collector liveness and overhead |
+| ~~Hard-coded SLIs A2/A3 and per-SLI `compliance_pct` 100/95~~ Resolved (P1): A2/A3 are measured from the collector's own `collector` block (collection time, host CPU share, RSS), missing measurements are not good, and each SLI's compliance comes from its own minute history. A1 stays good per sample by construction and says so; minutes with no sample at all become honest unknown minutes in P3 | — | A1 unknown-minute accounting: P3 |
 | ~~README's "PCP pmproxy bridge" is not implemented~~ Resolved in slice 4 (`pcp_bridge.py`); the README now describes what it does | — | Closed |
 | Two copies of the OS-specific UI text (inline `osText` pairs in each HTML file and in the pill) | Kept inline so the Windows literal stays visibly unchanged at the point of use | Move both OS vocabularies to one served table if a third OS is added |
-| Pill's pmie popover shows the first 10 rules only, so Linux's `LNX-CLOCKSRC` and `CPU-STEAL` (rules 12-13) are not visible there | Pre-existing cap (Windows' `WIN-TIMER` is hidden the same way) | Paginate the list or prioritise fired rules |
-| Process names on Linux come from `comm` (15 chars, renamable by threads, e.g. `MainThread`) | Matches Windows' image name in cost | Prefer the `/proc/<pid>/exe` basename or `cmdline[0]` |
+| ~~Pill's rules popover shows the first 10 rules only~~ Resolved (P1): `order_rules_for_display()` puts fired rules first (CRIT, WARN, INFO), so the cap can never hide an active alert | — | Closed |
+| ~~Process names on Linux come from `comm`~~ Resolved (P1): `process_display_name()` uses `/proc/<pid>/cmdline` (argv[0] basename, plus the module or script for interpreters, rewritten titles kept), falling back to `comm` for kernel threads | — | Closed |
 
-| FS-01 fires at `> 90%` but SLI-A6 fails at `>= 90%`: at exactly 90.0% the SLO burns while "What Is Wrong Now" shows 0 signals (seen live on 2026-12-10) | Pre-existing boundary mismatch in the shared catalog, same on both OSes | Align the rule and SLI boundaries (one comparison, one constant) with a boundary test at exactly 90.0 |
+| ~~FS-01 fires at `> 90%` but SLI-A6 fails at `>= 90%`~~ Resolved (P1): one constant `FS_FULL_PCT` and one comparison (`>=`); a test checks both agree at 89.9, 90.0 and 90.1 | — | Closed |
 | Windows rules: `* 1 or vector(0)` adds a label-less series to every SLI (Prometheus rejects it as a duplicate labelset in rules that reference another SLI), `(rate(...) <= 25) * 1` records the PSI value rather than 1, and good, unknown and bad carry different labels, so `1 - good - unknown` matches nothing | Pre-existing. Found by running the Linux port of the same structure against Prometheus | Rebuild the Windows rules on the `linux_rules.py` pattern (one 0/1 series per host). This changes Windows SLO output |
 | Windows dashboard: `<= 30` without `bool` in panels 2/7/8/9 multiplies the verdict by the sample age. Verdict tiers are summed, so CRITICAL needs every tier at once. `instance="1 minute"` and `{{instance}}` use Prometheus's scrape-target label, not pmproxy's `instname`. `filesys_full{readonly="0"}` and `state="ESTAB"` filter on labels pmproxy does not export | Pre-existing, Windows-only files | Apply the Linux fixes to the Windows overrides, after checking them on a Windows pmproxy |
 | Windows dashboard: `100 * rate(kernel_all_pressure_*_total)` is a percentage only if the Windows PMDA exports seconds. PCP's convention (pmdalinux) is microseconds | Pre-existing. Cannot verify the Windows PMDA here | Check the units on a Windows pmproxy |
-| PCP upstream: pmproxy truncates chunked `/metrics` responses after the first chunk when the client sends `Connection: close`, and `vfs.files.max` is a 32-bit metric that wraps to -1 | Upstream (performancecopilot/pcp). Prometheus keeps connections alive and is unaffected | Report upstream |
-| The host's pmie configuration has rules that evaluate to unknown, so SLI-A2 (freshness) reads bad on the reference host | Site configuration, not this project's | Review the local pmie rules, or relax SLI-A2 if unknown evaluations are acceptable |
+| PCP upstream: pmproxy truncates chunked `/metrics` responses for `Connection: close` clients, and `vfs.files.max` wraps to -1 | Upstream (performancecopilot/pcp) | Drafted with reproduction and evidence in `docs/UPSTREAM_PCP_ISSUES.md`, for the owner to file |
+| A host's own pmie configuration can have rules that evaluate to unknown, which makes the Grafana SLI-A2 (freshness, `pmcd.pmie.eval.unknown`) read bad | Site configuration, deliberately left as is (owner decision): the SLI is right to flag it | See "Local pmie rules that evaluate to unknown" below |
 | Bridge: per-socket values from pmdasockets are detected (`pmdasockets: true/false`) but not merged into the socket table | pmdasockets is not installed on the reference host, so a merge could not be checked against real data | Merge `network.persocket.*` into `network.sockets` where present, checked on a host running pmdasockets |
-| Slice 4b web UI (rule rename and the PCP pmie line) is not checked in a browser: node parses both pages' scripts and the JS formatter matches the Python one in 6/6 cases, but headless Chromium rendered 1 frame/s during the session | Environment: the host was saturated by an unrelated CI runner job | Run `tests/validate_dashboards.py` (CI, or locally once Chromium renders normally) |
+| ~~Slice 4b web UI not checked in a browser~~ Resolved: PR #1's CI ran the Playwright suite on windows-latest and ubuntu-latest, including the per-OS vocabulary checks | — | Closed |
 

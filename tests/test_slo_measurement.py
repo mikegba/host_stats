@@ -1,0 +1,145 @@
+"""SLI-A1..A3 are measured from the collector itself; FS-01 and SLI-A6 share one boundary."""
+
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT))
+
+from host_stats import pcp_catalog  # noqa: E402
+from host_stats.pcp_catalog import evaluate_pmie_rules, evaluate_sli_sample  # noqa: E402
+
+IS_LINUX = sys.platform.startswith("linux")
+
+
+def _snapshot(collector: dict | None, vol_pct: float = 50.0) -> dict:
+    snap = {
+        "cpu": {"total_pct": 10.0, "dpc_pct": 0.1, "intr_pct": 0.1, "timer_ms": 1.0, "cores": [10.0], "dpc_p99_pct": 0.2},
+        "memory": {"used_pct": 20.0, "avail_gb": 8.0, "commit_pct": 30.0, "commit_gb": 3.0, "commit_limit_gb": 10.0,
+                   "handles": 100, "total_gb": 10.0},
+        "disk": {"volumes": [{"pct": vol_pct}]},
+        "network": {"state_counts": {"CLOSE-WAIT": 0, "ESTAB": 1}, "interfaces": [], "sockets": []},
+        "psi": {k: [0.0, 0.0, 0.0] for k in ("cpu.some", "memory.some", "memory.full", "io.some", "io.full", "irq.full")},
+        "processes": {"top_cpu": [{"pid": 10}], "top_mem": [{"pid": 10}]},
+    }
+    if collector is not None:
+        snap["collector"] = collector
+    snap["pmie_rules"] = evaluate_pmie_rules(snap)
+    return snap
+
+
+def _sli(snap: dict, sli_id: str) -> dict:
+    return next(s for s in evaluate_sli_sample(snap) if s["id"] == sli_id)
+
+
+HEALTHY = {"collect_ms": 45.0, "cpu_host_pct": 0.3, "rss_mb": 60.0, "gap_s": 1.0}
+
+
+class CollectorSelfMeasurementSliTest(unittest.TestCase):
+    def test_healthy_collector_is_good_and_detail_shows_measurements(self) -> None:
+        snap = _snapshot(HEALTHY)
+        a2, a3 = _sli(snap, "SLI-A2"), _sli(snap, "SLI-A3")
+        self.assertTrue(a2["good"])
+        self.assertIn("45 ms", a2["detail"])
+        self.assertTrue(a3["good"])
+        self.assertIn("0.30% host CPU", a3["detail"])
+        self.assertIn("60 MB RSS", a3["detail"])
+
+    def test_slow_collection_breaches_a2_at_the_boundary(self) -> None:
+        self.assertTrue(_sli(_snapshot(dict(HEALTHY, collect_ms=2000.0)), "SLI-A2")["good"])
+        self.assertFalse(_sli(_snapshot(dict(HEALTHY, collect_ms=2000.1)), "SLI-A2")["good"])
+
+    def test_overhead_breaches_a3_at_each_boundary(self) -> None:
+        self.assertTrue(_sli(_snapshot(dict(HEALTHY, cpu_host_pct=1.99)), "SLI-A3")["good"])
+        self.assertFalse(_sli(_snapshot(dict(HEALTHY, cpu_host_pct=2.0)), "SLI-A3")["good"])
+        self.assertTrue(_sli(_snapshot(dict(HEALTHY, rss_mb=255.9)), "SLI-A3")["good"])
+        self.assertFalse(_sli(_snapshot(dict(HEALTHY, rss_mb=256.0)), "SLI-A3")["good"])
+
+    def test_missing_measurements_are_not_assumed_good(self) -> None:
+        snap = _snapshot(None)
+        self.assertFalse(_sli(snap, "SLI-A2")["good"])
+        self.assertFalse(_sli(snap, "SLI-A3")["good"])
+        self.assertIn("not measured", _sli(snap, "SLI-A3")["detail"])
+
+    def test_a1_detail_does_not_claim_more_than_it_checks(self) -> None:
+        a1 = _sli(_snapshot(HEALTHY), "SLI-A1")
+        self.assertTrue(a1["good"])
+        self.assertNotIn("PDU", a1["detail"])
+        self.assertIn("minutes with no sample", a1["detail"])
+
+
+class FilesystemBoundaryTest(unittest.TestCase):
+    def test_fs01_and_sli_a6_agree_at_every_boundary_value(self) -> None:
+        for pct in (89.9, pcp_catalog.FS_FULL_PCT, 90.1):
+            snap = _snapshot(HEALTHY, vol_pct=pct)
+            fired = next(r for r in snap["pmie_rules"] if r["id"] == "FS-01")["fired"]
+            self.assertEqual(fired, not _sli(snap, "SLI-A6")["good"], pct)
+
+    def test_exactly_ninety_percent_is_a_breach(self) -> None:
+        snap = _snapshot(HEALTHY, vol_pct=90.0)
+        self.assertTrue(next(r for r in snap["pmie_rules"] if r["id"] == "FS-01")["fired"])
+
+
+class RuleDisplayOrderTest(unittest.TestCase):
+    def test_fired_rules_come_first_by_severity_and_survive_the_cap(self) -> None:
+        rules = [{"id": f"R{i}", "fired": False, "severity": "WARN"} for i in range(12)]
+        rules += [
+            {"id": "LATE-INFO", "fired": True, "severity": "INFO"},
+            {"id": "LATE-CRIT", "fired": True, "severity": "CRIT"},
+            {"id": "LATE-WARN", "fired": True, "severity": "WARN"},
+        ]
+        shown = pcp_catalog.order_rules_for_display(rules, limit=10)
+        self.assertEqual([r["id"] for r in shown[:3]], ["LATE-CRIT", "LATE-WARN", "LATE-INFO"])
+        self.assertEqual(len(shown), 10)
+        self.assertEqual([r["id"] for r in shown[3:]], [f"R{i}" for i in range(7)], "quiet rules keep their order")
+
+
+class MinuteComplianceTest(unittest.TestCase):
+    def test_compliance_counts_recorded_and_current_minutes(self) -> None:
+        from host_stats.collector import minute_compliance_pct
+
+        self.assertEqual(minute_compliance_pct([], True), 100.0)
+        self.assertEqual(minute_compliance_pct([], False), 0.0)
+        self.assertEqual(minute_compliance_pct([1, 1, 0], True), 75.0)
+        self.assertEqual(minute_compliance_pct([1] * 199, False), 99.5)
+
+    def test_catalog_no_longer_invents_a_compliance_value(self) -> None:
+        self.assertTrue(all(s["compliance_pct"] is None for s in evaluate_sli_sample(_snapshot(HEALTHY))))
+
+
+@unittest.skipUnless(sys.platform.startswith(("linux", "win32")), "needs a collector backend for this OS")
+class CollectorBlockIntegrationTest(unittest.TestCase):
+    def test_snapshot_carries_real_self_measurements(self) -> None:
+        from host_stats.collector import create_collector
+
+        coll = create_collector(history_len=60)
+        snap = coll.sample(window_sec=60)
+        block = snap["collector"]
+        self.assertGreater(block["collect_ms"], 0.0)
+        self.assertGreater(block["rss_mb"], 1.0)
+        self.assertGreaterEqual(block["cpu_host_pct"], 0.0)
+        self.assertGreater(block["gap_s"], 0.0)
+
+    def test_every_sli_reports_compliance_from_its_minute_history(self) -> None:
+        from host_stats.collector import create_collector
+
+        coll = create_collector(history_len=60)
+        slis = coll.sample(window_sec=60)["slo"]["slis"]
+        self.assertEqual(len(slis), 10)
+        for s in slis:
+            self.assertIsInstance(s["compliance_pct"], float, s["id"])
+            self.assertGreaterEqual(s["judged_minutes"], 1, s["id"])
+            if s["judged_minutes"] == 1:
+                # One judged minute: it is good only if every sample in it was good, so the
+                # value is 0 or 100, and a bad latest sample forces 0. (A good latest sample
+                # can still sit in a bad minute: the collector's warm-up samples count too.)
+                self.assertIn(s["compliance_pct"], (0.0, 100.0), s["id"])
+                if not s["good"]:
+                    self.assertEqual(s["compliance_pct"], 0.0, s["id"])
+
+
+if __name__ == "__main__":
+    unittest.main()

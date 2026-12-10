@@ -57,6 +57,8 @@ def _minimal_snapshot(platform_os: str | None) -> dict:
         "network": {"state_counts": {"CLOSE-WAIT": 0, "ESTAB": 1}, "interfaces": [], "sockets": []},
         "psi": {k: [0.0, 0.0, 0.0] for k in ("cpu.some", "memory.some", "memory.full", "io.some", "io.full", "irq.full")},
         "processes": {"top_cpu": [{"pid": 10}], "top_mem": [{"pid": 10}]},
+        # A healthy collector self-measurement, so SLI-A2/A3 reflect the case under test.
+        "collector": {"collect_ms": 45.0, "cpu_host_pct": 0.3, "rss_mb": 60.0, "gap_s": 1.0},
     }
     if platform_os is not None:
         snap["platform"] = {"os": platform_os}
@@ -247,6 +249,16 @@ class LinuxParserTest(unittest.TestCase):
         comm, ticks, faults, threads = lc.parse_proc_pid_stat(text)
         self.assertEqual(comm, "evil) (name) x")
         self.assertEqual((ticks, faults, threads), (340, 33, 9))
+
+    def test_process_display_name(self) -> None:
+        name = lc.process_display_name
+        self.assertEqual(name(b"/usr/bin/dockerd\x00-H\x00fd://\x00", "dockerd"), "dockerd")
+        self.assertEqual(name(b"/usr/bin/python3\x00-m\x00host_stats.web_server\x00", "MainThread"), "python3 host_stats.web_server")
+        self.assertEqual(name(b"/usr/bin/python3\x00/opt/app/serve.py\x00--port\x008\x00", "python3"), "python3 serve.py")
+        self.assertEqual(name(b"node\x00--max-old-space-size=4096\x00", "node"), "node")
+        self.assertEqual(name(b"", "kworker/0:1"), "kworker/0:1", "kernel threads have no cmdline")
+        self.assertEqual(name(b"sshd: mg [priv]\x00", "sshd"), "sshd: mg [priv]", "a rewritten argv0 stays as written")
+        self.assertLessEqual(len(name(b"/x/" + b"a" * 80 + b"\x00", "a")), 40)
 
     def test_parse_snmp_tcp(self) -> None:
         tcp = lc.parse_snmp_tcp("Ip: a b\nIp: 1 2\nTcp: OutSegs RetransSegs\nTcp: 1000 7\n")

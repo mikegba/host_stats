@@ -17,7 +17,7 @@ import tkinter as tk
 from typing import Dict, List, Optional, Tuple
 from .collector import create_collector
 from .pcp_bridge import describe as describe_pcp
-from .pcp_catalog import PCP_METRIC_CATALOG
+from .pcp_catalog import PCP_METRIC_CATALOG, order_rules_for_display
 
 BG_PILL = "#0f141d"
 BG_CARD = "#131924"
@@ -580,7 +580,8 @@ class HostStatsDesktopApp:
             fired_count = sum(1 for r in rules if r["fired"])
             c.create_text(14, 19, text=f"host_stats rules ({fired_count} Active)", fill=TEXT_MAIN, font=("Segoe UI", 10, "bold"), anchor="w")
             c.create_text(14, 37, text=describe_pcp(d.get("pcp", {"status": "disabled"}))[:78], fill=TEXT_MUTED, font=("Consolas", 7), anchor="w")
-            for idx, r in enumerate(rules[:10]):
+            # Fired rules first, so the 10-row popover can never hide an active alert.
+            for idx, r in enumerate(order_rules_for_display(rules, limit=10)):
                 ry = 54 + idx * 35
                 self._register_hover(10, ry - 6, self.POP_W - 10, ry + 26, r["metric"])
                 badge_col = (ACCENT_RED if r["severity"] == "CRIT" else ACCENT_AMBER) if r["fired"] else ACCENT_GREEN

@@ -310,6 +310,14 @@ class HostTelemetryCollector:
         self.slo_minutes_a: deque[int] = deque([1] * 60, maxlen=1440)  # 1 = Good Minute, 0 = Bad Minute
         self.slo_minutes_b: deque[int] = deque([1] * 60, maxlen=1440)
 
+        # Collector self-measurement baseline: (wall clock, process CPU seconds) of the
+        # previous sample, for SLI-A2/A3 and the snapshot's `collector` block.
+        self._prev_self_sample: Optional[Tuple[float, float]] = None
+
+        # Per-SLI good-minute history (1 good, 0 bad), recorded from real samples only.
+        self._sli_minutes: Dict[str, deque] = {}
+        self._sli_cur_good: Dict[str, bool] = {}
+
         # Prime initial baseline and pre-seed multi-window history from live host values
         self.sample()
         time.sleep(0.08)
@@ -326,6 +334,54 @@ class HostTelemetryCollector:
             self.powrprof = ctypes.WinDLL("powrprof")
         except OSError:
             self.powrprof = None
+
+    def _update_sli_minutes(self, slis: List[Dict], new_minute: bool) -> None:
+        """Fold this sample into each SLI's current minute and set its ``compliance_pct``.
+
+        A minute is good only if every sample in it was good (same rule as the lenses). On a
+        new minute the finished one is recorded first. History keeps the last 1440 minutes.
+        """
+        for s in slis:
+            sid = s["id"]
+            history = self._sli_minutes.setdefault(sid, deque(maxlen=1440))
+            if new_minute and sid in self._sli_cur_good:
+                history.append(1 if self._sli_cur_good[sid] else 0)
+                self._sli_cur_good[sid] = bool(s["good"])
+            else:
+                self._sli_cur_good[sid] = self._sli_cur_good.get(sid, True) and bool(s["good"])
+            s["compliance_pct"] = minute_compliance_pct(history, self._sli_cur_good[sid])
+            s["judged_minutes"] = len(history) + 1
+
+    def _self_rss_bytes(self) -> Optional[int]:
+        """This process's working set (bytes), or None if Windows will not report it."""
+        pmc = PROCESS_MEMORY_COUNTERS_EX()
+        pmc.cb = ctypes.sizeof(pmc)
+        # c_void_p(-1) is GetCurrentProcess()'s pseudo handle, passed pointer-sized.
+        if self.psapi.GetProcessMemoryInfo(ctypes.c_void_p(-1), ctypes.byref(pmc), ctypes.sizeof(pmc)):
+            return int(pmc.WorkingSetSize)
+        return None
+
+    def _self_measurement(self, wall_start: float) -> Dict[str, Optional[float]]:
+        """Measure this collector: collection time, its CPU share of the host, RSS, sample gap.
+
+        ``cpu_host_pct`` is process CPU time since the previous sample divided by wall time and
+        by logical CPUs (so 2% means 2% of the whole host); it is None on the first sample.
+        """
+        now = time.perf_counter()
+        cpu_s = time.process_time()
+        prev = self._prev_self_sample
+        self._prev_self_sample = (now, cpu_s)
+        rss = self._self_rss_bytes()
+        cpu_host_pct = gap_s = None
+        if prev is not None and now > prev[0]:
+            gap_s = round(now - prev[0], 2)
+            cpu_host_pct = round(max(0.0, cpu_s - prev[1]) * 100.0 / ((now - prev[0]) * self.ncpu), 3)
+        return {
+            "collect_ms": round((now - wall_start) * 1000.0, 1),
+            "cpu_host_pct": cpu_host_pct,
+            "rss_mb": round(rss / (1024 ** 2), 1) if rss is not None else None,
+            "gap_s": gap_s,
+        }
 
     def platform_info(self) -> Dict:
         """Describe the OS backend and the provenance of values that are not direct measurements."""
@@ -904,6 +960,7 @@ class HostTelemetryCollector:
         return samples
 
     def sample(self, window_sec: int = 60) -> Dict:
+        wall_start = time.perf_counter()
         w_sec = max(10, min(self.history_len, int(window_sec)))
         cpu = self._query_cpu()
         mem = self._query_memory()
@@ -1055,6 +1112,7 @@ class HostTelemetryCollector:
             },
         }
         result["platform"] = self.platform_info()
+        result["collector"] = self._self_measurement(wall_start)
         result["pcp"] = self.pcp_bridge.snapshot()
         result["pmie_rules"] = evaluate_pmie_rules(result)
         fired_crit = sum(1 for r in result["pmie_rules"] if r["fired"] and r["severity"] == "CRIT")
@@ -1076,6 +1134,7 @@ class HostTelemetryCollector:
         sample_b_good = all(s["good"] for s in slis if s["lens"] == "Intent")
 
         min_key = time.strftime("%Y-%m-%d %H:%M")
+        self._update_sli_minutes(slis, new_minute=min_key != self._cur_minute_key)
         if min_key != self._cur_minute_key:
             self.slo_minutes_a.append(1 if self._cur_min_a_good else 0)
             self.slo_minutes_b.append(1 if self._cur_min_b_good else 0)
@@ -1139,6 +1198,13 @@ class HostTelemetryCollector:
             "slis": slis,
         }
         return result
+
+
+def minute_compliance_pct(recorded: "deque[int] | List[int]", current_good: bool) -> float:
+    """% of judged minutes that were good: the recorded minutes (1/0) plus the current one."""
+    judged = len(recorded) + 1
+    good = sum(recorded) + (1 if current_good else 0)
+    return round(100.0 * good / judged, 2)
 
 
 def create_collector(history_len: int = 3600) -> HostTelemetryCollector:
