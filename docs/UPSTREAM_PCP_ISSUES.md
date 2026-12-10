@@ -33,8 +33,9 @@ The keep-alive request receives every chunk and the zero-length terminator (curl
 `Connection: close` request stops after the first chunk; curl exit 18 is "partial file".
 
 **Impact.** Clients that send `Connection: close` get truncated metrics, and some report an
-error. Python's `urllib` always does (`http.client.IncompleteRead`). Prometheus keeps
-connections alive and is unaffected.
+error. Python's `urllib` always does (`http.client.IncompleteRead`): host_stats's own pmproxy
+bridge hit this once its `/pmapi/fetch` reply grew past one chunk, and now uses `http.client`
+without the header. Prometheus keeps connections alive and is unaffected.
 
 **Expected.** The full chunked body, including the terminating chunk, before the connection is
 closed.
