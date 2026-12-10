@@ -84,6 +84,66 @@ def _launch_browser(p):
     return p.chromium.launch(headless=True)
 
 
+# Hostile-data check: every string in /api/stats can come from an untrusted source (process command
+# lines, mount points, interface names, pmproxy replies), so a page must render it as text. The
+# payload breaks out of attributes and quotes, and would set window.__xss if it ever ran.
+XSS_PAYLOAD = "\"'><img src=x onerror=\"window.__xss=1\">"
+
+
+def _poison(value):
+    """Prefix every string in a snapshot (not the keys) with the payload."""
+    if isinstance(value, dict):
+        return {k: _poison(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_poison(v) for v in value]
+    if isinstance(value, str):
+        return XSS_PAYLOAD + value
+    return value
+
+
+def _hostile_data_check(browser, base_url: str) -> None:
+    with urllib.request.urlopen(f"{base_url}/api/stats?window=60", timeout=30) as resp:
+        body = json.dumps(_poison(json.loads(resp.read())))
+    views = (
+        ("/", ["src-io_stall", "src-mem_thrash", "src-dpc_storm", "src-live"]),
+        ("/slo", ["btn-io_stall", "btn-mem_thrash", "btn-dpc_storm", "btn-stale_unknown", "btn-live"]),
+    )
+    for path, buttons in views:
+        page = browser.new_page(viewport={"width": 2880, "height": 1620})
+        page.route("**/api/stats*", lambda route: route.fulfill(status=200, content_type="application/json", body=body))
+        page.goto(f"{base_url}{path}", wait_until="networkidle")
+        page.wait_for_timeout(800)
+        rendered = []
+
+        def visit() -> None:
+            # Fire every inline mouseenter handler: data placed in one would run here.
+            page.evaluate("document.querySelectorAll('[onmouseenter]').forEach(e => e.dispatchEvent(new MouseEvent('mouseenter')))")
+            page.wait_for_timeout(100)
+            rendered.append(page.inner_text("body"))
+
+        visit()
+        if path == "/":
+            for idx in range(page.locator("#pill-bar > button").count()):
+                page.locator("#pill-bar > button").nth(idx).click()
+                visit()
+        for btn in buttons:
+            page.locator(f"#{btn}").click()
+            page.wait_for_timeout(300)
+            if path == "/":
+                for idx in range(page.locator("#pill-bar > button").count()):
+                    page.locator("#pill-bar > button").nth(idx).click()
+                    visit()
+            else:
+                visit()
+        ran = page.evaluate("window.__xss")
+        injected = page.locator("img[src='x']").count()
+        shown = sum(t.count('onerror="window.__xss=1"') for t in rendered)
+        page.close()
+        assert ran is None and injected == 0, f"{path}: API strings were interpreted as HTML (ran={ran}, injected <img>={injected})"
+        assert shown > 0, f"{path}: the hostile strings never reached the page as text, so the check examined nothing"
+        print(f"[hostile data {path}] payload rendered as text {shown} times across {len(rendered)} views; never executed")
+
+
 def main() -> None:
     # 1. Run Grafana Dashboard-as-Code CI Linter
     dash = build_dashboard()
@@ -253,6 +313,7 @@ def main() -> None:
             )
             assert dim2["w"] > dim2["h"], f"App 2 (/slo) must be landscape (width > height), got {dim2}"
 
+            _hostile_data_check(browser, base_url)
             browser.close()
             print("[VALIDATION PASS] All Grafana CI lint & Playwright 4K landscape assertions passed with 0 errors!")
     finally:

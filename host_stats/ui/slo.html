@@ -484,6 +484,25 @@
     // History arrays use null for a gap (no sample yet, or none in that bucket). A gap must
     // never be drawn as a zero: these helpers give the measured values and measured runs.
     function isMeasured(v) { return typeof v === "number" && !Number.isNaN(v); }
+    // Every string in /api/stats is untrusted: process command lines, mount points, interface
+    // names, pmproxy replies. escapeApiStrings() HTML-escapes all of them (and the keys) once, on
+    // arrival, so a template that places one in innerHTML or in an attribute renders it as text.
+    // Inline event handlers never take API values directly: they read a data-* attribute, because
+    // the browser decodes an attribute's entities before it runs the handler.
+    function escapeHtml(s) {
+      return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+    }
+    function escapeApiStrings(v) {
+      if (typeof v === "string") return escapeHtml(v);
+      if (Array.isArray(v)) return v.map(escapeApiStrings);
+      if (v && typeof v === "object") {
+        const out = {};
+        for (const k of Object.keys(v)) out[escapeHtml(k)] = escapeApiStrings(v[k]);
+        return out;
+      }
+      return v;
+    }
     // Tri-state verdicts from the API: true good, false bad, null not judged (an input was not
     // measured). A not-judged verdict is shown as such, never as good or bad.
     function verdictKey(v) { return v === true ? "good" : (v === false ? "bad" : "unknown"); }
@@ -510,14 +529,15 @@
       const nums = numericValues(arr);
       const minV = Math.min(...nums, 0);
       const maxV = Math.max(...nums, 1);
-      // One polyline per measured run: gaps (null) stay gaps.
+      // One polyline per measured run: gaps (null) stay gaps; a lone point is a dot.
       const lines = seriesSegments(arr).map(seg => {
         const pts = seg.map(([i, v]) => {
           const x = 2 + (i / Math.max(1, arr.length - 1)) * (width - 4);
           const y = height - 2 - ((v - minV) / Math.max(1e-6, maxV - minV)) * (height - 4);
-          return `${x.toFixed(1)},${y.toFixed(1)}`;
-        }).join(" ");
-        return `<polyline fill="none" stroke="${color}" stroke-width="1.6" points="${pts}" />`;
+          return [x.toFixed(1), y.toFixed(1)];
+        });
+        if (pts.length === 1) return `<circle cx="${pts[0][0]}" cy="${pts[0][1]}" r="1.4" fill="${color}" />`;
+        return `<polyline fill="none" stroke="${color}" stroke-width="1.6" points="${pts.map(p => p.join(",")).join(" ")}" />`;
       }).join("");
       return `<svg viewBox="0 0 ${width} ${height}" class="w-20 h-5 inline-block align-middle rounded bg-slate-950/80 border border-slate-800/80">${lines}</svg>`;
     }
@@ -732,6 +752,9 @@
     }
 
     function inspectMetric(metricKey) {
+      // metricKey comes from a data-* attribute (decoded): escape it again before any lookup
+      // or display. Catalog strings are already escaped, so they go in as innerHTML.
+      metricKey = escapeHtml(metricKey);
       let m = catalog[metricKey];
       if (!m) {
         const matchKey = Object.keys(catalog).find(k => metricKey.includes(k) || k.includes(metricKey));
@@ -741,10 +764,10 @@
         }
       }
       if (!m) return;
-      document.getElementById("insp-name").textContent = m.display_name || metricKey;
-      document.getElementById("insp-pmid").textContent = m.pmid || "";
-      document.getElementById("insp-meta").textContent = `${m.type} • ${m.sem} • ${m.units}`;
-      document.getElementById("insp-help").textContent = m.helptext || m.oneline || "";
+      document.getElementById("insp-name").innerHTML = m.display_name || metricKey;
+      document.getElementById("insp-pmid").innerHTML = m.pmid || "";
+      document.getElementById("insp-meta").innerHTML = `${m.type} • ${m.sem} • ${m.units}`;
+      document.getElementById("insp-help").innerHTML = m.helptext || m.oneline || "";
     }
 
     function jumpToBand(bandId) {
@@ -913,8 +936,8 @@
       const isPaused = selectedRefreshMs === 0;
 
       // BAND 0: Clocks & Freshness
-      document.getElementById("hdr-local-time").textContent = d.timestamp || "--:--:--";
-      document.getElementById("hdr-utc-time").textContent = d.utc_timestamp || "--:--:-- UTC";
+      document.getElementById("hdr-local-time").innerHTML = d.timestamp || "--:--:--";
+      document.getElementById("hdr-utc-time").innerHTML = d.utc_timestamp || "--:--:-- UTC";
       const freshDot = document.getElementById("freshness-dot");
       const freshBadge = document.getElementById("hdr-freshness-badge");
       if (isStale) {
@@ -1108,7 +1131,7 @@
         const lensCls = isLensA ? "text-emerald-300 bg-emerald-500/10 border-emerald-500/30" : "text-sky-300 bg-sky-500/10 border-sky-500/30";
         const lensLabel = isLensA ? "Lens A (Avail)" : "Lens B (Intent)";
         return `
-          <tr class="hover:bg-slate-900/90 cursor-pointer transition" onmouseenter="inspectMetric('${s.metric}')">
+          <tr class="hover:bg-slate-900/90 cursor-pointer transition" data-metric="${s.metric}" onmouseenter="inspectMetric(this.dataset.metric)">
             <td class="py-1.5 pr-2 font-bold text-slate-200">${s.id}</td>
             <td class="py-1.5 px-2"><span class="px-1.5 py-0.5 rounded text-[10px] border ${lensCls}">${lensLabel}</span></td>
             <td class="py-1.5 px-2 text-slate-200">${s.name}</td>
@@ -1141,7 +1164,8 @@
           const level = (a2 === "bad" || b1 === "bad") ? "CRITICAL"
             : (a2 === "unknown" || b1 === "unknown" || unknownShare > 5) ? "WATCH" : "OK";
           return { title: "COVERAGE & FRESHNESS", rule: "SLI-A2 / SLI-B1", v: getVerdict(level),
-                   sub: `A2 ${a2 === "unknown" ? "NOT JUDGED" : a2} • B1 ${b1 === "unknown" ? "NOT JUDGED" : b1} • ${unknownShare.toFixed(1)}% Unk`, spark: d.events_history, col: "#34d399", band: "band-0" };
+                   sub: isStale ? "Telemetry >30s old: not judged"
+                     : `A2 ${a2 === "unknown" ? "NOT JUDGED" : a2} • B1 ${b1 === "unknown" ? "NOT JUDGED" : b1} • ${unknownShare.toFixed(1)}% Unk`, spark: d.events_history, col: "#34d399", band: "band-0" };
         })()
       ];
       document.getElementById("verdict-tiles").innerHTML = tiles.map(t => `
@@ -1551,7 +1575,7 @@
         const expanded = autoCollapseHealthy ? (!isHealthy || Boolean(manualExpanded[sub.key])) : Boolean(manualExpanded[sub.key]);
         const sp = sparkBySub[sub.key] || { data: [0, 0], col: "#38bdf8" };
         return `
-          <div class="panel-card border rounded-xl p-3.5 transition" onmouseenter="inspectMetric('${sub.metric}')">
+          <div class="panel-card border rounded-xl p-3.5 transition" data-metric="${sub.metric}" onmouseenter="inspectMetric(this.dataset.metric)">
             <div onclick="toggleSubsystemRow('${sub.key}')" class="flex flex-wrap items-center justify-between gap-2 cursor-pointer">
               <div class="flex flex-wrap items-center gap-2">
                 <span class="px-2 py-0.5 rounded text-[10px] font-mono font-bold border ${v.cls}">${v.badge}</span>
@@ -1628,7 +1652,7 @@
       ];
 
       document.getElementById("headroom-grid").innerHTML = headroomCharts.map(h => `
-        <div class="panel-card border rounded-xl p-2.5 space-y-1" onmouseenter="inspectMetric('${h.metric}')">
+        <div class="panel-card border rounded-xl p-2.5 space-y-1" data-metric="${h.metric}" onmouseenter="inspectMetric(this.dataset.metric)">
           <div class="flex items-center justify-between">
             <span class="text-xs font-bold text-slate-200">${h.title}</span>
             <span class="text-[10px] font-mono text-slate-400">${h.sub}</span>
@@ -1734,11 +1758,15 @@
       // BAND 7: EVENTS & ALERT TIMELINE (2 WIDE TIME-SERIES GRAPHS)
       // =====================================================================
       const firedRules = (d.pmie_rules || []).filter(r => r.fired);
-      document.getElementById("pcp-pmie-status").textContent = describePcp(d.pcp);
+      document.getElementById("pcp-pmie-status").innerHTML = describePcp(d.pcp);
       const b7Badge = document.getElementById("band7-badge");
-      if (firedRules.length > 0) {
+      if (isStale) {
+        // Stale telemetry: the rule states shown are old, so no ticket verdict is claimed.
+        b7Badge.className = "text-xs font-mono font-bold px-2.5 py-0.5 rounded verdict-unknown border";
+        b7Badge.textContent = "TIER 2 TICKET • UNKNOWN (STALE): telemetry >30s old";
+      } else if (firedRules.length > 0) {
         b7Badge.className = "text-xs font-mono font-bold px-2.5 py-0.5 rounded verdict-warn border";
-        b7Badge.textContent = `TIER 2 TICKET • ${firedRules.length} ACTIVE HOST RULE(S): ${firedRules.map(r => r.id).join(", ")}`;
+        b7Badge.innerHTML = `TIER 2 TICKET • ${firedRules.length} ACTIVE HOST RULE(S): ${firedRules.map(r => r.id).join(", ")}`;
       } else {
         b7Badge.className = "text-xs font-mono font-bold px-2.5 py-0.5 rounded verdict-ok border";
         b7Badge.textContent = "TIER 2 TICKET • 0 ACTIVE ALERTS (CONTINUOUS ZERO BASELINE)";
@@ -1787,7 +1815,7 @@
       document.getElementById("pmie-rules-grid").innerHTML = (d.pmie_rules || []).map(r => {
         const cls = r.fired ? (r.severity === "CRIT" ? "verdict-crit" : "verdict-warn") : "panel-card border-slate-800 text-slate-300";
         return `
-          <div class="p-2.5 rounded-xl border ${cls} flex items-center justify-between gap-2 text-xs font-mono" onmouseenter="inspectMetric('${r.metric}')">
+          <div class="p-2.5 rounded-xl border ${cls} flex items-center justify-between gap-2 text-xs font-mono" data-metric="${r.metric}" onmouseenter="inspectMetric(this.dataset.metric)">
             <div class="truncate">
               <div class="font-bold text-slate-100">${r.id} • ${r.name}</div>
               <div class="text-[10px] text-slate-400 truncate">${r.expr}</div>
@@ -1868,7 +1896,7 @@
     async function fetchAndRender() {
       try {
         const res = await fetch(`/api/stats?window=${selectedWindowSec}`, { cache: "no-store" });
-        const raw = await res.json();
+        const raw = escapeApiStrings(await res.json());
         const preset = SIM_PRESETS[activeSource] || SIM_PRESETS.live;
         const d = preset.override(raw);
         renderAll(d);

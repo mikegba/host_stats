@@ -81,6 +81,19 @@ class GapRenderingTest(unittest.TestCase):
         ])
         self._check(svgs)
 
+    def test_a_lone_measured_point_is_drawn_as_a_dot_by_every_builder(self) -> None:
+        lone = "[null, 5, null, 6, 7]"  # one lone point, then a two-point run
+        svgs = [
+            _run("index.html", "svgMultiTimeSeries", [
+                f'svgMultiTimeSeries({{seriesList: [{{name: "x", data: {lone}, color: "#fff"}}]}})'])[0],
+            _run("slo.html", "buildThresholdTimeSeriesSVG", [
+                f'buildThresholdTimeSeriesSVG({{seriesList: [{{name: "x", data: {lone}, color: "#fff"}}]}})'])[0],
+            _run("slo.html", "buildMiniSparklineSVG", [f"buildMiniSparklineSVG({lone})"])[0],
+        ]
+        for name, svg in zip(("svgMultiTimeSeries", "buildThresholdTimeSeriesSVG", "buildMiniSparklineSVG"), svgs):
+            self.assertEqual(svg.count("<circle"), 1, f"{name}: the lone point must be visible")
+            self.assertEqual(svg.count("<polyline"), 1, f"{name}: the two-point run is a line")
+
     def test_gap_positions_get_no_points(self) -> None:
         svg = _run("index.html", "svgMultiTimeSeries", [
             'svgMultiTimeSeries({seriesList: [{name: "x", data: [null, null, 10, 20, null, 30, 40], color: "#fff"}]})'

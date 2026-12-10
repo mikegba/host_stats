@@ -407,15 +407,18 @@
     }
 
     function showTooltip(metricKey) {
+      // metricKey comes from a data-* attribute (decoded): escape it again before any lookup
+      // or display. Catalog strings are already escaped, so they go in as innerHTML.
+      metricKey = escapeHtml(metricKey);
       const m = catalog[metricKey];
       if (!m) return;
-      document.getElementById("tt-name").textContent = m.display_name || metricKey;
-      document.getElementById("tt-pmid").textContent = m.pmid || "";
-      document.getElementById("tt-type").textContent = m.type || "";
-      document.getElementById("tt-sem").textContent = m.sem || "";
-      document.getElementById("tt-units").textContent = m.units || "";
-      document.getElementById("tt-oneline").textContent = m.oneline || "";
-      document.getElementById("tt-help").textContent = m.helptext || "";
+      document.getElementById("tt-name").innerHTML = m.display_name || metricKey;
+      document.getElementById("tt-pmid").innerHTML = m.pmid || "";
+      document.getElementById("tt-type").innerHTML = m.type || "";
+      document.getElementById("tt-sem").innerHTML = m.sem || "";
+      document.getElementById("tt-units").innerHTML = m.units || "";
+      document.getElementById("tt-oneline").innerHTML = m.oneline || "";
+      document.getElementById("tt-help").innerHTML = m.helptext || "";
     }
 
     function setSource(src) {
@@ -442,6 +445,25 @@
     // History arrays use null for a gap (no sample yet, or none in that bucket). A gap must
     // never be drawn as a zero: these helpers give the measured values and measured runs.
     function isMeasured(v) { return typeof v === "number" && !Number.isNaN(v); }
+    // Every string in /api/stats is untrusted: process command lines, mount points, interface
+    // names, pmproxy replies. escapeApiStrings() HTML-escapes all of them (and the keys) once, on
+    // arrival, so a template that places one in innerHTML or in an attribute renders it as text.
+    // Inline event handlers never take API values directly: they read a data-* attribute, because
+    // the browser decodes an attribute's entities before it runs the handler.
+    function escapeHtml(s) {
+      return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+    }
+    function escapeApiStrings(v) {
+      if (typeof v === "string") return escapeHtml(v);
+      if (Array.isArray(v)) return v.map(escapeApiStrings);
+      if (v && typeof v === "object") {
+        const out = {};
+        for (const k of Object.keys(v)) out[escapeHtml(k)] = escapeApiStrings(v[k]);
+        return out;
+      }
+      return v;
+    }
     // Tri-state verdicts from the API: true good, false bad, null not judged (an input was not
     // measured). A not-judged verdict is shown as such, never as good or bad.
     function verdictKey(v) { return v === true ? "good" : (v === false ? "bad" : "unknown"); }
@@ -576,8 +598,9 @@
       PLATFORM_OS = (d.platform && d.platform.os) || "windows";
       applyStaticOsText();
 
-      document.getElementById("host-title").textContent = `host_stats — ${d.hostname} (${d.ncpu} Logical Cores)`;
-      document.getElementById("host-clock").textContent = `Updated ${d.timestamp} (${d.utc_timestamp || ''})`;
+      // API strings arrive escaped (escapeApiStrings), so they are set as HTML, not text.
+      document.getElementById("host-title").innerHTML = `host_stats — ${d.hostname} (${d.ncpu} Logical Cores)`;
+      document.getElementById("host-clock").innerHTML = `Updated ${d.timestamp} (${d.utc_timestamp || ''})`;
 
       const srcs = [
         ["live", "LIVE (Native + PCP)"],
@@ -736,7 +759,7 @@
         return `
           <button
             onclick="selectModule('${m.id}')"
-            onmouseenter="showTooltip('${m.metric}')"
+            data-metric="${m.metric}" onmouseenter="showTooltip(this.dataset.metric)"
             class="flex items-center justify-between px-3 py-2 rounded-xl border ${m.th.pill} ${ring} transition text-left hover:border-sky-500/50">
             <div>
               <div class="text-xs font-bold tracking-wider text-slate-400">${m.title}</div>
@@ -748,7 +771,7 @@
       }).join("");
 
       // Right Column: host_stats Rule Alert Time Series + Rule List + real PCP pmie status
-      document.getElementById("pcp-pmie-status").textContent = describePcp(d.pcp);
+      document.getElementById("pcp-pmie-status").innerHTML = describePcp(d.pcp);
       const badge = document.getElementById("pmie-summary-badge");
       if (firedRules.length === 0) {
         badge.textContent = "0 ALERTS (HEALTHY)";
@@ -774,7 +797,7 @@
           ? (r.severity === "CRIT" ? "border-rose-500/50 bg-rose-500/15 text-rose-200" : "border-amber-500/50 bg-amber-500/15 text-amber-200")
           : "border-slate-800 glass-panel text-slate-400";
         return `
-          <div onmouseenter="showTooltip('${r.metric}')" class="p-2 rounded-xl border ${cls} flex items-center justify-between text-xs font-mono cursor-pointer">
+          <div data-metric="${r.metric}" onmouseenter="showTooltip(this.dataset.metric)" class="p-2 rounded-xl border ${cls} flex items-center justify-between text-xs font-mono cursor-pointer">
             <span class="font-bold truncate">${r.id} • ${r.name}</span>
             <span class="font-bold shrink-0 ml-2">${r.fired ? `[${r.severity}] ${r.value}` : `OK (${r.value})`}</span>
           </div>
@@ -1160,7 +1183,7 @@
       try {
         const res = await fetch(`/api/stats?window=${selectedWindowSec}`, { cache: "no-store" });
         if (res.ok) {
-          liveData = await res.json();
+          liveData = escapeApiStrings(await res.json());
           renderDashboard(getEffectiveData());
         }
       } catch (e) {}

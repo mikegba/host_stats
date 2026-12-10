@@ -35,7 +35,9 @@ class StatsHandler(BaseHTTPRequestHandler):
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Cache-Control", "no-store")
-            self.send_header("Access-Control-Allow-Origin", "*")
+            # No Access-Control-Allow-Origin: both UIs are same-origin, and a wildcard would let
+            # any web page in the user's browser read /api/stats (process command lines, users,
+            # sockets) from this local server.
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
