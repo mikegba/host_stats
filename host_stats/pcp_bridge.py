@@ -272,3 +272,26 @@ class PmproxyBridge:
             at = self._published_at
         block["updated_s_ago"] = None if at is None else round(self._clock() - at, 1)
         return block
+
+
+def describe(block: Dict[str, Any]) -> str:
+    """One operator-facing line for a ``pcp`` block (the web UIs carry the same wording in JS).
+
+    Connected: real pmie activity and PMDA health. Otherwise: the bridge status and why, so a
+    missing pmie line is never mistaken for "pmie is fine".
+    """
+    status = block.get("status")
+    if status == "disabled":
+        return "PCP pmproxy bridge: off (HOST_STATS_PMPROXY=off)"
+    if status != "connected":
+        return f"PCP pmproxy: {status} — {block.get('error') or 'no detail'}"
+    pmie = block.get("pmie") or []
+    rules = sum(int(p.get("rules") or 0) for p in pmie)
+    rates = [p.get("true_per_s") for p in pmie if p.get("true_per_s") is not None]
+    fired = f"{sum(rates):.2f} true/s" if rates else "rates after 2nd poll"
+    failed = block.get("agents_failed") or []
+    total = int(block.get("agents_total") or 0)
+    agents = f"PMDAs {total - len(failed)}/{total} OK" + (f" (down: {', '.join(failed)})" if failed else "")
+    if not pmie:
+        return f"PCP pmie: not running • {agents}"
+    return f"PCP pmie: {len(pmie)} process{'es' if len(pmie) != 1 else ''} • {rules} rules • {fired} • {agents}"

@@ -149,14 +149,15 @@
           <p id="tt-help" class="text-[11px] text-slate-400 leading-snug"></p>
         </div>
 
-        <!-- Live windows.pmie Alert Time Series + Active Rule Evaluator -->
+        <!-- Live host_stats Rule Alert Time Series + Active Rule Evaluator + real PCP pmie status -->
         <div class="glass-card border rounded-xl p-3 space-y-2 shadow-xl">
           <div class="flex items-center justify-between border-b border-slate-800 pb-1.5">
             <span class="text-xs font-bold uppercase tracking-wider text-slate-400">
-              Live <code data-linux-text="linux.pmie" class="font-mono text-sky-400">windows.pmie</code> Alert Timeline &amp; Rules
+              Live <code class="font-mono text-sky-400">host_stats</code> Rule Alerts &amp; Timeline
             </span>
             <span id="pmie-summary-badge" class="text-xs font-mono font-bold px-2 py-0.5 rounded"></span>
           </div>
+          <div id="pcp-pmie-status" class="text-[11px] font-mono text-slate-400"></div>
           <div id="pmie-chart-box"></div>
           <div id="pmie-list" class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-48 overflow-y-auto pr-1"></div>
         </div>
@@ -185,6 +186,22 @@
 
     // Linux name for the memory pressure series: Committed_AS/CommitLimit is only an
     // enforced limit under strict overcommit (mode 2); otherwise it is RAM+swap backing.
+    // Mirrors host_stats.pcp_bridge.describe(): real PCP pmie status from the pmproxy bridge,
+    // or the bridge status and its reason, so a missing pmie line never reads as "pmie is fine".
+    function describePcp(pcp) {
+      if (!pcp || pcp.status === "disabled") return "PCP pmproxy bridge: off (HOST_STATS_PMPROXY=off)";
+      if (pcp.status !== "connected") return `PCP pmproxy: ${pcp.status} — ${pcp.error || "no detail"}`;
+      const pmie = pcp.pmie || [];
+      const rules = pmie.reduce((n, p) => n + (p.rules || 0), 0);
+      const rates = pmie.map(p => p.true_per_s).filter(v => v !== null && v !== undefined);
+      const fired = rates.length ? `${rates.reduce((a, b) => a + b, 0).toFixed(2)} true/s` : "rates after 2nd poll";
+      const failed = pcp.agents_failed || [];
+      const total = pcp.agents_total || 0;
+      const agents = `PMDAs ${total - failed.length}/${total} OK` + (failed.length ? ` (down: ${failed.join(", ")})` : "");
+      if (!pmie.length) return `PCP pmie: not running • ${agents}`;
+      return `PCP pmie: ${pmie.length} process${pmie.length !== 1 ? "es" : ""} • ${rules} rules • ${fired} • ${agents}`;
+    }
+
     function memPressureName(m) {
       return m.overcommit_mode === 2 ? "Commit (strict)" : "Backing Pressure";
     }
@@ -595,7 +612,7 @@
         },
         {
           id: "pmie",
-          title: "PMIE",
+          title: "RULES",
           metric: "kernel.all.pressure.memory.full.avg",
           th: themeClasses(
             firedRules.some(r => r.severity === "CRIT")
@@ -673,7 +690,8 @@
         `;
       }).join("");
 
-      // Right Column: PMIE Alert Time Series + Rule List
+      // Right Column: host_stats Rule Alert Time Series + Rule List + real PCP pmie status
+      document.getElementById("pcp-pmie-status").textContent = describePcp(d.pcp);
       const badge = document.getElementById("pmie-summary-badge");
       if (firedRules.length === 0) {
         badge.textContent = "0 ALERTS (HEALTHY)";

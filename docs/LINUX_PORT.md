@@ -116,10 +116,13 @@ on every run: on Linux no Windows-only term may appear in either app, and on Win
 wording must be present. `tests/test_linux_collector.py` checks the Linux catalog, rule and SLI text
 the same way.
 
-### Approved, not yet done
+### PCP pmproxy bridge (slice 4)
 
-1. **PCP `pmproxy` bridge:** implement the source the README already claims, and read Linux values
-   from `pmcd` where it runs. This is its own slice.
+`host_stats/pcp_bridge.py` enriches each snapshot with a `pcp` block from pmproxy's REST API: PMDA
+health, real pmie activity, and whether pmdasockets is present. It uses nothing from a pmproxy whose
+`machineid` (else `hostname`) label does not match this host. It never blocks `sample()`. The UIs now
+call host_stats' own Python rules "host_stats rules" (they were labelled `windows.pmie` and
+`linux.pmie`, but they are not pmie), and show the real pmie line beside them.
 
 ## Grafana on Linux
 
@@ -185,7 +188,7 @@ rules. All were also rendered in Grafana 13.1.3.
 | Windows signals marked `synthesized` in provenance (PSI, disk latency, socket RTT/send-Q/retrans) | Pre-existing; outside this slice | Real sources: ETW/PDH disk latency, `GetPerTcpConnectionEStats` |
 | Disk P50/P99 are temporal, not per-I/O | Per-I/O latency distributions need eBPF (biolatency) | Optional eBPF/PCP `bpf` PMDA source |
 | Hard-coded SLIs: A1, A3 always good; per-SLI `compliance_pct` is 100/95 | Pre-existing, shared by both OSes | Measure collector liveness and overhead |
-| README's "PCP pmproxy bridge" is not implemented (`urllib` is imported but unused) | Pre-existing documentation fiction | Implement the bridge (see open decision 4) or correct the README |
+| ~~README's "PCP pmproxy bridge" is not implemented~~ Resolved in slice 4 (`pcp_bridge.py`); the README now describes what it does | — | Closed |
 | Two copies of the OS-specific UI text (inline `osText` pairs in each HTML file and in the pill) | Kept inline so the Windows literal stays visibly unchanged at the point of use | Move both OS vocabularies to one served table if a third OS is added |
 | Pill's pmie popover shows the first 10 rules only, so Linux's `LNX-CLOCKSRC` and `CPU-STEAL` (rules 12-13) are not visible there | Pre-existing cap (Windows' `WIN-TIMER` is hidden the same way) | Paginate the list or prioritise fired rules |
 | Process names on Linux come from `comm` (15 chars, renamable by threads, e.g. `MainThread`) | Matches Windows' image name in cost | Prefer the `/proc/<pid>/exe` basename or `cmdline[0]` |
@@ -196,4 +199,6 @@ rules. All were also rendered in Grafana 13.1.3.
 | Windows dashboard: `100 * rate(kernel_all_pressure_*_total)` is a percentage only if the Windows PMDA exports seconds. PCP's convention (pmdalinux) is microseconds | Pre-existing. Cannot verify the Windows PMDA here | Check the units on a Windows pmproxy |
 | PCP upstream: pmproxy truncates chunked `/metrics` responses after the first chunk when the client sends `Connection: close`, and `vfs.files.max` is a 32-bit metric that wraps to -1 | Upstream (performancecopilot/pcp). Prometheus keeps connections alive and is unaffected | Report upstream |
 | The host's pmie configuration has rules that evaluate to unknown, so SLI-A2 (freshness) reads bad on the reference host | Site configuration, not this project's | Review the local pmie rules, or relax SLI-A2 if unknown evaluations are acceptable |
+| Bridge: per-socket values from pmdasockets are detected (`pmdasockets: true/false`) but not merged into the socket table | pmdasockets is not installed on the reference host, so a merge could not be checked against real data | Merge `network.persocket.*` into `network.sockets` where present, checked on a host running pmdasockets |
+| Slice 4b web UI (rule rename and the PCP pmie line) is not checked in a browser: node parses both pages' scripts and the JS formatter matches the Python one in 6/6 cases, but headless Chromium rendered 1 frame/s during the session | Environment: the host was saturated by an unrelated CI runner job | Run `tests/validate_dashboards.py` (CI, or locally once Chromium renders normally) |
 

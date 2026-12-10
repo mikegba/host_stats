@@ -1,11 +1,11 @@
 """
 Native Desktop Pill Bar & Diagnostic Popover Flyout App (tkinter) for Windows and Linux.
 Features:
-- Glanceable 6-module menu-bar pill (CPU, RAM, DISK, NET+SOCKETS, PSI, PMIE ALERTS)
+- Glanceable 6-module menu-bar pill (CPU, RAM, DISK, NET+SOCKETS, PSI, RULE ALERTS)
 - PSI-driven dynamic color schemes highlighting resource stall impact (Nominal / Contention / Impact)
 - Canonical PCP metric names on every gauge/chart/row
 - Interactive mouseover PCP Help Text (-T) inspector card in every popover
-- Live windows.pmie / linux.pmie alerting rule evaluation & alert badge
+- Live host_stats rule evaluation & alert badge, plus real PCP pmie status via pmproxy
 
 OS-specific wording goes through ``_os_text(windows, linux)``, keyed on the snapshot's
 ``platform.os``, so the Windows text is the unchanged literal.
@@ -16,6 +16,7 @@ from __future__ import annotations
 import tkinter as tk
 from typing import Dict, List, Optional, Tuple
 from .collector import create_collector
+from .pcp_bridge import describe as describe_pcp
 from .pcp_catalog import PCP_METRIC_CATALOG
 
 BG_PILL = "#0f141d"
@@ -291,7 +292,7 @@ class HostStatsDesktopApp:
         pmie_col = ACCENT_RED if has_crit else (ACCENT_AMBER if n_fired > 0 else ACCENT_GREEN)
         if n_fired > 0:
             c.create_rectangle(538, 2, 627, self.PILL_H - 2, fill="#2d1219" if has_crit else "#292011", outline="")
-        c.create_text(546, 11, text="PMIE", fill=TEXT_MUTED, font=("Segoe UI", 7, "bold"), anchor="w")
+        c.create_text(546, 11, text="RULES", fill=TEXT_MUTED, font=("Segoe UI", 7, "bold"), anchor="w")
         c.create_oval(546, 21, 554, 29, fill=pmie_col, outline="")
         c.create_text(560, 25, text=f"{n_fired} ALERT{'S' if n_fired != 1 else ''}", fill=pmie_col, font=("Consolas", 8, "bold"), anchor="w")
 
@@ -577,7 +578,8 @@ class HostStatsDesktopApp:
         elif mod == "pmie":
             rules = d["pmie_rules"]
             fired_count = sum(1 for r in rules if r["fired"])
-            c.create_text(14, 19, text=self._os_text(f"pmie Alert Engine • windows.pmie ({fired_count} Active)", f"pmie Alert Engine • linux.pmie ({fired_count} Active)"), fill=TEXT_MAIN, font=("Segoe UI", 10, "bold"), anchor="w")
+            c.create_text(14, 19, text=f"host_stats rules ({fired_count} Active)", fill=TEXT_MAIN, font=("Segoe UI", 10, "bold"), anchor="w")
+            c.create_text(14, 37, text=describe_pcp(d.get("pcp", {"status": "disabled"}))[:78], fill=TEXT_MUTED, font=("Consolas", 7), anchor="w")
             for idx, r in enumerate(rules[:10]):
                 ry = 54 + idx * 35
                 self._register_hover(10, ry - 6, self.POP_W - 10, ry + 26, r["metric"])

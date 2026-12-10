@@ -129,7 +129,7 @@
           <span>•</span>
           <span>Rollup: <strong class="text-amber-300">Max/P99 (Impact)</strong></span>
           <span>•</span>
-          <span>PMIE: <strong class="text-emerald-300"><span data-rule-count>12</span>/<span data-rule-count>12</span> Rules</strong></span>
+          <span>Rules: <strong class="text-emerald-300"><span data-rule-count>12</span>/<span data-rule-count>12</span> host_stats</strong></span>
         </div>
       </div>
 
@@ -324,7 +324,7 @@
           <div class="flex items-center gap-2">
             <span class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">BAND 7</span>
             <h2 class="text-xs font-bold uppercase tracking-wider text-slate-200">
-              Events &amp; <code data-linux-text="linux.pmie" class="font-mono text-sky-400">windows.pmie</code> Timeline
+              Events &amp; <code class="font-mono text-sky-400">host_stats</code> Rule Timeline
             </h2>
           </div>
           <span id="band7-badge" class="text-[10px] font-mono font-bold px-2 py-0.5 rounded"></span>
@@ -335,9 +335,11 @@
           <div id="psi-peak-chart-card" class="panel-card border rounded-xl p-2.5 space-y-1" onmouseenter="inspectMetric('kernel.all.pressure.io.some.avg')"></div>
         </div>
 
+        <div id="pcp-pmie-status" class="text-[11px] font-mono text-slate-400 px-1"></div>
+
         <details class="panel-card border rounded-lg px-3 py-1.5">
           <summary class="cursor-pointer list-none flex items-center justify-between text-[11px] font-mono">
-            <span class="font-bold text-slate-300">Inspect All <span data-rule-count>12</span> <code data-linux-text="linux.pmie" class="text-sky-400">windows.pmie</code> Rules &amp; Expressions</span>
+            <span class="font-bold text-slate-300">Inspect All <span data-rule-count>12</span> <code class="text-sky-400">host_stats</code> Rules &amp; Expressions</span>
             <span class="text-sky-400">▼ Expand Catalog</span>
           </summary>
           <div id="pmie-rules-grid" class="pt-2 mt-1.5 border-t border-slate-800 grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-48 overflow-y-auto"></div>
@@ -402,6 +404,22 @@
 
     // Linux name for the memory pressure series: Committed_AS/CommitLimit is only an
     // enforced limit under strict overcommit (mode 2); otherwise it is RAM+swap backing.
+    // Mirrors host_stats.pcp_bridge.describe(): real PCP pmie status from the pmproxy bridge,
+    // or the bridge status and its reason, so a missing pmie line never reads as "pmie is fine".
+    function describePcp(pcp) {
+      if (!pcp || pcp.status === "disabled") return "PCP pmproxy bridge: off (HOST_STATS_PMPROXY=off)";
+      if (pcp.status !== "connected") return `PCP pmproxy: ${pcp.status} — ${pcp.error || "no detail"}`;
+      const pmie = pcp.pmie || [];
+      const rules = pmie.reduce((n, p) => n + (p.rules || 0), 0);
+      const rates = pmie.map(p => p.true_per_s).filter(v => v !== null && v !== undefined);
+      const fired = rates.length ? `${rates.reduce((a, b) => a + b, 0).toFixed(2)} true/s` : "rates after 2nd poll";
+      const failed = pcp.agents_failed || [];
+      const total = pcp.agents_total || 0;
+      const agents = `PMDAs ${total - failed.length}/${total} OK` + (failed.length ? ` (down: ${failed.join(", ")})` : "");
+      if (!pmie.length) return `PCP pmie: not running • ${agents}`;
+      return `PCP pmie: ${pmie.length} process${pmie.length !== 1 ? "es" : ""} • ${rules} rules • ${fired} • ${agents}`;
+    }
+
     function memPressureName(m) {
       return m.overcommit_mode === 2 ? "Commit (strict)" : "Backing Pressure";
     }
@@ -1647,6 +1665,7 @@
       // BAND 7: EVENTS & ALERT TIMELINE (2 WIDE TIME-SERIES GRAPHS)
       // =====================================================================
       const firedRules = (d.pmie_rules || []).filter(r => r.fired);
+      document.getElementById("pcp-pmie-status").textContent = describePcp(d.pcp);
       const b7Badge = document.getElementById("band7-badge");
       if (firedRules.length > 0) {
         b7Badge.className = "text-xs font-mono font-bold px-2.5 py-0.5 rounded verdict-warn border";
@@ -1658,10 +1677,10 @@
 
       document.getElementById("events-chart-card").innerHTML = `
         <div class="flex items-center justify-between">
-          <span class="text-xs font-bold text-slate-200">7A. Active PMIE Alerts Over Time by Severity (CRIT vs. WARN)</span>
+          <span class="text-xs font-bold text-slate-200">7A. Active host_stats Rule Alerts Over Time by Severity (CRIT vs. WARN)</span>
           <span class="text-[10px] font-mono text-slate-400">Continuous 0-Baseline</span>
         </div>
-        <div class="text-[10px] font-mono text-slate-400">pmie.fired_count • ▲ ≥1 Alert Active is bad (A gap means missing telemetry, never healthy)</div>
+        <div class="text-[10px] font-mono text-slate-400">host_stats.rules.fired_count • ▲ ≥1 Alert Active is bad (A gap means missing telemetry, never healthy)</div>
         ${buildThresholdTimeSeriesSVG({
           seriesList: [
             { name: "CRIT Alerts", data: d.events_crit_history || d.events_history, color: "#f43f5e", fillOpacity: 0.2 },

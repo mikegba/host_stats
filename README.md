@@ -32,7 +32,7 @@ Windows 11 lacks a native equivalent to macOS menu-bar micro-widgets because cla
 
 `host_stats` uses a hybrid collector (`host_stats/collector.py`):
 - **Standalone Native Win32/NT Engine (Zero Dependencies):** Calls `NtQuerySystemInformation` (`SystemProcessorPerformanceInformation`, `SystemPerformanceInformation`), `NtQueryTimerResolution`, `GlobalMemoryStatusEx`, `GetPerformanceInfo`, `CallNtPowerInformation`, `GetDiskFreeSpaceExW`, `GetIfTable2`, and `GetExtendedTcpTable` directly via `ctypes`. Works out-of-the-box with zero external services required.
-- **PCP `pmproxy` Bridge (Automatic Enrichment):** When local PCP `pmproxy` (`http://127.0.0.1:44322`) is reachable, `host_stats` automatically enriches its dataset with `pmda_windows` (Domain 90) and `pmda_sockets` (Domain 154) metrics, including per-socket RFC 4898 TCP ESTATS and `pmie` alert status.
+- **PCP `pmproxy` Bridge (Enrichment):** when a `pmproxy` (default `http://127.0.0.1:44322`; set `HOST_STATS_PMPROXY` to change it, or `off`) is reachable, *and* its `machineid`/`hostname` labels show it describes this host, `host_stats` adds a `pcp` block to every snapshot: PMDA health (`pmcd.agent.status`), real `pmie` activity per pmie process (rules and evaluations per second), and whether pmdasockets is installed. Both apps and the pill show it beside `host_stats`' own pmie-style rules. A pmproxy for another host (for example the Windows side of WSL mirrored networking) is reported as `foreign` and ignored. The bridge polls on its own thread and never delays sampling.
 
 ---
 

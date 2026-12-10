@@ -171,6 +171,30 @@ class PollTest(unittest.TestCase):
         self.assertIsNone(bridge._thread)
 
 
+class DescribeTest(unittest.TestCase):
+    def test_connected_line_reports_pmie_and_pmda_health(self) -> None:
+        fake, clock = FakePmproxy(step=10), Clock()
+        bridge = _bridge(fake, clock=clock)
+        bridge.poll_once()
+        clock.t += 5.0
+        bridge.poll_once()
+        self.assertEqual(
+            pcp_bridge.describe(bridge.snapshot()),
+            "PCP pmie: 1 process • 33 rules • 2.00 true/s • PMDAs 2/3 OK (down: sockets)",
+        )
+
+    def test_not_connected_line_says_why(self) -> None:
+        self.assertEqual(
+            pcp_bridge.describe({"status": "foreign", "error": "pmproxy reports winhost, not this host"}),
+            "PCP pmproxy: foreign — pmproxy reports winhost, not this host",
+        )
+        self.assertEqual(pcp_bridge.describe({"status": "disabled"}), "PCP pmproxy bridge: off (HOST_STATS_PMPROXY=off)")
+
+    def test_no_pmie_is_stated_not_hidden(self) -> None:
+        line = pcp_bridge.describe({"status": "connected", "pmie": [], "agents_total": 5, "agents_failed": []})
+        self.assertEqual(line, "PCP pmie: not running • PMDAs 5/5 OK")
+
+
 class NonBlockingTest(unittest.TestCase):
     def test_snapshot_does_not_wait_for_a_slow_pmproxy(self) -> None:
         release = threading.Event()
