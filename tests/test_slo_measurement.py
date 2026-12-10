@@ -136,7 +136,10 @@ class CollectorBlockIntegrationTest(unittest.TestCase):
         self.assertGreater(block["rss_mb"], 1.0)
         # CPU share needs a >= 10 s window; right after start-up it is not yet measured.
         self.assertIsNone(block["cpu_host_pct"])
-        self.assertGreater(block["gap_s"], 0.0)
+        # Measured (not None) and not negative; it is rounded to 0.01 s, so a sample taken
+        # within 5 ms of the previous one honestly reads 0.0 (seen on a fast CI runner).
+        self.assertIsNotNone(block["gap_s"])
+        self.assertGreaterEqual(block["gap_s"], 0.0)
 
     def test_every_sli_reports_compliance_from_its_minute_history(self) -> None:
         from host_stats.collector import create_collector
