@@ -76,6 +76,7 @@ python -m host_stats.web_server --port 8765
 ```
 - **App 1 (Menu-Bar Pill & Flyouts):** Open `http://127.0.0.1:8765/`
 - **App 2 (9-Band Good-Minute SLO & Impact Hierarchy):** Open `http://127.0.0.1:8765/slo`
+- The server answers only requests addressed to loopback (`127.0.0.1`, `localhost`, `[::1]`) or to its `--host`; it refuses any other `Host` header, which stops DNS-rebinding pages reading the API. With `--host 0.0.0.0`, name each LAN address or name it is reached by with `--allow-host` (repeatable).
 - **Direct App 2 Launcher (starts server if needed and opens `/slo` in browser):**
   ```powershell
   python -m host_stats.slo_app --port 8765
@@ -103,7 +104,7 @@ python -m host_stats.app
 
 ### Two-Lens Good-Minute SLO Model (`% of Minutes Where Expectations Were Met for the Entire Minute`)
 
-SLO compliance is the percentage of judged minutes in which **no judged sample** failed user expectations. The objectives are defined over a 28-day window (`40,320` minutes); `host_stats` itself holds the last 24 hours (`1,440` minutes) in memory, so both apps report compliance and error budget over that window (at `99.50%`, a `7.2`-minute budget). Each sample's verdict is good, bad, or *not judged* when an input it needs was not measured. A minute is bad if any judged sample in it was bad, good if at least one sample was judged and none was bad, and **unknown** if no sample in it could be judged (or there was no sample at all); unknown minutes are excluded from compliance and shown as their own share, never counted good. A 28-day view needs archived history, which is planned as PCP-native work (see the register in [`docs/LINUX_PORT.md`](docs/LINUX_PORT.md)).
+SLO compliance is the percentage of judged minutes in which **no judged sample** failed user expectations. The objectives are defined over a 28-day window (`40,320` minutes); `host_stats` itself holds the last 24 hours (`1,440` minutes) in memory, so both apps report compliance and error budget over that window (at `99.50%`, a `7.2`-minute budget). Each sample's verdict is good, bad, or *not judged* when an input it needs was not measured. A minute is bad if any judged sample in it was bad, good if at least one sample was judged and none was bad, and **unknown** if no sample in it could be judged (or there was no sample at all); unknown minutes are excluded from compliance and never counted good. The Unknown Share is a share of the whole 24-hour window, so minutes before the process started count as unknown and the share reads high for the first day. A 28-day view needs archived history, which is planned as PCP-native work (see the register in [`docs/LINUX_PORT.md`](docs/LINUX_PORT.md)).
 
 1. **Lens A — Availability & Resilience Lens (`99.50%` Objective = `201` Bad Minutes / 28d; `7.2` / 24h in-process):**
    - **Telemetry Service Availability (`SLI-A1..A3`, `99.90%` / `40m`):** In the apps these measure the `host_stats` collector itself: a sample was produced (A1), it was collected within `2 s` with all rules evaluated (A2), and the collector stays under `2%` host CPU (averaged over at least `10 s`) and `256 MiB` RSS (A3). The Grafana rules currently measure the PCP pipeline instead (`pmcd`, `pmie`, PCP daemon overhead); that second definition goes with the PCP-native rework.
