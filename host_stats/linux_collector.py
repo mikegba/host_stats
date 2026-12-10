@@ -310,6 +310,11 @@ def process_display_name(cmdline: bytes, comm: str) -> str:
     return base[:_NAME_MAX]
 
 
+def optional_percentile(values: Sequence[float], pct: float) -> Optional[float]:
+    """Nearest-rank percentile of ``values`` rounded to 0.1, or None when there are none."""
+    return round(nearest_rank_percentile(values, pct), 1) if values else None
+
+
 def nearest_rank_percentile(values: Sequence[float], pct: float) -> float:
     """Nearest-rank percentile of ``values`` (0 < pct <= 100); 0.0 for an empty input."""
     if not values:
@@ -602,7 +607,11 @@ class LinuxHostTelemetryCollector(HostTelemetryCollector):
                 "disk.active_pct": "measured: worst physical device %util (io_ticks)",
                 "disk.volumes": "measured: statvfs on local block filesystems (9p/network/overlay excluded)",
                 "network.rtt": sock_src,
-                "network.sendq": "measured: sock_diag send-queue bytes" if self._sock_diag_error is None else sock_src,
+                "network.sendq": (
+                    "measured: sock_diag send-queue bytes"
+                    if self._sock_diag_error is None
+                    else "measured: /proc/net/tcp tx_queue (sock_diag failed)"
+                ),
                 "network.retrans_pct": "measured: delta RetransSegs / delta OutSegs (/proc/net/snmp)",
                 "network.sockets.pid": (
                     "measured: /proc/<pid>/fd (all processes)"
@@ -982,7 +991,7 @@ class LinuxHostTelemetryCollector(HostTelemetryCollector):
                     "local": s.local,
                     "remote": s.remote,
                     "state": s.state,
-                    "rtt_ms": round(s.rtt_ms, 2) if s.rtt_ms is not None else 0.0,
+                    "rtt_ms": round(s.rtt_ms, 2) if s.rtt_ms is not None else None,
                     "sendq_kb": round(s.send_queue_bytes / 1024.0, 1) if s.state == "ESTAB" else 0.0,
                     "retrans": s.total_retrans or 0,
                 }
@@ -993,9 +1002,11 @@ class LinuxHostTelemetryCollector(HostTelemetryCollector):
         retrans_delta, retrans_pct = self._tcp_retrans_rate()
         sendq_p99 = round(nearest_rank_percentile(sendqs, 99), 1)
         return {
-            "rtt_p50_ms": round(nearest_rank_percentile(rtts, 50), 1),
-            "rtt_p95_ms": round(nearest_rank_percentile(rtts, 95), 1),
-            "rtt_p99_ms": round(nearest_rank_percentile(rtts, 99), 1),
+            # None, not 0.0, when no RTT was read: the /proc/net/tcp fallback has no RTT, and with
+            # no established socket there is none to rank. Histories then hold a gap.
+            "rtt_p50_ms": optional_percentile(rtts, 50),
+            "rtt_p95_ms": optional_percentile(rtts, 95),
+            "rtt_p99_ms": optional_percentile(rtts, 99),
             "sendq_p50_kb": round(nearest_rank_percentile(sendqs, 50), 1),
             "sendq_p99_kb": sendq_p99,
             "sendq_max_kb": round(max(sendqs, default=0.0), 1),

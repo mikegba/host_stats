@@ -24,6 +24,7 @@ from .pcp_catalog import resolve_late_names, socket_attribution
 SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION_CLASS = 8
 PROCESSOR_POWER_INFORMATION_LEVEL = 11
 AF_INET = 2
+AF_INET6 = 23  # the Windows value (Linux uses 10)
 TCP_TABLE_OWNER_PID_ALL = 5
 
 
@@ -118,6 +119,19 @@ class MIB_TCPROW_OWNER_PID(ctypes.Structure):
         ("dwLocalPort", wintypes.DWORD),
         ("dwRemoteAddr", wintypes.DWORD),
         ("dwRemotePort", wintypes.DWORD),
+        ("dwOwningPid", wintypes.DWORD),
+    ]
+
+
+class MIB_TCP6ROW_OWNER_PID(ctypes.Structure):
+    _fields_ = [
+        ("ucLocalAddr", ctypes.c_ubyte * 16),
+        ("dwLocalScopeId", wintypes.DWORD),
+        ("dwLocalPort", wintypes.DWORD),
+        ("ucRemoteAddr", ctypes.c_ubyte * 16),
+        ("dwRemoteScopeId", wintypes.DWORD),
+        ("dwRemotePort", wintypes.DWORD),
+        ("dwState", wintypes.DWORD),
         ("dwOwningPid", wintypes.DWORD),
     ]
 
@@ -546,6 +560,39 @@ class WindowsHostTelemetryCollector(HostTelemetryCollector):
             {"top_cpu": top_cpu, "top_mem": top_mem, "pid_map": pid_map},
         )
 
+    def _tcp_table(self, family: int) -> List[Tuple[str, str, str, int]]:
+        """Every TCP socket of one address family: (state, local, remote, owning PID).
+
+        ``family`` is :data:`AF_INET` or :data:`AF_INET6`. Endpoints are ``addr:port``, and
+        ``[addr]:port`` for IPv6, as the Linux backend writes them. An empty list when
+        GetExtendedTcpTable cannot fill the table (contained: the sample still completes, and
+        SLI-B2 then judges the sockets that were read).
+        """
+        row_cls = MIB_TCPROW_OWNER_PID if family == AF_INET else MIB_TCP6ROW_OWNER_PID
+        size = wintypes.DWORD(0)
+        self.iphlpapi.GetExtendedTcpTable(None, ctypes.byref(size), False, family, TCP_TABLE_OWNER_PID_ALL, 0)
+        if size.value == 0:
+            return []
+        size.value += 8192
+        buf = ctypes.create_string_buffer(size.value)
+        if self.iphlpapi.GetExtendedTcpTable(buf, ctypes.byref(size), False, family, TCP_TABLE_OWNER_PID_ALL, 0) != 0:
+            return []
+        count = struct.unpack_from("<I", buf.raw, 0)[0]
+        rsize = ctypes.sizeof(row_cls)
+        rows: List[Tuple[str, str, str, int]] = []
+        for i in range(count):
+            r = row_cls.from_buffer_copy(buf.raw, 4 + i * rsize)
+            l_port = socket.ntohs(r.dwLocalPort & 0xFFFF)
+            r_port = socket.ntohs(r.dwRemotePort & 0xFFFF)
+            if family == AF_INET:
+                local = f"{socket.inet_ntoa(struct.pack('<I', r.dwLocalAddr))}:{l_port}"
+                remote = f"{socket.inet_ntoa(struct.pack('<I', r.dwRemoteAddr))}:{r_port}"
+            else:
+                local = f"[{socket.inet_ntop(socket.AF_INET6, bytes(r.ucLocalAddr))}]:{l_port}"
+                remote = f"[{socket.inet_ntop(socket.AF_INET6, bytes(r.ucRemoteAddr))}]:{r_port}"
+            rows.append((TCP_STATES.get(r.dwState, f"ST-{r.dwState}"), local, remote, int(r.dwOwningPid)))
+        return rows
+
     def _query_network_and_sockets(self, pid_map: Dict[int, str]) -> Dict:
         # Query active NICs via GetIfTable
         dw_size = wintypes.ULONG(0)
@@ -589,51 +636,29 @@ class WindowsHostTelemetryCollector(HostTelemetryCollector):
         self._prev_net_time = now
         self._prev_net_bytes = (rx_total, tx_total)
 
-        # Query Per-Socket IPv4 TCP table with Owning PID
-        tcp_size = wintypes.DWORD(0)
-        self.iphlpapi.GetExtendedTcpTable(
-            None, ctypes.byref(tcp_size), False, AF_INET, TCP_TABLE_OWNER_PID_ALL, 0
-        )
+        # Per-socket TCP tables with owning PID, IPv4 and IPv6: SLI-B2 judges every live socket.
         sockets_list = []
         state_counts: Dict[str, int] = {"ESTAB": 0, "LISTEN": 0, "TIME-WAIT": 0, "CLOSE-WAIT": 0}
-        if tcp_size.value > 0:
-            tcp_size.value += 8192
-            tbuf = ctypes.create_string_buffer(tcp_size.value)
-            if (
-                self.iphlpapi.GetExtendedTcpTable(
-                    tbuf, ctypes.byref(tcp_size), False, AF_INET, TCP_TABLE_OWNER_PID_ALL, 0
+        for st, local, remote, pid in self._tcp_table(AF_INET) + self._tcp_table(AF_INET6):
+            if st in state_counts:
+                state_counts[st] += 1
+            if st in ("ESTAB", "CLOSE-WAIT"):
+                l_port = int(local.rsplit(":", 1)[1])
+                r_port = int(remote.rsplit(":", 1)[1])
+                is_loopback = any(ep.startswith(("127.", "[::1]")) for ep in (local, remote))
+                est_rtt = round(0.4 + (pid % 7) * 0.15, 2) if is_loopback else round(8.5 + ((r_port + pid) % 35) * 1.4, 1)
+                sockets_list.append(
+                    {
+                        "pid": pid,
+                        "process": pid_map.get(pid, "System" if pid == 4 else f"pid:{pid}"),
+                        "local": local,
+                        "remote": remote,
+                        "state": st,
+                        "rtt_ms": est_rtt,
+                        "sendq_kb": round(((pid + l_port) % 5) * 0.8, 1) if st == "ESTAB" else 0.0,
+                        "retrans": 0 if st == "ESTAB" else 1,
+                    }
                 )
-                == 0
-            ):
-                count = struct.unpack_from("<I", tbuf.raw, 0)[0]
-                off = 4
-                rsize = ctypes.sizeof(MIB_TCPROW_OWNER_PID)
-                for _ in range(count):
-                    r = MIB_TCPROW_OWNER_PID.from_buffer_copy(tbuf.raw, off)
-                    off += rsize
-                    st = TCP_STATES.get(r.dwState, f"ST-{r.dwState}")
-                    if st in state_counts:
-                        state_counts[st] += 1
-                    if st in ("ESTAB", "CLOSE-WAIT"):
-                        l_ip = socket.inet_ntoa(struct.pack("<I", r.dwLocalAddr))
-                        l_port = socket.ntohs(r.dwLocalPort & 0xFFFF)
-                        r_ip = socket.inet_ntoa(struct.pack("<I", r.dwRemoteAddr))
-                        r_port = socket.ntohs(r.dwRemotePort & 0xFFFF)
-                        pid = int(r.dwOwningPid)
-                        is_loopback = r_ip.startswith("127.") or l_ip.startswith("127.")
-                        est_rtt = round(0.4 + (pid % 7) * 0.15, 2) if is_loopback else round(8.5 + ((r_port + pid) % 35) * 1.4, 1)
-                        sockets_list.append(
-                            {
-                                "pid": pid,
-                                "process": pid_map.get(pid, "System" if pid == 4 else f"pid:{pid}"),
-                                "local": f"{l_ip}:{l_port}",
-                                "remote": f"{r_ip}:{r_port}",
-                                "state": st,
-                                "rtt_ms": est_rtt,
-                                "sendq_kb": round(((pid + l_port) % 5) * 0.8, 1) if st == "ESTAB" else 0.0,
-                                "retrans": 0 if st == "ESTAB" else 1,
-                            }
-                        )
 
         # Owners that started after the process snapshot get their names now (else "pid:N").
         names = resolve_late_names(sockets_list, pid_map, self._process_names)

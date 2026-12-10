@@ -983,9 +983,13 @@
       const rP99 = d.disk.read_p99_ms ?? d.disk.read_await_ms;
       const wP50 = d.disk.write_p50_ms ?? d.disk.write_await_ms;
       const wP99 = d.disk.write_p99_ms ?? d.disk.write_await_ms;
-      const rttP50 = d.network.rtt_p50_ms || 0;
-      const rttP95 = d.network.rtt_p95_ms || 0;
-      const rttP99 = d.network.rtt_p99_ms || 0;
+      // RTT is null when none was read (the Linux /proc/net/tcp fallback, or no established
+      // socket): shown as n/a and left out of the network level, never drawn as 0 ms.
+      const rttP50 = d.network.rtt_p50_ms ?? null;
+      const rttP95 = d.network.rtt_p95_ms ?? null;
+      const rttP99 = d.network.rtt_p99_ms ?? null;
+      const rttMs = v => v == null ? "n/a" : `${v}ms`;
+      const rttHigh = limit => rttP99 != null && rttP99 >= limit;
       const closeWait = d.network.state_counts["CLOSE-WAIT"] || 0;
 
       function getVerdict(level) {
@@ -1011,9 +1015,9 @@
       const ioLevel = (ioFull >= 25 || ioSome >= 40 || rP99 >= 25 || wP99 >= 25) ? "CRITICAL"
         : (ioSome >= 15 || rP99 >= 15 || wP99 >= 15) ? "WARNING"
         : (ioSome >= 5) ? "WATCH" : "OK";
-      const netLevel = (closeWait >= 50 || rttP99 >= 150) ? "CRITICAL"
-        : (rttP99 >= 100 || d.network.retrans_pct >= 1.0) ? "WARNING"
-        : (rttP99 >= 50) ? "WATCH" : "OK";
+      const netLevel = (closeWait >= 50 || rttHigh(150)) ? "CRITICAL"
+        : (rttHigh(100) || d.network.retrans_pct >= 1.0) ? "WARNING"
+        : rttHigh(50) ? "WATCH" : "OK";
 
       const severityOrder = { CRITICAL: 4, WARNING: 3, WATCH: 2, OK: 1, UNKNOWN: 5 };
       const worstSub = [memLevel, cpuLevel, ioLevel, netLevel].sort((a, b) => severityOrder[b] - severityOrder[a])[0];
@@ -1132,6 +1136,10 @@
         sliSummaryEl.textContent = `• All ${sortedSlis.length} SLIs Passing This Sample`;
       }
       const unknownShare = Math.max(...numericValues([la.unknown_pct, lb.unknown_pct]), 0);
+      // The coverage tile judges the minutes actually held, so a young window alone is not WATCH;
+      // the badge above still reports the share of the whole window.
+      const heldUnknown = numericValues([la.unknown_held_pct, lb.unknown_held_pct]);
+      const heldUnknownShare = heldUnknown.length ? Math.max(...heldUnknown) : null;
       const unkBadge = document.getElementById("unknown-share-badge");
       unkBadge.textContent = `Unknown Share: ${unknownShare.toFixed(1)}% of the ${windowHours(slo)}h window`;
       unkBadge.className = "text-[10px] px-1.5 py-0.5 rounded border " + (unknownShare > 5
@@ -1164,24 +1172,24 @@
       // =====================================================================
       const evalStamp = isStale ? "STALE (>30s)" : `eval ${d.timestamp}`;
       const tiles = [
-        { title: "OVERALL HOST", rule: "SLI-A1..B3", v: overallVerdict, sub: isStale ? "Telemetry >30s old" : `${slo.slis.filter(s => s.good === true).length}/${slo.slis.length} SLIs good • ${badSlis.length} bad`, spark: la.compliance_history, col: "#34d399", band: "band-1" },
+        { title: "OVERALL HOST", rule: "SLI-A1..B3", v: overallVerdict, sub: isStale ? "Telemetry >30s old" : `${psiModelled ? "modelled PSI • " : ""}${slo.slis.filter(s => s.good === true).length}/${slo.slis.length} SLIs good • ${badSlis.length} bad`, spark: la.compliance_history, col: "#34d399", band: "band-1" },
         { title: "MEMORY SUBSYSTEM", rule: "PSI-02 / MEM-02", v: getVerdict(memLevel), sub: `${psiModelled ? "modelled " : ""}full=${memFull.toFixed(1)}% • ${osText("Commit", d.memory.overcommit_mode === 2 ? "Commit" : "Backing")}=${d.memory.commit_pct.toFixed(1)}%`, spark: d.psi_history["memory.some"], col: "#a78bfa", band: "band-3" },
         osText(
           { title: "CPU & DPC/IRQ", rule: "PSI-01 / CPU-02", v: getVerdict(cpuLevel), sub: `DPC P50=${dpcP50}% P99=${dpcP99}%${psiModelled ? " • modelled PSI" : ""}`, spark: d.cpu.dpc_p99_history, col: "#f59e0b", band: "band-3" },
           { title: "CPU & IRQ PRESSURE", rule: "PSI-01 / PSI-04", v: getVerdict(cpuLevel), sub: `${psiModelled ? "modelled " : ""}cpu.some=${cpuSome.toFixed(1)}% • ${irqModelled ? "modelled " : ""}irq=${irqFull.toFixed(1)}%`, spark: d.psi_history["cpu.some"], col: "#f59e0b", band: "band-3" }
         ),
-        { title: "STORAGE I/O", rule: "PSI-03 / FS-01", v: getVerdict(ioLevel), sub: `R P99=${rP99}ms • W P99=${wP99}ms`, spark: d.disk.r_p99_history, col: "#38bdf8", band: "band-3" },
-        { title: "NETWORK & SOCKETS", rule: "SCK-04 / NET-01", v: getVerdict(netLevel), sub: `RTT P50=${rttP50}ms P99=${rttP99}ms`, spark: d.network.rtt_p99_history, col: "#fb7185", band: "band-4" },
+        { title: "STORAGE I/O", rule: "PSI-03 / FS-01", v: getVerdict(ioLevel), sub: `${psiModelled ? "modelled PSI • " : ""}R P99=${rP99}ms • W P99=${wP99}ms`, spark: d.disk.r_p99_history, col: "#38bdf8", band: "band-3" },
+        { title: "NETWORK & SOCKETS", rule: "SCK-04 / NET-01", v: getVerdict(netLevel), sub: `RTT P50=${rttMs(rttP50)} P99=${rttMs(rttP99)}`, spark: d.network.rtt_p99_history, col: "#fb7185", band: "band-4" },
         (() => {
           // From the measured SLI-A2 (collection time, rule cadence) and SLI-B1 (coverage of
           // every measured domain) verdicts and the real unknown-minute share; not a fixed OK.
           const a2 = verdictKey((slo.slis.find(s => s.id === "SLI-A2") || {}).good);
           const b1 = verdictKey((slo.slis.find(s => s.id === "SLI-B1") || {}).good);
           const level = (a2 === "bad" || b1 === "bad") ? "CRITICAL"
-            : (a2 === "unknown" || b1 === "unknown" || unknownShare > 5) ? "WATCH" : "OK";
+            : (a2 === "unknown" || b1 === "unknown" || heldUnknownShare == null || heldUnknownShare > 5) ? "WATCH" : "OK";
           return { title: "COVERAGE & FRESHNESS", rule: "SLI-A2 / SLI-B1", v: getVerdict(level),
                    sub: isStale ? "Telemetry >30s old: not judged"
-                     : `A2 ${a2 === "unknown" ? "NOT JUDGED" : a2} • B1 ${b1 === "unknown" ? "NOT JUDGED" : b1} • ${unknownShare.toFixed(1)}% Unk`, spark: d.events_history, col: "#34d399", band: "band-0" };
+                     : `A2 ${a2 === "unknown" ? "NOT JUDGED" : a2} • B1 ${b1 === "unknown" ? "NOT JUDGED" : b1} • ${heldUnknownShare == null ? "no minute held" : `${heldUnknownShare.toFixed(1)}% of held Unk`}`, spark: d.events_history, col: "#34d399", band: "band-0" };
         })()
       ];
       document.getElementById("verdict-tiles").innerHTML = tiles.map(t => `
@@ -1204,7 +1212,7 @@
       const topCpuProc = d.processes.top_cpu[0] || { name: "system", pid: 4, cpu_pct: 0 };
       const topMemProc = d.processes.top_mem[0] || { name: "system", pid: 4, rss_mb: 0 };
       let hypTitle = "Likely Cause Hypothesis: No Active Resource Bottleneck — All SLIs Nominal";
-      let hypDetail = `Zero full-stall pressure across Memory (${memFull.toFixed(1)}%), CPU/IRQ (${irqFull.toFixed(1)}%), and Disk I/O (${ioFull.toFixed(1)}%). Read Latency P50=${rP50}ms / P99=${rP99}ms; Socket RTT P50=${rttP50}ms / P99=${rttP99}ms.`;
+      let hypDetail = `Zero full-stall pressure across Memory (${memFull.toFixed(1)}%), CPU/IRQ (${irqFull.toFixed(1)}%), and Disk I/O (${ioFull.toFixed(1)}%). Read Latency P50=${rP50}ms / P99=${rP99}ms; Socket RTT P50=${rttMs(rttP50)} / P99=${rttMs(rttP99)}.`;
       let hypConf = "98% Confidence";
       let hypTarget = "band-3";
 
@@ -1520,7 +1528,7 @@
           title: "4.4 Network & Per-Socket TCP Impact — RTT (P50+P95+P99), Send-Q (P50+P99 KB) & Retransmit Ratio (%)",
           level: netLevel,
           metric: "network.persocket.rtt",
-          summary: `RTT P50=${rttP50}ms P95=${rttP95}ms P99=${rttP99}ms • Send-Q P99=${d.network.sendq_p99_kb}KB • Retrans=${d.network.retrans_pct}%`,
+          summary: `RTT P50=${rttMs(rttP50)} P95=${rttMs(rttP95)} P99=${rttMs(rttP99)} • Send-Q P99=${d.network.sendq_p99_kb}KB • Retrans=${d.network.retrans_pct}%`,
           renderBody: () => `
             <div class="grid grid-cols-1 lg:grid-cols-3 gap-3 pt-2">
               <div class="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800/90 space-y-1">
@@ -1762,7 +1770,7 @@
               <tr>
                 <td class="py-1 font-bold text-slate-200 truncate max-w-[120px]">${s.process} (${s.pid})</td>
                 <td class="py-1 text-slate-400 truncate max-w-[125px]">${s.remote}</td>
-                <td class="py-1 text-right text-sky-300">${(s.rtt_ms || 0).toFixed(1)}ms</td>
+                <td class="py-1 text-right text-sky-300">${s.rtt_ms == null ? "n/a" : `${s.rtt_ms.toFixed(1)}ms`}</td>
                 <td class="py-1 text-right font-bold ${s.state === 'ESTAB' ? 'text-emerald-300' : 'text-amber-300'}">${s.state}</td>
               </tr>
             `).join("")}

@@ -6,7 +6,7 @@ full -T help text) plus the 32 production windows.pmie alerting rules.
 """
 
 from __future__ import annotations
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 PCP_METRIC_CATALOG: Dict[str, Dict[str, str]] = {
     # CPU & Kernel Scheduling
@@ -637,6 +637,10 @@ def compute_psi_impact_themes(snapshot: Dict) -> Dict[str, Dict[str, str]]:
       - 'nominal':  Cool Cyan / Emerald (No thread stalls; resource is healthy)
       - 'elevated': Amber Warning Aura (PSI 'some' stall >= 10% or high commit/load)
       - 'impact':   Crimson Impact Theme (PSI 'full' stall >= 10% or 'some' >= 35%)
+
+    Where PSI is modelled (``platform.provenance["psi"]`` synthesized), every label a PSI value
+    drives (cpu, memory, disk, psi) starts "MODEL ", so no badge reads as a measured stall. The
+    network theme takes no PSI input and keeps its label.
     """
     psi = snapshot["psi"]
     mem = snapshot["memory"]
@@ -673,7 +677,7 @@ def compute_psi_impact_themes(snapshot: Dict) -> Dict[str, Dict[str, str]]:
     io_some = psi["io.some"][0]
     io_full = psi["io.full"][0]
 
-    return {
+    themes = {
         "cpu": _classify(cpu_some, cpu_full, extra_warn=snapshot["cpu"]["total_pct"] > 80.0),
         "memory": _classify(
             mem_some,
@@ -689,6 +693,10 @@ def compute_psi_impact_themes(snapshot: Dict) -> Dict[str, Dict[str, str]]:
             extra_warn=mem["commit_pct"] > 80.0,
         ),
     }
+    if is_modelled(snapshot, "psi"):
+        for mod in ("cpu", "memory", "disk", "psi"):
+            themes[mod]["label"] = f"MODEL {themes[mod]['label']}"
+    return themes
 
 
 Verdict = Optional[bool]
@@ -776,13 +784,51 @@ def is_modelled(snapshot: Dict, key: str) -> bool:
     return not _source_judged(snapshot, key)
 
 
-def _psi_term(snapshot: Dict, key: str, ok: bool) -> Verdict:
-    """A PSI threshold term, or True (skipped) when this host's PSI is synthesized.
+def _modelled_term(snapshot: Dict, key: str, ok: Verdict) -> Verdict:
+    """A threshold term, or True (skipped) when ``platform.provenance[key]`` says it is synthesized.
 
-    Owner rule: an SLI never claims a stall check it did not make, so a modelled PSI value
-    neither passes nor fails an SLI; the SLI's other terms still decide it.
+    Owner rule: an SLI never claims a check it did not make, so a modelled value neither passes
+    nor fails an SLI; the SLI's other terms still decide it. ``ok`` may itself be None (the input
+    was not measured), which this keeps: unmeasured is not the same as modelled.
     """
     return ok if _source_judged(snapshot, key) else True
+
+
+def _psi_term(snapshot: Dict, key: str, ok: bool) -> Verdict:
+    """A PSI threshold term, or True (skipped) when this host's PSI is synthesized (see :func:`_modelled_term`)."""
+    return _modelled_term(snapshot, key, ok)
+
+
+def _transport_terms(snapshot: Dict, socket_source_failed: bool) -> Tuple[Verdict, Verdict, str]:
+    """SLI-A7's retransmission and RTT terms, and their detail text.
+
+    Retransmissions must be <= 5% of segments sent and the socket RTT P99 <= 250 ms. A modelled input
+    (the Windows placeholders) is skipped, as modelled PSI is. An RTT the socket source could not read
+    (Linux ``/proc/net/tcp`` fallback) is unmeasured, so its term is None, as is an absent
+    ``retrans_pct``. A ``rtt_p99_ms`` of None from a working socket source means no established
+    socket reported an RTT, so none is slow.
+    """
+    net = snapshot["network"]
+    retrans_pct = net.get("retrans_pct")
+    rtt_p99 = net.get("rtt_p99_ms")
+    retrans_ok = _modelled_term(snapshot, "network.retrans_pct", None if retrans_pct is None else retrans_pct <= 5.0)
+    rtt_measured: Verdict = None if socket_source_failed else (rtt_p99 is None or rtt_p99 <= 250.0)
+    rtt_ok = _modelled_term(snapshot, "network.rtt", rtt_measured)
+    if is_modelled(snapshot, "network.retrans_pct"):
+        retrans_text = "retrans modelled, not judged"
+    elif retrans_pct is None:
+        retrans_text = "retrans not measured"
+    else:
+        retrans_text = f"retrans {retrans_pct:.2f}% (<=5%)"
+    if is_modelled(snapshot, "network.rtt"):
+        rtt_text = "RTT modelled, not judged"
+    elif socket_source_failed:
+        rtt_text = "RTT not measured (socket source failed)"
+    elif rtt_p99 is None:
+        rtt_text = "RTT none (no established socket)"
+    else:
+        rtt_text = f"RTT P99 {rtt_p99:.1f}ms (<=250ms)"
+    return retrans_ok, rtt_ok, f"{retrans_text}, {rtt_text}"
 
 
 def _psi_text(snapshot: Dict, key: str, label: str, value: float, limit: str) -> str:
@@ -828,6 +874,7 @@ def evaluate_sli_sample(snapshot: Dict) -> List[Dict]:
     dom_net_ok = "state_counts" in net and "sockets" in net
     rtt_src = str(snapshot.get("platform", {}).get("provenance", {}).get("network.rtt", ""))
     socket_source_failed = rtt_src.startswith("unavailable")
+    retrans_ok, rtt_ok, transport_text = _transport_terms(snapshot, socket_source_failed)
     dom_proc_ok = len(procs.get("top_cpu", [])) > 0 and mem.get("handles", 0) > 0
     measured_domains = [dom_cpu_ok, dom_mem_ok, dom_disk_ok, dom_net_ok, dom_proc_ok] + ([dom_psi_ok] if psi_measured else [])
     domains_active = sum(measured_domains)
@@ -974,10 +1021,11 @@ def evaluate_sli_sample(snapshot: Dict) -> List[Dict]:
             "name": "Network & Per-Socket Transport Resilience",
             "lens": "Availability",
             "objective_pct": 99.5,
-            "metric": "nic.up == 1 && retrans <= 5% && rtt <= 250ms && close_wait <= 50",
-            "good": verdict(nics_up, close_wait <= 50),
+            "metric": "nic.up == 1 && retrans <= 5% && rtt_p99 <= 250ms && close_wait <= 50",
+            "good": verdict(nics_up, retrans_ok, rtt_ok, close_wait <= 50),
             "detail": (
                 f"NICs {'up' if nics_up else ('not measured' if nics_up is None else 'DOWN')}, "
+                f"{transport_text}, "
                 f"CLOSE-WAIT={close_wait} (<=50), {net['state_counts'].get('ESTAB', 0)} ESTAB"
             ),
         },

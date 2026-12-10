@@ -1015,7 +1015,7 @@
                 ${n.sockets.slice(0, 6).map(sk => `
                   <div onmouseenter="showTooltip('network.persocket.process_name')" class="px-3 py-1.5 rounded-lg glass-panel border flex items-center justify-between font-mono cursor-pointer hover:border-sky-500/40">
                     <span class="font-bold text-sky-400 truncate">${sk.process} <span class="text-slate-500">(${sk.pid})</span></span>
-                    <span class="text-emerald-400 font-bold shrink-0 ml-2">${sk.rtt_ms}ms • ${sk.state}</span>
+                    <span class="text-emerald-400 font-bold shrink-0 ml-2">${sk.rtt_ms == null ? "RTT n/a" : `${sk.rtt_ms}ms`} • ${sk.state}</span>
                   </div>
                 `).join("")}
               </div>

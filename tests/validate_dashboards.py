@@ -33,6 +33,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
 from grafana.generate_dashboard import build_dashboard, lint_dashboard  # noqa: E402
+from host_stats.pcp_catalog import compute_psi_impact_themes  # noqa: E402
 
 EDGE_CANDIDATES = [
     r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
@@ -162,6 +163,7 @@ def _modelled_psi_check(browser, base_url: str) -> None:
         snap = json.loads(json.dumps(live))
         snap["platform"]["provenance"]["psi"] = source
         snap["platform"]["provenance"]["psi.irq.full"] = source
+        snap["psi_themes"] = compute_psi_impact_themes(snap)  # as the server would for this provenance
         body = json.dumps(snap)
         for path in ("/", "/slo"):
             page = browser.new_page(viewport={"width": 2880, "height": 1620})
@@ -169,22 +171,149 @@ def _modelled_psi_check(browser, base_url: str) -> None:
             page.goto(f"{base_url}{path}", wait_until="networkidle")
             page.wait_for_timeout(800)
             pill = ""
+            labelled = []
             if path == "/":
                 pill = page.inner_text("#pill-bar")
+                # Every PSI-driven flyout badge (CPU, RAM, DISK) carries the MODEL label (R9).
+                for idx in range(page.locator("#pill-bar > button").count()):
+                    page.locator("#pill-bar > button").nth(idx).click()
+                    page.wait_for_timeout(150)
+                    labelled.append("MODEL PSI" in page.inner_text("body") or "MODEL NOMINAL" in page.inner_text("body"))
                 psi_button = page.locator("#pill-bar > button", has_text="PSI").first
                 psi_button.click()
                 page.wait_for_timeout(200)
+            else:
+                # The STORAGE I/O and OVERALL HOST verdicts can come from modelled PSI (R9).
+                for title in ("STORAGE I/O", "OVERALL HOST"):
+                    tile = page.locator("#verdict-tiles > div", has_text=title).first.inner_text()
+                    labelled.append("modelled" in tile)
             chips = page.locator(f'span[title="{source}"]').count()
-            counts[(source.split(":")[0], path)] = (chips, "PSI (MODEL)" in pill)
+            counts[(source.split(":")[0], path)] = (chips, "PSI (MODEL)" in pill, labelled)
             page.close()
     for path in ("/", "/slo"):
         modelled, measured = counts[("synthesized", path)], counts[("measured", path)]
         assert modelled[0] > 0, f"{path}: no MODELLED chip shown for synthesized PSI"
         assert measured[0] == 0, f"{path}: a MODELLED chip shown for measured PSI"
-        print(f"[modelled PSI {path}] {modelled[0]} MODELLED chips when synthesized, {measured[0]} when measured")
+        assert modelled[2] and any(modelled[2]), f"{path}: no modelled label on a PSI-driven verdict ({modelled[2]})"
+        assert not any(measured[2]), f"{path}: a modelled label shown for measured PSI ({measured[2]})"
+        if path == "/slo":
+            assert all(modelled[2]), f"/slo: STORAGE I/O and OVERALL HOST must both say modelled ({modelled[2]})"
+        print(f"[modelled PSI {path}] {modelled[0]} MODELLED chips when synthesized, {measured[0]} when measured; "
+              f"{sum(modelled[2])} of {len(modelled[2])} verdict views labelled when synthesized, 0 when measured")
     assert counts[("synthesized", "/")][1] and not counts[("measured", "/")][1], \
         f"pill PSI title: modelled={counts[('synthesized', '/')][1]}, measured={counts[('measured', '/')][1]}"
     print("[modelled PSI /] pill reads 'PSI (MODEL)' only when synthesized")
+
+
+def _open(browser, base_url: str, path: str, snap: dict, errors: list):
+    """Open ``path`` with every /api/stats request answered by ``snap``; page errors go to ``errors``."""
+    page = browser.new_page(viewport={"width": 2880, "height": 1620})
+    page.on("pageerror", lambda exc: errors.append(f"{path}: {exc}"))
+    page.route("**/api/stats*", _serve(json.dumps(snap)))
+    page.goto(f"{base_url}{path}", wait_until="networkidle")
+    page.wait_for_timeout(800)
+    return page
+
+
+def _sli_good(snap: dict, ids: tuple, good) -> None:
+    for s in snap["slo"]["slis"]:
+        if s["id"] in ids:
+            s["good"] = good
+
+
+def _slo_values_check(browser, base_url: str) -> None:
+    """Rendered values that the unit suite cannot see (R9, review finding 4 and findings 2-3).
+
+    Each case serves a crafted snapshot and reads what the page shows: the Tier 1 page badge's
+    14.4x rule, the Unknown Share badge, the coverage tile's held-minutes rule, the SLI table
+    under stale telemetry, App 1's lens-card "met" rule, and a null RTT rendered as n/a.
+    """
+    with urllib.request.urlopen(f"{base_url}/api/stats?window=60", timeout=30) as resp:
+        live = json.loads(resp.read())
+    errors: list = []
+    checked = 0
+
+    def fresh() -> dict:
+        return json.loads(json.dumps(live))
+
+    # Tier 1 page badge: bad from 14.4x, OK below, not judged without a rate.
+    for rate, expect in ((14.4, "TIER 1 PAGE (14.4x"), (14.3, "TIER 1 PAGE: OK (14.3x"), (None, "TIER 1 PAGE: NOT JUDGED")):
+        snap = fresh()
+        snap["slo"]["burn_fast_history"] = [None] * 5 + [rate]
+        page = _open(browser, base_url, "/slo", snap, errors)
+        text = page.inner_text("#panel-1c")
+        page.close()
+        assert expect in text, f"page badge at {rate}: expected {expect!r} in {text[:160]!r}"
+        checked += 1
+
+    # Unknown Share badge: the larger lens share of the whole window.
+    snap = fresh()
+    snap["slo"]["lens_a"]["unknown_pct"], snap["slo"]["lens_b"]["unknown_pct"] = 12.5, 40.0
+    page = _open(browser, base_url, "/slo", snap, errors)
+    badge = page.inner_text("#unknown-share-badge")
+    page.close()
+    assert badge.startswith("Unknown Share: 40.0%"), badge
+    checked += 1
+
+    # Coverage tile: judged on held minutes, so a young window alone is not WATCH.
+    for held, expect in ((0.0, "OK"), (5.0, "OK"), (10.0, "WATCH"), (None, "WATCH")):
+        snap = fresh()
+        _sli_good(snap, ("SLI-A2", "SLI-B1"), True)
+        for lens in ("lens_a", "lens_b"):
+            snap["slo"][lens]["unknown_pct"] = 99.9
+            snap["slo"][lens]["unknown_held_pct"] = held
+        page = _open(browser, base_url, "/slo", snap, errors)
+        tile = page.locator("#verdict-tiles > div", has_text="COVERAGE & FRESHNESS").first.inner_text()
+        page.close()
+        assert expect in tile and ("WATCH" not in tile if expect == "OK" else True), f"coverage tile, held {held}: {tile!r}"
+        checked += 1
+
+    # SLI table: stale telemetry judges nothing.
+    for stale, expect, never in ((True, "UNKNOWN", "GOOD SAMPLE"), (False, "GOOD SAMPLE", "UNKNOWN")):
+        snap = fresh()
+        _sli_good(snap, tuple(s["id"] for s in snap["slo"]["slis"]), True)
+        if stale:
+            snap["_simulated_stale"] = True
+        page = _open(browser, base_url, "/slo", snap, errors)
+        table = page.text_content("#sli-table-body") or ""  # the band may be collapsed
+        page.close()
+        assert expect in table and never not in table, f"SLI table, stale={stale}: {table[:200]!r}"
+        checked += 1
+
+    # App 1 lens card: met (green) only when judged, at or over objective, and the minute not bad.
+    for comp, minute, expect in ((99.5, True, "border-emerald-500/30"), (99.4, True, "border-rose-500/60"),
+                                 (99.9, False, "border-rose-500/60"), (None, True, "border-slate-600/50")):
+        snap = fresh()
+        lens = snap["slo"]["lens_a"]
+        lens.update({"compliance_pct": comp, "objective_pct": 99.5, "cur_minute_good": minute})
+        page = _open(browser, base_url, "/", snap, errors)
+        cls = page.locator(".glass-card", has_text=lens["name"]).first.get_attribute("class")
+        page.close()
+        assert expect in cls, f"lens card at {comp}% (minute good={minute}): {cls!r}"
+        checked += 1
+
+    # A null RTT (Linux /proc/net/tcp fallback) renders as n/a on both pages, never 0 ms or null.
+    snap = fresh()
+    snap["network"].update({"rtt_p50_ms": None, "rtt_p95_ms": None, "rtt_p99_ms": None})
+    snap["network"]["sockets"] = [{"pid": 1, "process": "probe", "owner_hidden": False, "unowned": False,
+                                   "local": "127.0.0.1:1", "remote": "127.0.0.1:2", "state": "ESTAB",
+                                   "rtt_ms": None, "sendq_kb": 0.0, "retrans": 0}]
+    page = _open(browser, base_url, "/slo", snap, errors)
+    tile = page.locator("#verdict-tiles > div", has_text="NETWORK & SOCKETS").first.inner_text()
+    body = page.inner_text("body")
+    page.close()
+    assert "RTT P50=n/a P99=n/a" in tile, tile
+    assert "nullms" not in body and "NaN" not in body, "a null RTT reached /slo as text"
+    page = _open(browser, base_url, "/", snap, errors)
+    page.locator("#pill-bar > button", has_text="NET").first.click()
+    page.wait_for_timeout(200)
+    body = page.inner_text("body")
+    page.close()
+    assert "RTT n/a" in body and "nullms" not in body, "App 1 socket row does not show RTT n/a"
+    checked += 2
+
+    assert not errors, f"page errors: {errors}"
+    print(f"[SLO values] {checked} rendered-value cases checked on / and /slo; 0 page errors")
 
 
 def main() -> None:
@@ -358,6 +487,7 @@ def main() -> None:
 
             _hostile_data_check(browser, base_url)
             _modelled_psi_check(browser, base_url)
+            _slo_values_check(browser, base_url)
             browser.close()
             print("[VALIDATION PASS] All Grafana CI lint & Playwright 4K landscape assertions passed with 0 errors!")
     finally:

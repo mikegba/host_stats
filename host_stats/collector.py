@@ -33,6 +33,8 @@ LENS_OBJECTIVE_PCT = 99.5  # both lenses' good-minute objective
 # Collector CPU share (SLI-A3) is averaged over a window of at least this many seconds, and
 # never reaches back further than the maximum, so request frequency cannot distort it.
 SELF_CPU_MIN_WINDOW_S = 10.0
+BURN_FAST_MIN = 60  # the 1 h burn window (minutes)
+BURN_SLOW_MIN = 360  # the 6 h burn window (minutes)
 SELF_CPU_MAX_WINDOW_S = 60.0
 
 
@@ -597,6 +599,8 @@ class HostTelemetryCollector:
         # (before start-up) has no measurement either, so it counts as unknown.
         unknown_a = unknown_share_pct(judged_a)
         unknown_b = unknown_share_pct(judged_b)
+        unknown_held_a = held_unknown_share_pct(judged_a)
+        unknown_held_b = held_unknown_share_pct(judged_b)
         # Error budget over the in-memory window's capacity (SLO_WINDOW_MIN minutes), not a
         # 28-day window it does not have: (1 - objective) x 1440 = 7.2 min, whatever is held.
         budget_total = round((100.0 - LENS_OBJECTIVE_PCT) / 100.0 * SLO_WINDOW_MIN, 2)
@@ -609,8 +613,9 @@ class HostTelemetryCollector:
         self.slo_budget_b_history.append(float(budget_b_left))
         # Burn rates (Lens A): bad fraction of the judged minutes in the last 1h / 6h, divided by
         # the error-budget fraction (0.5% at 99.5%). None until a minute in the window is judged.
-        self.slo_burn_fast_history.append(burn_rate(judged_a[-60:], objective_pct=LENS_OBJECTIVE_PCT))
-        self.slo_burn_slow_history.append(burn_rate(judged_a[-360:], objective_pct=LENS_OBJECTIVE_PCT))
+        burn_fast, burn_slow = burn_rates(judged_a, objective_pct=LENS_OBJECTIVE_PCT)
+        self.slo_burn_fast_history.append(burn_fast)
+        self.slo_burn_slow_history.append(burn_slow)
 
         result["slo"] = {
             "window_desc": (
@@ -630,6 +635,7 @@ class HostTelemetryCollector:
                 "budget_left_min": budget_a_left,
                 "bad_minutes": bad_a,
                 "unknown_pct": unknown_a,
+                "unknown_held_pct": unknown_held_a,
                 "cur_minute_good": self._cur_min_a_good,
                 "minute_bars": judged_a[-30:],
                 "compliance_history": sw(self.slo_comp_a_history, w_sec, rollup="min"),
@@ -645,6 +651,7 @@ class HostTelemetryCollector:
                 "budget_left_min": budget_b_left,
                 "bad_minutes": bad_b,
                 "unknown_pct": unknown_b,
+                "unknown_held_pct": unknown_held_b,
                 "cur_minute_good": self._cur_min_b_good,
                 "minute_bars": judged_b[-30:],
                 "compliance_history": sw(self.slo_comp_b_history, w_sec, rollup="min"),
@@ -690,6 +697,19 @@ def unknown_share_pct(minutes: List[Optional[int]]) -> float:
     return round(100.0 * unknown / SLO_WINDOW_MIN, 2)
 
 
+def held_unknown_share_pct(minutes: List[Optional[int]]) -> Optional[float]:
+    """Percentage of the minutes held (the last SLO_WINDOW_MIN at most) that are unknown.
+
+    Unlike :func:`unknown_share_pct`, minutes before this process started do not count, so it
+    says how well the collector is judging now, not how old the window is. None when no minute
+    is held. Minutes skipped while nothing sampled are held as unknown and do count.
+    """
+    held = minutes[-SLO_WINDOW_MIN:]
+    if not held:
+        return None
+    return round(100.0 * held.count(None) / len(held), 2)
+
+
 def _minute_value(state: Optional[bool]) -> Optional[int]:
     """A minute state as recorded in history: 1 good, 0 bad, None unknown."""
     return None if state is None else (1 if state else 0)
@@ -724,6 +744,17 @@ def burn_rate(minutes: "List[Optional[int]]", objective_pct: float) -> Optional[
         return None
     bad_fraction = judged.count(0) / len(judged)
     return round(bad_fraction / ((100.0 - objective_pct) / 100.0), 3)
+
+
+def burn_rates(minutes: "List[Optional[int]]", objective_pct: float) -> "Tuple[Optional[float], Optional[float]]":
+    """The fast (last :data:`BURN_FAST_MIN` minutes) and slow (last :data:`BURN_SLOW_MIN`) burn rates.
+
+    ``minutes`` are oldest first, the current minute last; each window is scored by :func:`burn_rate`.
+    """
+    return (
+        burn_rate(minutes[-BURN_FAST_MIN:], objective_pct=objective_pct),
+        burn_rate(minutes[-BURN_SLOW_MIN:], objective_pct=objective_pct),
+    )
 
 
 def create_collector(history_len: int = 3600) -> HostTelemetryCollector:

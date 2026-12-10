@@ -393,8 +393,10 @@ class HostStatsDesktopApp:
 
         # Top PSI-aware header strip
         c.create_rectangle(0, 0, self.POP_W, 38, fill=th["bg"], outline="")
-        c.create_rectangle(self.POP_W - 118, 9, self.POP_W - 14, 29, fill=BG_PANEL, outline=th["border"])
-        c.create_text(self.POP_W - 66, 19, text=th["label"], fill=th["fg"], font=("Consolas", 7, "bold"))
+        # The box grows with the label ("MODEL PSI CONTENTION" where PSI is modelled).
+        badge_w = max(104, 6 * len(th["label"]) + 12)
+        c.create_rectangle(self.POP_W - 14 - badge_w, 9, self.POP_W - 14, 29, fill=BG_PANEL, outline=th["border"])
+        c.create_text(self.POP_W - 14 - badge_w // 2, 19, text=th["label"], fill=th["fg"], font=("Consolas", 7, "bold"))
 
         if mod == "cpu":
             cpu = d["cpu"]
