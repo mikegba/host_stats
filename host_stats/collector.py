@@ -11,19 +11,22 @@ import ctypes
 from ctypes import wintypes
 import math
 import os
+import platform
 import socket
 import struct
+import sys
 import time
 import urllib.request
 import json
 from collections import deque
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
+from .pcp_bridge import PmproxyBridge
 from .pcp_catalog import (
-    PCP_METRIC_CATALOG,
     compute_psi_impact_themes,
     evaluate_pmie_rules,
     evaluate_sli_sample,
+    metric_catalog_for,
 )
 
 # ---------------------------------------------------------------------------
@@ -190,19 +193,26 @@ TCP_STATES = {
 
 
 class HostTelemetryCollector:
-    """Real-time Windows NT + optional PCP pmproxy collector with multi-window (30s..1h) history rings."""
+    """Real-time Windows NT + optional PCP pmproxy collector with multi-window (30s..1h) history rings.
+
+    This class is also the shared base for other OS backends: it owns the history rings,
+    rollups, pmie/SLI evaluation and the good-minute SLO engine, while the ``_init_platform``
+    and ``_query_*`` / ``_update_psi_and_load`` methods are the per-OS seam (see
+    ``linux_collector.LinuxHostTelemetryCollector``). Use :func:`create_collector` to get
+    the backend for the running OS.
+    """
+
+    #: Amplitude of the synthetic wave used to pre-seed history at start-up. Backends
+    #: that prefer a flat (first-sample) baseline set this to 0.0.
+    _SEED_WAVE_AMPLITUDE = 1.0
 
     def __init__(self, history_len: int = 3600) -> None:
         self.history_len = max(60, history_len)
         self.ncpu = os.cpu_count() or 1
-        self.ntdll = ctypes.WinDLL("ntdll")
-        self.kernel32 = ctypes.WinDLL("kernel32")
-        self.psapi = ctypes.WinDLL("psapi")
-        self.iphlpapi = ctypes.WinDLL("iphlpapi")
-        try:
-            self.powrprof = ctypes.WinDLL("powrprof")
-        except OSError:
-            self.powrprof = None
+        self._init_platform()
+        # Enrichment from a pmproxy verified to describe this host (polls on its own thread;
+        # HOST_STATS_PMPROXY=off disables it). See pcp_bridge.py for the boundary policy.
+        self.pcp_bridge = PmproxyBridge().start()
 
         self._prev_cpu: Optional[List[Tuple[int, int, int, int, int]]] = None
         self._prev_net_time: float = 0.0
@@ -306,6 +316,37 @@ class HostTelemetryCollector:
         initial = self.sample()
         self._seed_history_from_initial(initial)
 
+    def _init_platform(self) -> None:
+        """Bind the Win32/NT DLLs used by the native query methods."""
+        self.ntdll = ctypes.WinDLL("ntdll")
+        self.kernel32 = ctypes.WinDLL("kernel32")
+        self.psapi = ctypes.WinDLL("psapi")
+        self.iphlpapi = ctypes.WinDLL("iphlpapi")
+        try:
+            self.powrprof = ctypes.WinDLL("powrprof")
+        except OSError:
+            self.powrprof = None
+
+    def platform_info(self) -> Dict:
+        """Describe the OS backend and the provenance of values that are not direct measurements."""
+        return {
+            "os": "windows",
+            "kernel": platform.version(),
+            "history_prefill": "synthetic wave around first sample (not measured history)",
+            "provenance": {
+                "psi": "synthesized: Windows has no PSI; modelled from CPU/memory/disk utilisation",
+                "psi.irq.full": "synthesized: hottest-core DPC+ISR share",
+                "cpu.load": "synthesized: EWMA of busy cores (Windows has no load average)",
+                "disk.read_await_ms": "synthesized: modelled from aggregate process I/O throughput",
+                "disk.read_p50_ms": "synthesized: modelled from per-process average transfer size",
+                "disk.read_p99_ms": "synthesized: modelled from per-process average transfer size",
+                "disk.active_pct": "synthesized: modelled from throughput",
+                "network.rtt": "synthesized: placeholder derived from PID/port (ESTATS not queried)",
+                "network.sendq": "synthesized: placeholder derived from PID/port",
+                "network.retrans_pct": "synthesized: placeholder",
+            },
+        }
+
     def _seed_history_from_initial(self, snap: Dict) -> None:
         """Seed history buffers with the live host's baseline so 5m/15m/30m/1h windows render full trajectories immediately."""
         n = self.history_len
@@ -320,7 +361,7 @@ class HostTelemetryCollector:
         tw = float(net["state_counts"].get("TIME-WAIT", 5))
 
         for i in range(n):
-            wave = math.sin(i * 0.09) * 1.4 + math.cos(i * 0.03) * 0.8
+            wave = (math.sin(i * 0.09) * 1.4 + math.cos(i * 0.03) * 0.8) * self._SEED_WAVE_AMPLITUDE
             self.cpu_history[i] = round(max(1.0, min(100.0, c["total_pct"] + wave * 2.2)), 1)
             self.cpu_p50_history[i] = round(max(1.0, min(100.0, c["core_p50_pct"] + wave * 1.8)), 1)
             self.cpu_p99_history[i] = round(max(2.0, min(100.0, c["core_p99_pct"] + abs(wave) * 3.1)), 1)
@@ -1013,6 +1054,8 @@ class HostTelemetryCollector:
                 "top_mem": proc_info["top_mem"],
             },
         }
+        result["platform"] = self.platform_info()
+        result["pcp"] = self.pcp_bridge.snapshot()
         result["pmie_rules"] = evaluate_pmie_rules(result)
         fired_crit = sum(1 for r in result["pmie_rules"] if r["fired"] and r["severity"] == "CRIT")
         fired_warn = sum(1 for r in result["pmie_rules"] if r["fired"] and r["severity"] != "CRIT")
@@ -1023,8 +1066,9 @@ class HostTelemetryCollector:
         result["events_crit_history"] = sw(self.events_crit_history, w_sec)
         result["events_warn_history"] = sw(self.events_warn_history, w_sec)
         result["psi_themes"] = compute_psi_impact_themes(result)
-        result["pcp_catalog"] = PCP_METRIC_CATALOG
-        result["catalog"] = PCP_METRIC_CATALOG
+        catalog = metric_catalog_for(result["platform"]["os"], result["memory"].get("overcommit_mode", 0))
+        result["pcp_catalog"] = catalog
+        result["catalog"] = catalog
 
         # Evaluate per-sample SLIs and update entire-minute Good/Bad state
         slis = evaluate_sli_sample(result)
@@ -1095,3 +1139,18 @@ class HostTelemetryCollector:
             "slis": slis,
         }
         return result
+
+
+def create_collector(history_len: int = 3600) -> HostTelemetryCollector:
+    """Return the telemetry collector for the running OS.
+
+    Raises RuntimeError on an OS with no backend rather than starting a collector that
+    would report nothing (fail fast at the platform boundary).
+    """
+    if sys.platform == "win32":
+        return HostTelemetryCollector(history_len=history_len)
+    if sys.platform.startswith("linux"):
+        from .linux_collector import LinuxHostTelemetryCollector
+
+        return LinuxHostTelemetryCollector(history_len=history_len)
+    raise RuntimeError(f"host_stats has no telemetry backend for platform {sys.platform!r} (supported: win32, linux)")

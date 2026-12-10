@@ -131,7 +131,7 @@
             <span class="text-xs font-bold uppercase tracking-wider text-slate-400">
               PCP Metric Help Inspector (Mouseover)
             </span>
-            <span id="tt-pmid" class="text-xs font-mono px-2 py-0.5 rounded bg-purple-500/15 text-purple-300 border border-purple-500/30">
+            <span id="tt-pmid" data-linux-text="derived (/proc/stat)" class="text-xs font-mono px-2 py-0.5 rounded bg-purple-500/15 text-purple-300 border border-purple-500/30">
               90.6.0 (WINDOWS:6:0)
             </span>
           </div>
@@ -149,14 +149,15 @@
           <p id="tt-help" class="text-[11px] text-slate-400 leading-snug"></p>
         </div>
 
-        <!-- Live windows.pmie Alert Time Series + Active Rule Evaluator -->
+        <!-- Live host_stats Rule Alert Time Series + Active Rule Evaluator + real PCP pmie status -->
         <div class="glass-card border rounded-xl p-3 space-y-2 shadow-xl">
           <div class="flex items-center justify-between border-b border-slate-800 pb-1.5">
             <span class="text-xs font-bold uppercase tracking-wider text-slate-400">
-              Live <code class="font-mono text-sky-400">windows.pmie</code> Alert Timeline &amp; Rules
+              Live <code class="font-mono text-sky-400">host_stats</code> Rule Alerts &amp; Timeline
             </span>
             <span id="pmie-summary-badge" class="text-xs font-mono font-bold px-2 py-0.5 rounded"></span>
           </div>
+          <div id="pcp-pmie-status" class="text-[11px] font-mono text-slate-400"></div>
           <div id="pmie-chart-box"></div>
           <div id="pmie-list" class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-48 overflow-y-auto pr-1"></div>
         </div>
@@ -174,6 +175,44 @@
     let pollTimerId = null;
     let liveData = null;
     let catalog = {};
+    let PLATFORM_OS = "windows";
+    let staticOsTextApplied = false;
+
+    // Per-OS wording. The first argument is the original Windows literal and is what
+    // Windows (or any snapshot without a platform block) renders, unchanged.
+    function osText(windowsText, linuxText) {
+      return PLATFORM_OS === "linux" ? linuxText : windowsText;
+    }
+
+    // Linux name for the memory pressure series: Committed_AS/CommitLimit is only an
+    // enforced limit under strict overcommit (mode 2); otherwise it is RAM+swap backing.
+    // Mirrors host_stats.pcp_bridge.describe(): real PCP pmie status from the pmproxy bridge,
+    // or the bridge status and its reason, so a missing pmie line never reads as "pmie is fine".
+    function describePcp(pcp) {
+      if (!pcp || pcp.status === "disabled") return "PCP pmproxy bridge: off (HOST_STATS_PMPROXY=off)";
+      if (pcp.status !== "connected") return `PCP pmproxy: ${pcp.status} — ${pcp.error || "no detail"}`;
+      const pmie = pcp.pmie || [];
+      const rules = pmie.reduce((n, p) => n + (p.rules || 0), 0);
+      const rates = pmie.map(p => p.true_per_s).filter(v => v !== null && v !== undefined);
+      const fired = rates.length ? `${rates.reduce((a, b) => a + b, 0).toFixed(2)} true/s` : "rates after 2nd poll";
+      const failed = pcp.agents_failed || [];
+      const total = pcp.agents_total || 0;
+      const agents = `PMDAs ${total - failed.length}/${total} OK` + (failed.length ? ` (down: ${failed.join(", ")})` : "");
+      if (!pmie.length) return `PCP pmie: not running • ${agents}`;
+      return `PCP pmie: ${pmie.length} process${pmie.length !== 1 ? "es" : ""} • ${rules} rules • ${fired} • ${agents}`;
+    }
+
+    function memPressureName(m) {
+      return m.overcommit_mode === 2 ? "Commit (strict)" : "Backing Pressure";
+    }
+
+    // Static markup: elements carrying data-linux-text swap their text once on Linux.
+    function applyStaticOsText() {
+      if (staticOsTextApplied || PLATFORM_OS !== "linux") return;
+      document.title = "host_stats — PCP Linux Live Telemetry, PSI & Per-Socket Monitor";
+      document.querySelectorAll("[data-linux-text]").forEach(el => { el.textContent = el.dataset.linuxText; });
+      staticOsTextApplied = true;
+    }
 
     (function initApp1UrlParams() {
       const params = new URLSearchParams(window.location.search);
@@ -267,7 +306,7 @@
             c.slo.lens_a.budget_left_min = 195;
             c.slo.lens_a.bad_minutes = 6;
             c.slo.lens_a.compliance_history = c.slo.lens_a.compliance_history.map((v, i) => i >= tailStart ? 96.72 : v);
-            c.slo.slis.forEach(s => { if (s.id === "SLI-A5") { s.good = false; s.detail = "Commit 95.2% (>=92%), Mem Full PSI 24.6% (>10%)"; } });
+            c.slo.slis.forEach(s => { if (s.id === "SLI-A5") { s.good = false; s.detail = osText("Commit 95.2% (>=92%), Mem Full PSI 24.6% (>10%)", "Backing 95.2% (>=92%), Mem Full PSI 24.6% (>10%)"); } });
           }
           return c;
         }
@@ -360,7 +399,7 @@
     function showTooltip(metricKey) {
       const m = catalog[metricKey];
       if (!m) return;
-      document.getElementById("tt-name").textContent = metricKey;
+      document.getElementById("tt-name").textContent = m.display_name || metricKey;
       document.getElementById("tt-pmid").textContent = m.pmid || "";
       document.getElementById("tt-type").textContent = m.type || "";
       document.getElementById("tt-sem").textContent = m.sem || "";
@@ -492,6 +531,8 @@
     function renderDashboard(d) {
       if (!d) return;
       catalog = d.pcp_catalog || catalog;
+      PLATFORM_OS = (d.platform && d.platform.os) || "windows";
+      applyStaticOsText();
 
       document.getElementById("host-title").textContent = `host_stats — ${d.hostname} (${d.ncpu} Logical Cores)`;
       document.getElementById("host-clock").textContent = `Updated ${d.timestamp} (${d.utc_timestamp || ''})`;
@@ -500,7 +541,7 @@
         ["live", "LIVE (Native + PCP)"],
         ["io_stall", "Sim: I/O Stall (PSI-03)"],
         ["mem_thrash", "Sim: Mem Thrash (PSI-02)"],
-        ["dpc_storm", "Sim: DPC Storm (PSI-04)"]
+        ["dpc_storm", osText("Sim: DPC Storm (PSI-04)", "Sim: IRQ/Softirq Storm (PSI-04)")]
       ];
       srcs.forEach(([k, label]) => {
         const b = document.getElementById(`src-${k}`);
@@ -543,7 +584,7 @@
           metric: "mem.util.used",
           th: themeClasses(themes.memory),
           val: `${d.memory.used_pct.toFixed(0)}%`,
-          right: `<div class="text-xs font-mono text-slate-400">C:${d.memory.commit_pct.toFixed(0)}%</div>`
+          right: `<div class="text-xs font-mono text-slate-400">${osText("C:", "BK:")}${d.memory.commit_pct.toFixed(0)}%</div>`
         },
         {
           id: "disk",
@@ -571,7 +612,7 @@
         },
         {
           id: "pmie",
-          title: "PMIE",
+          title: "RULES",
           metric: "kernel.all.pressure.memory.full.avg",
           th: themeClasses(
             firedRules.some(r => r.severity === "CRIT")
@@ -649,7 +690,8 @@
         `;
       }).join("");
 
-      // Right Column: PMIE Alert Time Series + Rule List
+      // Right Column: host_stats Rule Alert Time Series + Rule List + real PCP pmie status
+      document.getElementById("pcp-pmie-status").textContent = describePcp(d.pcp);
       const badge = document.getElementById("pmie-summary-badge");
       if (firedRules.length === 0) {
         badge.textContent = "0 ALERTS (HEALTHY)";
@@ -696,8 +738,8 @@
         pop.innerHTML = `
           <div class="px-4 py-2.5 border-b border-slate-800 flex items-center justify-between ${th.pill}">
             <div>
-              <div class="text-sm font-bold">CPU &amp; NT Kernel Scheduler — P50 &amp; P99 Core Percentiles (3-Across Widescreen View)</div>
-              <div class="text-xs font-mono text-slate-400">kernel.percpu.cpu.* • Timer: ${c.timer_ms} ms • P99 &gt;&gt; P50 reveals single-thread pinning</div>
+              <div class="text-sm font-bold">${osText("CPU &amp; NT Kernel Scheduler", "CPU &amp; Linux Scheduler")} — P50 &amp; P99 Core Percentiles (3-Across Widescreen View)</div>
+              <div class="text-xs font-mono text-slate-400">kernel.percpu.cpu.* • ${osText(`Timer: ${c.timer_ms} ms`, `Clocksource: ${c.clocksource} • Steal: ${c.steal_pct}% • iowait: ${c.iowait_pct}%`)} • P99 &gt;&gt; P50 reveals single-thread pinning</div>
             </div>
             <span class="px-2.5 py-1 rounded-lg text-xs font-mono font-bold border ${th.badge}">${rawTh.label}</span>
           </div>
@@ -716,7 +758,7 @@
                 })}
               </div>
               <div onmouseenter="showTooltip('kernel.all.cpu.dpc')" class="cursor-pointer">
-                <div class="font-bold text-slate-200 mb-1">2. Per-Core DPC + ISR: P50 &amp; P99 (%)</div>
+                <div class="font-bold text-slate-200 mb-1">2. Per-Core ${osText("DPC + ISR", "softirq + hardirq")}: P50 &amp; P99 (%)</div>
                 ${svgMultiTimeSeries({
                   seriesList: [
                     { name: "P50 (Med)", data: c.dpc_p50_history || c.dpc_history, color: "#38bdf8", fillOpacity: 0.08 },
@@ -759,19 +801,19 @@
         pop.innerHTML = `
           <div class="px-4 py-2.5 border-b border-slate-800 flex items-center justify-between ${th.pill}">
             <div>
-              <div class="text-sm font-bold">Memory, Commit Charge &amp; Kernel Pools Time Series (3-Across Widescreen View)</div>
-              <div class="text-xs font-mono text-slate-400">mem.util.used • ${m.used_gb} / ${m.total_gb} GB • Handles: ${m.handles.toLocaleString()}</div>
+              <div class="text-sm font-bold">${osText("Memory, Commit Charge &amp; Kernel Pools", `Memory, ${memPressureName(m)} &amp; Kernel Slab`)} Time Series (3-Across Widescreen View)</div>
+              <div class="text-xs font-mono text-slate-400">mem.util.used • ${m.used_gb} / ${m.total_gb} GB • ${osText("Handles", "Open files")}: ${m.handles.toLocaleString()}</div>
             </div>
             <span class="px-2.5 py-1 rounded-lg text-xs font-mono font-bold border ${th.badge}">${rawTh.label}</span>
           </div>
           <div class="p-3.5 space-y-3 text-xs">
             <div class="grid grid-cols-1 lg:grid-cols-3 gap-3">
               <div onmouseenter="showTooltip('mem.util.commit_pct')" class="cursor-pointer">
-                <div class="font-bold text-slate-200 mb-1">1. RAM Used % &amp; Commit Charge %</div>
+                <div class="font-bold text-slate-200 mb-1">1. RAM Used % &amp; ${osText("Commit Charge", memPressureName(m))} %</div>
                 ${svgMultiTimeSeries({
                   seriesList: [
                     { name: "RAM %", data: m.history, color: "#34d399", fillOpacity: 0.1 },
-                    { name: "Commit %", data: m.commit_history, color: "#a78bfa", fillOpacity: 0.12 }
+                    { name: osText("Commit %", m.overcommit_mode === 2 ? "Commit %" : "Backing %"), data: m.commit_history, color: "#a78bfa", fillOpacity: 0.12 }
                   ],
                   yMin: 0,
                   yMax: 100,
@@ -779,7 +821,7 @@
                 })}
               </div>
               <div onmouseenter="showTooltip('mem.util.available')" class="cursor-pointer">
-                <div class="font-bold text-slate-200 mb-1">2. Available RAM &amp; Standby Cache (GB)</div>
+                <div class="font-bold text-slate-200 mb-1">2. Available RAM &amp; ${osText("Standby Cache", "Page Cache")} (GB)</div>
                 ${svgMultiTimeSeries({
                   seriesList: [
                     { name: "Avail GB", data: m.avail_gb_history, color: "#34d399", fillOpacity: 0.12 },
@@ -792,11 +834,11 @@
                 })}
               </div>
               <div onmouseenter="showTooltip('mem.pool.nonpaged_bytes')" class="cursor-pointer">
-                <div class="font-bold text-slate-200 mb-1">3. Kernel Nonpaged &amp; Paged Pool (MB)</div>
+                <div class="font-bold text-slate-200 mb-1">3. ${osText("Kernel Nonpaged &amp; Paged Pool", "Kernel Slab: Unreclaimable &amp; Reclaimable")} (MB)</div>
                 ${svgMultiTimeSeries({
                   seriesList: [
-                    { name: "Nonpaged", data: m.nonpaged_mb_history, color: "#fbbf24", fillOpacity: 0.12 },
-                    { name: "Paged", data: m.paged_mb_history, color: "#a78bfa", fillOpacity: 0.06 }
+                    { name: osText("Nonpaged", "Unreclaimable"), data: m.nonpaged_mb_history, color: "#fbbf24", fillOpacity: 0.12 },
+                    { name: osText("Paged", "Reclaimable"), data: m.paged_mb_history, color: "#a78bfa", fillOpacity: 0.06 }
                   ],
                   yMin: 0,
                   yMax: Math.max(2048, m.nonpaged_mb * 1.4),

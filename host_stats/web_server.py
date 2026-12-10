@@ -15,9 +15,9 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
-from .collector import HostTelemetryCollector
+from .collector import create_collector
 
-_COLLECTOR = HostTelemetryCollector(history_len=3600)
+_COLLECTOR = create_collector(history_len=3600)
 _COLLECTOR_LOCK = threading.Lock()
 _UI_DIR = Path(__file__).resolve().parent / "ui"
 _UI_PILL_PATH = _UI_DIR / "index.html"
