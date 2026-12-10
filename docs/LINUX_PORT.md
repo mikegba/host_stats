@@ -5,7 +5,7 @@ returns the backend for the running OS:
 
 | OS | Backend | Source of truth |
 | :--- | :--- | :--- |
-| Windows 10/11 | `collector.HostTelemetryCollector` | NT/Win32 APIs via `ctypes` |
+| Windows 10/11 | `windows_collector.WindowsHostTelemetryCollector` | NT/Win32 APIs via `ctypes` |
 | Linux | `linux_collector.LinuxHostTelemetryCollector` | `/proc`, `/sys`, `NETLINK_SOCK_DIAG` |
 
 Both emit the **same snapshot schema** (`/api/stats`), so the pmie rules, SLI/SLO engine,
@@ -201,7 +201,7 @@ that cannot see what it was written to watch.
 | Item | Reason deferred | Follow-up |
 | :--- | :--- | :--- |
 | ~~History is pre-seeded at start-up (Windows: synthetic wave, Linux: flat first sample; 60 pre-seeded good SLO minutes; hard-coded burn rates)~~ Resolved (P3): history rings start as None and rollups keep all-gap buckets as None; the web apps and the pill draw gaps as breaks, never zeros. SLO minutes start empty; minutes with no sample are unknown (excluded from compliance, reported as `unknown_pct` and per-SLI `unknown_minutes`); burn rates are the bad fraction of judged minutes over 1h/6h divided by the 0.5% budget fraction | — | Closed |
-| Windows backend not split into its own module | Kept the Windows diff minimal because Windows cannot be exercised locally | Do it once the `windows-latest` CI job is green on the seam |
+| ~~Windows backend not split into its own module~~ Resolved (P4): `collector.py` is the OS-independent engine (its per-OS seam fails fast with NotImplementedError); the NT/Win32 code lives in `windows_collector.py`, moved verbatim (every moved method byte-identical, checked against the previous revision); the utilisation-based PSI model is the shared `_synthesized_psi_and_load`, used by Windows and by Linux kernels without PSI | — | Closed |
 | Windows signals marked `synthesized` in provenance (PSI, disk latency, socket RTT/send-Q/retrans) | Pre-existing; outside this slice | Real sources: ETW/PDH disk latency, `GetPerTcpConnectionEStats` |
 | Disk P50/P99 are temporal, not per-I/O | Per-I/O latency distributions need eBPF (biolatency) | Optional eBPF/PCP `bpf` PMDA source |
 | ~~Hard-coded SLIs A2/A3 and per-SLI `compliance_pct` 100/95~~ Resolved (P1): A2/A3 are measured from the collector's own `collector` block (collection time, host CPU share, RSS), missing measurements are not good, and each SLI's compliance comes from its own minute history. A1 stays good per sample by construction and says so; minutes with no sample at all are counted as unknown minutes (P3) | — | Closed |

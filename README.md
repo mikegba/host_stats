@@ -30,7 +30,7 @@ Windows 11 lacks a native equivalent to macOS menu-bar micro-widgets because cla
 
 ## Dual-Engine Telemetry Backend
 
-`host_stats` uses a hybrid collector (`host_stats/collector.py`):
+`host_stats` uses a hybrid collector: an OS-independent engine (`host_stats/collector.py`) with per-OS backends (`host_stats/windows_collector.py`, `host_stats/linux_collector.py`):
 - **Standalone Native Win32/NT Engine (Zero Dependencies):** Calls `NtQuerySystemInformation` (`SystemProcessorPerformanceInformation`, `SystemPerformanceInformation`), `NtQueryTimerResolution`, `GlobalMemoryStatusEx`, `GetPerformanceInfo`, `CallNtPowerInformation`, `GetDiskFreeSpaceExW`, `GetIfTable2`, and `GetExtendedTcpTable` directly via `ctypes`. Works out-of-the-box with zero external services required.
 - **PCP `pmproxy` Bridge (Enrichment):** when a `pmproxy` (default `http://127.0.0.1:44322`; set `HOST_STATS_PMPROXY` to change it, or `off`) is reachable, *and* its `machineid`/`hostname` labels show it describes this host, `host_stats` adds a `pcp` block to every snapshot: PMDA health (`pmcd.agent.status`), real `pmie` activity per pmie process (rules and evaluations per second), and whether pmdasockets is installed. Both apps and the pill show it beside `host_stats`' own pmie-style rules. A pmproxy for another host (for example the Windows side of WSL mirrored networking) is reported as `foreign` and ignored. The bridge polls on its own thread and never delays sampling.
 
@@ -61,7 +61,7 @@ a live pmproxy. The PMDAs they need and the Prometheus scrape config are covered
 
 ## Quick Start — Two Companion Apps in One Repository
 
-`host_stats` provides **two complementary operational UIs** sharing a single unified Windows + PCP telemetry collector (`host_stats/collector.py`), canonical PCP metric catalog (`host_stats/pcp_catalog.py`), and Good-Minute SLI/SLO engine:
+`host_stats` provides **two complementary operational UIs** sharing a single telemetry engine (`host_stats/collector.py`, with Windows and Linux backends), canonical PCP metric catalog (`host_stats/pcp_catalog.py`), and Good-Minute SLI/SLO engine:
 
 | Companion App | Target Persona & Use Case | Web Route | Standalone CLI Launcher |
 | :--- | :--- | :--- | :--- |

@@ -956,7 +956,7 @@ class LinuxHostTelemetryCollector(HostTelemetryCollector):
 
     def _update_psi_and_load(self, cpu: Dict, mem: Dict, disk: Dict) -> Dict[str, float]:
         if not self._has_kernel_psi:
-            samples = super()._update_psi_and_load(cpu, mem, disk)
+            samples = self._synthesized_psi_and_load(cpu, mem, disk)
             self._apply_loadavg()
             return samples
 
