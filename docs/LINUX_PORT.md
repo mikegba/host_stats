@@ -131,12 +131,10 @@ Linux files.
 **How it was checked.** All 81 dashboard queries were evaluated against a throwaway Prometheus
 (v3.13.2) scraping this host's pmproxy (PCP 7.1.1, Linux 6.6) with the generated scrape config and
 rules. All were also rendered in Grafana 13.1.3.
-- 63 queries returned live data. None failed to parse or execute.
+- 65 queries returned live data. None failed to parse or execute.
 - 13 were empty only because pmdasockets and pmdasystemd are not installed and pmdaproc does not
   serve anonymous clients.
 - One (5C open files) is empty by design: `fs.file-max` is unbounded here.
-- The two 28-day compliance series (panel 1A) appear after the rolling group's first 5-minute run.
-  Their expression was evaluated directly.
 - The two `label_values` variable queries are Grafana functions, not PromQL.
 - Grafana reported no panel errors.
 - Every SLI and SLO produced exactly one series per host, with good + bad + unknown = 1. The live
@@ -156,6 +154,9 @@ rules. All were also rendered in Grafana 13.1.3.
   - one name unknown to the running PMDAs makes pmproxy reject the whole request with HTTP 400. A
     missing optional PMDA therefore fails only its own job, never `pcp-pmproxy`, the job SLI-A1
     watches.
+  - Configure only the optional jobs whose PMDAs are installed. With the sockets and systemd jobs
+    failing every 15 s, the core job was up only 94.7% of a 10-minute window (observed; the cause,
+    probably concurrent failing requests in pmproxy, is not proven).
 - **`host` label:** set it as a target label, so it also lands on `up`. pmproxy itself labels hosts
   `hostname` and instances `instname`. Prometheus reserves `instance` for the scrape target.
 
