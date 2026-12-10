@@ -8,6 +8,7 @@ bottom need a Linux kernel and are skipped elsewhere.
 
 from __future__ import annotations
 
+import re
 import socket
 import struct
 import sys
@@ -19,7 +20,14 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
 from host_stats import collector as collector_mod  # noqa: E402
-from host_stats.pcp_catalog import evaluate_pmie_rules, evaluate_sli_sample  # noqa: E402
+from host_stats.pcp_catalog import (  # noqa: E402
+    LINUX_CATALOG_EXCLUDED,
+    LINUX_CATALOG_OVERRIDES,
+    PCP_METRIC_CATALOG,
+    evaluate_pmie_rules,
+    evaluate_sli_sample,
+    metric_catalog_for,
+)
 
 IS_LINUX = sys.platform.startswith("linux")
 if IS_LINUX:
@@ -99,6 +107,58 @@ class PlatformRulesTest(unittest.TestCase):
             snap["cpu"]["clocksource"] = clk
             rule = next(r for r in evaluate_pmie_rules(snap) if r["id"] == "LNX-CLOCKSRC")
             self.assertIs(rule["fired"], fired, clk)
+
+
+#: Windows-only vocabulary that a Linux operator must never be shown (mirrors the UI
+#: vocabulary check in tests/validate_dashboards.py).
+WINDOWS_ONLY_TERMS = re.compile(
+    r"Windows|WINDOWS|windows\.pmie|\bNT\b|Win32|\bDPC\b|\bISR\b|Commit Charge|Nonpaged|"
+    r"Paged Pool|Standby|Executive|250k|NTFS|commit_pct"
+)
+
+
+class LinuxCatalogTest(unittest.TestCase):
+    def test_windows_catalog_is_returned_unchanged(self) -> None:
+        self.assertIs(metric_catalog_for("windows"), PCP_METRIC_CATALOG)
+
+    def test_linux_catalog_has_no_windows_vocabulary(self) -> None:
+        catalog = metric_catalog_for("linux")
+        self.assertGreater(len(catalog), 0)
+        leaks = {
+            f"{key}.{field}": WINDOWS_ONLY_TERMS.findall(value)
+            for key, entry in catalog.items()
+            for field, value in entry.items()
+            if WINDOWS_ONLY_TERMS.search(value)
+        }
+        self.assertEqual(leaks, {})
+
+    def test_memory_pressure_metric_is_named_for_the_overcommit_mode(self) -> None:
+        self.assertEqual(metric_catalog_for("linux", 0)["mem.util.commit_pct"]["display_name"], "mem.util.backing_pct")
+        strict = metric_catalog_for("linux", 2)["mem.util.commit_pct"]["display_name"]
+        self.assertEqual(strict, "mem.util.committed_AS / commitLimit")
+        # The strict-mode copy must not mutate the shared override table.
+        self.assertEqual(LINUX_CATALOG_OVERRIDES["mem.util.commit_pct"]["display_name"], "mem.util.backing_pct")
+
+    def test_linux_catalog_keeps_every_ui_lookup_key_except_excluded(self) -> None:
+        self.assertEqual(set(metric_catalog_for("linux")), set(PCP_METRIC_CATALOG) - LINUX_CATALOG_EXCLUDED)
+
+    def test_linux_rule_and_sli_text_has_no_windows_vocabulary(self) -> None:
+        snap = _minimal_snapshot("linux")
+        snap["memory"]["handles_pct"] = 1.0
+        rules = evaluate_pmie_rules(snap)
+        snap["pmie_rules"] = rules
+        texts = [f"{r[k]}" for r in rules for k in ("name", "metric", "expr", "message")]
+        texts += [f"{s[k]}" for s in evaluate_sli_sample(snap) for k in ("name", "metric", "detail")]
+        self.assertGreater(len(texts), 0)
+        self.assertEqual([t for t in texts if WINDOWS_ONLY_TERMS.search(t)], [])
+
+    def test_sli_a5_uses_file_max_percentage_on_linux(self) -> None:
+        snap = _minimal_snapshot("linux")
+        snap["pmie_rules"] = evaluate_pmie_rules(snap)
+        for pct, good in ((79.9, True), (80.0, False)):
+            snap["memory"]["handles_pct"] = pct
+            a5 = next(s for s in evaluate_sli_sample(snap) if s["id"] == "SLI-A5")
+            self.assertIs(a5["good"], good, pct)
 
 
 class FactoryTest(unittest.TestCase):

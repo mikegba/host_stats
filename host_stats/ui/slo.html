@@ -60,7 +60,7 @@
             APP 2 • 4K WIDESCREEN 9-BAND SLO &amp; P50/P99 HIERARCHY
           </span>
           <h1 class="text-sm sm:text-base font-bold tracking-tight text-slate-100">
-            PCP Windows Host &amp; Per-Socket Health — Good-Minute SLO Dashboard
+            <span data-linux-text="PCP Linux Host & Per-Socket Health — Good-Minute SLO Dashboard">PCP Windows Host &amp; Per-Socket Health — Good-Minute SLO Dashboard</span>
           </h1>
           <span class="hidden 2xl:inline text-xs text-slate-400">
             • <strong class="text-slate-300">Audience:</strong> On-call, IC, Service Owner • <strong class="text-slate-300">Question:</strong> Are 99.5% Good-Minute SLOs met, are P99 tails diverging from P50, and which PID/socket is responsible?
@@ -129,7 +129,7 @@
           <span>•</span>
           <span>Rollup: <strong class="text-amber-300">Max/P99 (Impact)</strong></span>
           <span>•</span>
-          <span>PMIE: <strong class="text-emerald-300">12/12 Rules</strong></span>
+          <span>PMIE: <strong class="text-emerald-300"><span data-rule-count>12</span>/<span data-rule-count>12</span> Rules</strong></span>
         </div>
       </div>
 
@@ -141,7 +141,7 @@
         </summary>
         <div class="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 mt-2 border-t border-slate-800 text-[11px] text-slate-300 leading-relaxed">
           <div><strong class="text-sky-300 font-mono">1. Unified Severity Scale:</strong> <span class="text-rose-400 font-bold">CRITICAL</span> (active stall/breach), <span class="text-amber-400 font-bold">WARNING</span> (degraded/approaching limit), <span class="text-sky-400 font-bold">WATCH</span> (minor queue), <span class="text-emerald-400 font-bold">OK</span> (nominal), <span class="text-slate-400 font-bold">UNKNOWN</span> (&gt;30s stale).</div>
-          <div><strong class="text-emerald-300 font-mono">2. Percentiles (P50 + P99) &amp; Mode Split:</strong> P50 (Median) and P99 (Tail) plotted together across Disk Read, Disk Write, TCP RTT, Send-Q, and CPU/DPC cores. Separate graphs for Reads vs Writes.</div>
+          <div><strong class="text-emerald-300 font-mono">2. Percentiles (P50 + P99) &amp; Mode Split:</strong> P50 (Median) and P99 (Tail) plotted together across Disk Read, Disk Write, TCP RTT, Send-Q, and CPU/<span data-linux-text="softirq">DPC</span> cores. Separate graphs for Reads vs Writes.</div>
           <div><strong class="text-purple-300 font-mono">3. Good-Minute SLOs &amp; Fixed Axes:</strong> 99.50% = 201m budget / 28d (40,320m). Fixed impact y-axes with <code class="text-rose-300">▲ OVERFLOW</code> markers and <code class="text-sky-300">▼ONSET</code> vertical annotations.</div>
         </div>
       </details>
@@ -324,7 +324,7 @@
           <div class="flex items-center gap-2">
             <span class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">BAND 7</span>
             <h2 class="text-xs font-bold uppercase tracking-wider text-slate-200">
-              Events &amp; <code class="font-mono text-sky-400">windows.pmie</code> Timeline
+              Events &amp; <code data-linux-text="linux.pmie" class="font-mono text-sky-400">windows.pmie</code> Timeline
             </h2>
           </div>
           <span id="band7-badge" class="text-[10px] font-mono font-bold px-2 py-0.5 rounded"></span>
@@ -337,7 +337,7 @@
 
         <details class="panel-card border rounded-lg px-3 py-1.5">
           <summary class="cursor-pointer list-none flex items-center justify-between text-[11px] font-mono">
-            <span class="font-bold text-slate-300">Inspect All 12 <code class="text-sky-400">windows.pmie</code> Rules &amp; Expressions</span>
+            <span class="font-bold text-slate-300">Inspect All <span data-rule-count>12</span> <code data-linux-text="linux.pmie" class="text-sky-400">windows.pmie</code> Rules &amp; Expressions</span>
             <span class="text-sky-400">▼ Expand Catalog</span>
           </summary>
           <div id="pmie-rules-grid" class="pt-2 mt-1.5 border-t border-slate-800 grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-48 overflow-y-auto"></div>
@@ -391,6 +391,33 @@
     let autoCollapseHealthy = true;
     let manualExpanded = { memory: false, cpu: false, storage: false, network: false };
     let catalog = {};
+    let PLATFORM_OS = "windows";
+    let staticOsTextApplied = false;
+
+    // Per-OS wording. The first argument is the original Windows literal and is what
+    // Windows (or any snapshot without a platform block) renders, unchanged.
+    function osText(windowsText, linuxText) {
+      return PLATFORM_OS === "linux" ? linuxText : windowsText;
+    }
+
+    // Linux name for the memory pressure series: Committed_AS/CommitLimit is only an
+    // enforced limit under strict overcommit (mode 2); otherwise it is RAM+swap backing.
+    function memPressureName(m) {
+      return m.overcommit_mode === 2 ? "Commit (strict)" : "Backing Pressure";
+    }
+
+    // fs.file-max is LONG_MAX on modern kernels, i.e. no system-wide ceiling.
+    function fileMaxLabel(m) {
+      return (m.handles_max || 0) >= 1e15 ? "unbounded" : (m.handles_max || 0).toLocaleString();
+    }
+
+    // Static markup: elements carrying data-linux-text swap their text once on Linux.
+    function applyStaticOsText() {
+      if (staticOsTextApplied || PLATFORM_OS !== "linux") return;
+      document.title = document.title.replace("Windows", "Linux");
+      document.querySelectorAll("[data-linux-text]").forEach(el => { el.textContent = el.dataset.linuxText; });
+      staticOsTextApplied = true;
+    }
 
     // Parse URL query parameters for Alarm-to-Dashboard Deep-Link Contract (Finding 1.5 / I1)
     (function initFromUrlParams() {
@@ -540,7 +567,7 @@
             c.slo.lens_a.budget_history = c.slo.lens_a.budget_history.map((v, i) => i >= tailStart ? 132 : v);
             c.slo.burn_fast_history = c.slo.burn_fast_history.map((v, i) => i >= tailStart ? 19.4 : v);
             c.slo.slis.forEach(s => {
-              if (s.id === "SLI-A5") { s.good = false; s.compliance_pct = 93.3; s.detail = "Commit 95.4% (>92%), Mem Full PSI 16.4% (>10%)"; }
+              if (s.id === "SLI-A5") { s.good = false; s.compliance_pct = 93.3; s.detail = osText("Commit 95.4% (>92%), Mem Full PSI 16.4% (>10%)", "Backing 95.4% (>92%), Mem Full PSI 16.4% (>10%)"); }
             });
           }
           return c;
@@ -548,6 +575,7 @@
       },
       dpc_storm: {
         label: "Sim: DPC Storm (CPU-01)",
+        linuxLabel: "Sim: IRQ/Softirq Storm (CPU-01)",
         override: (d) => {
           const c = JSON.parse(JSON.stringify(d));
           const len = (c.cpu.dpc_intr_history || []).length || 60;
@@ -581,7 +609,7 @@
             c.slo.lens_a.budget_history = c.slo.lens_a.budget_history.map((v, i) => i >= tailStart ? 160 : v);
             c.slo.burn_fast_history = c.slo.burn_fast_history.map((v, i) => i >= tailStart ? 16.5 : v);
             c.slo.slis.forEach(s => {
-              if (s.id === "SLI-A4") { s.good = false; s.compliance_pct = 93.3; s.detail = "CPU PSI 34.5%, DPC P99=34.8% (>15% ceiling)"; }
+              if (s.id === "SLI-A4") { s.good = false; s.compliance_pct = 93.3; s.detail = osText("CPU PSI 34.5%, DPC P99=34.8% (>15% ceiling)", "CPU PSI 34.5%, IRQ PSI 26.2% (>15% ceiling)"); }
             });
           }
           return c;
@@ -629,7 +657,7 @@
       Object.keys(SIM_PRESETS).forEach(k => {
         const btn = document.getElementById("btn-" + k);
         if (!btn) return;
-        btn.textContent = SIM_PRESETS[k].label;
+        btn.textContent = osText(SIM_PRESETS[k].label, SIM_PRESETS[k].linuxLabel || SIM_PRESETS[k].label);
         if (k === activeSource) {
           btn.className = "px-2.5 py-1 rounded-lg font-mono border bg-sky-500/20 text-sky-300 border-sky-500/50 font-bold shadow";
         } else {
@@ -666,7 +694,7 @@
         }
       }
       if (!m) return;
-      document.getElementById("insp-name").textContent = metricKey;
+      document.getElementById("insp-name").textContent = m.display_name || metricKey;
       document.getElementById("insp-pmid").textContent = m.pmid || "";
       document.getElementById("insp-meta").textContent = `${m.type} • ${m.sem} • ${m.units}`;
       document.getElementById("insp-help").textContent = m.helptext || m.oneline || "";
@@ -822,6 +850,10 @@
     function renderAll(d) {
       window._lastRenderedData = d;
       catalog = d.pcp_catalog || d.catalog || catalog;
+      PLATFORM_OS = (d.platform && d.platform.os) || "windows";
+      applyStaticOsText();
+      renderSourceButtons();
+      document.querySelectorAll("[data-rule-count]").forEach(el => { el.textContent = String((d.pmie_rules || []).length); });
       const isStale = Boolean(d._simulated_stale);
       const isPaused = selectedRefreshMs === 0;
 
@@ -873,9 +905,15 @@
       const memLevel = (memFull >= 10 || d.memory.commit_pct >= 92) ? "CRITICAL"
         : (memSome >= 5 || d.memory.commit_pct >= 85) ? "WARNING"
         : (memSome >= 1) ? "WATCH" : "OK";
-      const cpuLevel = (cpuSome >= 25 || dpcP99 >= 15) ? "CRITICAL"
-        : (cpuSome >= 10 || dpcP99 >= 8) ? "WARNING"
-        : (cpuSome >= 5) ? "WATCH" : "OK";
+      // Linux: the verdict is PSI-led (cpu.some + irq.full). Per-core softirq is often pinned
+      // to one core by IRQ affinity by design, so it stays a diagnostic in Band 4.2, not a verdict.
+      const cpuLevel = PLATFORM_OS === "linux"
+        ? ((cpuSome >= 25 || irqFull >= 15) ? "CRITICAL"
+          : (cpuSome >= 10 || irqFull >= 8) ? "WARNING"
+          : (cpuSome >= 5) ? "WATCH" : "OK")
+        : ((cpuSome >= 25 || dpcP99 >= 15) ? "CRITICAL"
+          : (cpuSome >= 10 || dpcP99 >= 8) ? "WARNING"
+          : (cpuSome >= 5) ? "WATCH" : "OK");
       const ioLevel = (ioFull >= 25 || ioSome >= 40 || rP99 >= 25 || wP99 >= 25) ? "CRITICAL"
         : (ioSome >= 15 || rP99 >= 15 || wP99 >= 15) ? "WARNING"
         : (ioSome >= 5) ? "WATCH" : "OK";
@@ -1010,8 +1048,11 @@
       const evalStamp = isStale ? "STALE (>30s)" : `eval ${d.timestamp}`;
       const tiles = [
         { title: "OVERALL HOST", rule: "SLI-A1..B3", v: overallVerdict, sub: isStale ? "Telemetry >30s old" : (overallVerdict.key === "OK" ? "10/10 SLIs Good" : "Active SLO Burn"), spark: la.compliance_history, col: "#34d399", band: "band-1" },
-        { title: "MEMORY SUBSYSTEM", rule: "PSI-02 / MEM-02", v: getVerdict(memLevel), sub: `full=${memFull.toFixed(1)}% • Commit=${d.memory.commit_pct.toFixed(1)}%`, spark: d.psi_history["memory.some"], col: "#a78bfa", band: "band-3" },
-        { title: "CPU & DPC/IRQ", rule: "PSI-01 / CPU-02", v: getVerdict(cpuLevel), sub: `DPC P50=${dpcP50}% P99=${dpcP99}%`, spark: d.cpu.dpc_p99_history, col: "#f59e0b", band: "band-3" },
+        { title: "MEMORY SUBSYSTEM", rule: "PSI-02 / MEM-02", v: getVerdict(memLevel), sub: `full=${memFull.toFixed(1)}% • ${osText("Commit", d.memory.overcommit_mode === 2 ? "Commit" : "Backing")}=${d.memory.commit_pct.toFixed(1)}%`, spark: d.psi_history["memory.some"], col: "#a78bfa", band: "band-3" },
+        osText(
+          { title: "CPU & DPC/IRQ", rule: "PSI-01 / CPU-02", v: getVerdict(cpuLevel), sub: `DPC P50=${dpcP50}% P99=${dpcP99}%`, spark: d.cpu.dpc_p99_history, col: "#f59e0b", band: "band-3" },
+          { title: "CPU & IRQ PRESSURE", rule: "PSI-01 / PSI-04", v: getVerdict(cpuLevel), sub: `cpu.some=${cpuSome.toFixed(1)}% • irq=${irqFull.toFixed(1)}%`, spark: d.psi_history["cpu.some"], col: "#f59e0b", band: "band-3" }
+        ),
         { title: "STORAGE I/O", rule: "PSI-03 / FS-01", v: getVerdict(ioLevel), sub: `R P99=${rP99}ms • W P99=${wP99}ms`, spark: d.disk.r_p99_history, col: "#38bdf8", band: "band-3" },
         { title: "NETWORK & SOCKETS", rule: "SCK-04 / NET-01", v: getVerdict(netLevel), sub: `RTT P50=${rttP50}ms P99=${rttP99}ms`, spark: d.network.rtt_p99_history, col: "#fb7185", band: "band-4" },
         { title: "COVERAGE & FRESHNESS", rule: "SLI-A2 / SLI-B1", v: isStale ? getVerdict("UNKNOWN") : getVerdict("OK"), sub: isStale ? "Low Confidence (>5%)" : "6/6 Domains • 0% Unk", spark: d.events_history, col: "#34d399", band: "band-0" }
@@ -1052,12 +1093,20 @@
         hypTarget = "band-4";
       } else if (memLevel === "CRITICAL" || memLevel === "WARNING") {
         hypTitle = `Likely Cause Hypothesis: Unsupportable Workload Memory Demand & Commit Exhaustion led by ${topMemProc.name} (PID ${topMemProc.pid})`;
-        hypDetail = `Memory PSI full=${memFull.toFixed(1)}% (>10% SLO ceiling) and Windows Commit Charge at ${d.memory.commit_pct.toFixed(1)}% (>92% ceiling). Top consumer: ${topMemProc.name} (${topMemProc.rss_mb} MB RSS).`;
+        hypDetail = `Memory PSI full=${memFull.toFixed(1)}% (>10% SLO ceiling) and ${osText("Windows Commit Charge", `memory ${memPressureName(d.memory).toLowerCase()}`)} at ${d.memory.commit_pct.toFixed(1)}% (>92% ceiling). Top consumer: ${topMemProc.name} (${topMemProc.rss_mb} MB RSS).`;
         hypConf = "96% Confidence";
         hypTarget = "band-6";
       } else if (cpuLevel === "CRITICAL" || cpuLevel === "WARNING") {
+        if (PLATFORM_OS === "linux" && irqFull >= 8) {
+          hypTitle = `Likely Cause Hypothesis: Interrupt (hardirq/softirq) Pressure Stealing CPU (SLI-A4)`;
+          hypDetail = `IRQ pressure ${irqFull.toFixed(1)}% and CPU PSI some=${cpuSome.toFixed(1)}%. Hottest core spends ${dpcP99}% in softirq+hardirq (median core ${dpcP50}%): check IRQ affinity / RPS for the busiest NIC or device.`;
+        } else if (PLATFORM_OS === "linux") {
+          hypTitle = `Likely Cause Hypothesis: CPU Run-Queue Contention (SLI-A4)`;
+          hypDetail = `CPU PSI some=${cpuSome.toFixed(1)}%: runnable tasks are waiting for a CPU. Load 1m=${d.cpu.load[0]} on ${d.ncpu} CPUs; top consumer ${topCpuProc.name} (PID ${topCpuProc.pid}, ${topCpuProc.cpu_pct}%).`;
+        } else {
         hypTitle = `Likely Cause Hypothesis: Kernel DPC/Interrupt Preemption Storm & Single-Core Pinning (SLI-A4)`;
         hypDetail = `CPU PSI some=${cpuSome.toFixed(1)}% with severe tail divergence across cores: DPC+ISR P50=${dpcP50}% vs Hottest Core P99=${dpcP99}% (>15% ceiling), starving ${topCpuProc.name} (PID ${topCpuProc.pid}).`;
+        }
         hypConf = "93% Confidence";
         hypTarget = "band-4";
       }
@@ -1119,7 +1168,7 @@
 
       document.getElementById("chart-3b").innerHTML = `
         <div class="flex items-center justify-between">
-          <span class="text-xs font-bold text-slate-200">3B. Are threads stalling for CPU or DPC/ISR?</span>
+          <span class="text-xs font-bold text-slate-200">3B. Are threads stalling for CPU or ${osText("DPC/ISR", "IRQ handling")}?</span>
           <a href="#glossary-drawer" class="text-[10px] font-mono text-sky-400 hover:underline">PSI-01 ↗</a>
         </div>
         <div class="text-[10px] font-mono text-slate-400">
@@ -1169,17 +1218,17 @@
       const subsystems = [
         {
           key: "memory",
-          title: "4.1 Memory Subsystem Impact — Commit Charge %, Available/Cache GiB & Kernel Pools",
+          title: osText("4.1 Memory Subsystem Impact — Commit Charge %, Available/Cache GiB & Kernel Pools", `4.1 Memory Subsystem Impact — ${memPressureName(d.memory)} %, Available/Cache GiB & Kernel Slab`),
           level: memLevel,
           metric: "mem.util.commit_pct",
-          summary: `Commit: ${d.memory.commit_pct.toFixed(1)}% • Avail: ${d.memory.avail_gb} GB • Nonpaged: ${d.memory.nonpaged_mb} MB`,
+          summary: osText(`Commit: ${d.memory.commit_pct.toFixed(1)}% • Avail: ${d.memory.avail_gb} GB • Nonpaged: ${d.memory.nonpaged_mb} MB`, `${d.memory.overcommit_mode === 2 ? "Commit" : "Backing"}: ${d.memory.commit_pct.toFixed(1)}% • Avail: ${d.memory.avail_gb} GB • Slab unreclaimable: ${d.memory.nonpaged_mb} MB`),
           renderBody: () => `
             <div class="grid grid-cols-1 lg:grid-cols-3 gap-3 pt-2">
               <div class="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800/90 space-y-1">
-                <div class="text-xs font-bold text-slate-200">4.1A. Will allocations fail from Commit Exhaustion?</div>
-                <div class="text-[10px] font-mono text-slate-400">mem.util.commit_pct • ▲ High is bad (Warn 85%, Crit 92%)</div>
+                <div class="text-xs font-bold text-slate-200">${osText("4.1A. Will allocations fail from Commit Exhaustion?", d.memory.overcommit_mode === 2 ? "4.1A. Will allocations fail from Commit Exhaustion?" : "4.1A. Is RAM + swap running out (OOM risk)?")}</div>
+                <div class="text-[10px] font-mono text-slate-400">${osText("mem.util.commit_pct", d.memory.overcommit_mode === 2 ? "mem.util.committed_AS / commitLimit" : "mem.util.backing_pct")} • ▲ High is bad (Warn 85%, Crit 92%)</div>
                 ${buildThresholdTimeSeriesSVG({
-                  seriesList: [{ name: "Commit %", data: d.memory.commit_history, color: "#a78bfa", fillOpacity: 0.12 }],
+                  seriesList: [{ name: osText("Commit %", d.memory.overcommit_mode === 2 ? "Commit %" : "Backing %"), data: d.memory.commit_history, color: "#a78bfa", fillOpacity: 0.12 }],
                   yMin: 0,
                   yMax: 100,
                   fixedY: true,
@@ -1205,17 +1254,17 @@
                 })}
               </div>
               <div class="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800/90 space-y-1">
-                <div class="text-xs font-bold text-slate-200">4.1C. Are kernel drivers leaking Nonpaged or Paged Pool?</div>
-                <div class="text-[10px] font-mono text-slate-400">mem.pool.{nonpaged,paged}_bytes • ▲ Rising slope is bad</div>
+                <div class="text-xs font-bold text-slate-200">${osText("4.1C. Are kernel drivers leaking Nonpaged or Paged Pool?", "4.1C. Is the kernel leaking slab memory?")}</div>
+                <div class="text-[10px] font-mono text-slate-400">${osText("mem.pool.{nonpaged,paged}_bytes", "mem.util.slab{Unreclaimable,Reclaimable}")} • ▲ Rising slope is bad</div>
                 ${buildThresholdTimeSeriesSVG({
                   seriesList: [
-                    { name: "Nonpaged MB", data: d.memory.nonpaged_mb_history, color: "#fbbf24", fillOpacity: 0.1 },
-                    { name: "Paged MB", data: d.memory.paged_mb_history, color: "#a78bfa", fillOpacity: 0.05 }
+                    { name: osText("Nonpaged MB", "Unreclaimable MB"), data: d.memory.nonpaged_mb_history, color: "#fbbf24", fillOpacity: 0.1 },
+                    { name: osText("Paged MB", "Reclaimable MB"), data: d.memory.paged_mb_history, color: "#a78bfa", fillOpacity: 0.05 }
                   ],
                   yMin: 0,
                   yMax: Math.max(2048, Math.ceil(d.memory.nonpaged_mb * 1.4)),
                   fixedY: true,
-                  thresholds: [{ value: 1536, label: "1.5 GB Pool Warn", style: "watch" }],
+                  thresholds: [{ value: 1536, label: osText("1.5 GB Pool Warn", "1.5 GB Slab Warn"), style: "watch" }],
                   unit: "M"
                 })}
               </div>
@@ -1224,14 +1273,14 @@
         },
         {
           key: "cpu",
-          title: "4.2 CPU & Interrupt Impact — Per-Core DPC/ISR P50+P99, Core Busy P50+P99 & Run-Queue Load",
+          title: osText("4.2 CPU & Interrupt Impact — Per-Core DPC/ISR P50+P99, Core Busy P50+P99 & Run-Queue Load", "4.2 CPU & Interrupt Impact — Per-Core softirq+hardirq P50+P99, Core Busy P50+P99 & Run-Queue Load"),
           level: cpuLevel,
           metric: "kernel.all.cpu.dpc",
-          summary: `DPC+ISR P50=${dpcP50}% / P99=${dpcP99}% • Core Busy P50=${d.cpu.core_p50_pct}% / P99=${d.cpu.core_p99_pct}%`,
+          summary: `${osText("DPC+ISR", "IRQ")} P50=${dpcP50}% / P99=${dpcP99}% • Core Busy P50=${d.cpu.core_p50_pct}% / P99=${d.cpu.core_p99_pct}%`,
           renderBody: () => `
             <div class="grid grid-cols-1 lg:grid-cols-3 gap-3 pt-2">
               <div class="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800/90 space-y-1">
-                <div class="text-xs font-bold text-slate-200">4.2A. Is a core pinned by DPC or Hardware Interrupts? (P50 &amp; P99)</div>
+                <div class="text-xs font-bold text-slate-200">${osText("4.2A. Is a core pinned by DPC or Hardware Interrupts? (P50 &amp; P99)", "4.2A. Is a core pinned by softirq or hardirq handling? (P50 &amp; P99)")}</div>
                 <div class="text-[10px] font-mono text-slate-400">kernel.percpu.cpu.{dpc+intr} • ▲ High P99 is bad (Crit 15%)</div>
                 ${buildThresholdTimeSeriesSVG({
                   seriesList: [
@@ -1435,14 +1484,14 @@
       // =====================================================================
       // BAND 5: HARD-LIMIT HEADROOM TRAJECTORY (4 TIME-SERIES GRAPHS)
       // =====================================================================
-      const worstVol = (d.disk.volumes || []).reduce((acc, v) => v.pct > acc.pct ? v : acc, { mount: "C:", pct: 0, used_gb: 0, total_gb: 100 });
+      const worstVol = (d.disk.volumes || []).reduce((acc, v) => v.pct > acc.pct ? v : acc, { mount: osText("C:", "/"), pct: 0, used_gb: 0, total_gb: 100 });
       const headroomCharts = [
         {
-          title: "5A. Commit Limit Trajectory",
-          subtitle: "mem.util.commit_pct • ▲ >92% OOM",
+          title: osText("5A. Commit Limit Trajectory", d.memory.overcommit_mode === 2 ? "5A. Commit Limit Trajectory" : "5A. RAM + Swap Backing Trajectory"),
+          subtitle: `${osText("mem.util.commit_pct", d.memory.overcommit_mode === 2 ? "mem.util.committed_AS / commitLimit" : "mem.util.backing_pct")} • ▲ >92% OOM`,
           metric: "mem.util.commit_pct",
           sub: `${d.memory.commit_gb}/${d.memory.commit_limit_gb} GB`,
-          series: [{ name: "Commit %", data: d.memory.commit_history, color: "#a78bfa", fillOpacity: 0.14 }],
+          series: [{ name: osText("Commit %", d.memory.overcommit_mode === 2 ? "Commit %" : "Backing %"), data: d.memory.commit_history, color: "#a78bfa", fillOpacity: 0.14 }],
           yMax: 100,
           thresholds: [
             { value: 80, label: "80% Watch", style: "watch" },
@@ -1464,11 +1513,11 @@
           unit: "%"
         },
         {
-          title: "5C. Executive Handles (%)",
-          subtitle: "objects.handles / 250k • ▲ >80% Leak",
+          title: osText("5C. Executive Handles (%)", "5C. Open File Handles (%)"),
+          subtitle: osText("objects.handles / 250k • ▲ >80% Leak", "vfs.files.count / vfs.files.max • ▲ >80% Exhaustion"),
           metric: "kernel.windows.objects.handles",
-          sub: `${d.memory.handles.toLocaleString()} / 250k`,
-          series: [{ name: "Handles %", data: d.memory.handles_pct_history, color: "#fbbf24", fillOpacity: 0.12 }],
+          sub: osText(`${d.memory.handles.toLocaleString()} / 250k`, `${d.memory.handles.toLocaleString()} / ${fileMaxLabel(d.memory)}`),
+          series: [{ name: osText("Handles %", "Files %"), data: d.memory.handles_pct_history, color: "#fbbf24", fillOpacity: 0.12 }],
           yMax: 100,
           thresholds: [
             { value: 80, label: "80% Watch", style: "watch" },
@@ -1542,7 +1591,7 @@
 
       document.getElementById("table-6b").innerHTML = `
         <div class="flex items-center justify-between">
-          <span class="text-xs font-bold text-slate-200">6B. Top-5 Processes by Private Commit &amp; RSS</span>
+          <span class="text-xs font-bold text-slate-200">6B. Top-5 Processes by ${osText("Private Commit", "Private Memory")} &amp; RSS</span>
           <span class="text-[11px] font-mono text-emerald-400">process.memory.rss</span>
         </div>
         <table class="w-full text-left text-xs font-mono">

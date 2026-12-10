@@ -22,10 +22,10 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 from .pcp_catalog import (
-    PCP_METRIC_CATALOG,
     compute_psi_impact_themes,
     evaluate_pmie_rules,
     evaluate_sli_sample,
+    metric_catalog_for,
 )
 
 # ---------------------------------------------------------------------------
@@ -1061,8 +1061,9 @@ class HostTelemetryCollector:
         result["events_crit_history"] = sw(self.events_crit_history, w_sec)
         result["events_warn_history"] = sw(self.events_warn_history, w_sec)
         result["psi_themes"] = compute_psi_impact_themes(result)
-        result["pcp_catalog"] = PCP_METRIC_CATALOG
-        result["catalog"] = PCP_METRIC_CATALOG
+        catalog = metric_catalog_for(result["platform"]["os"], result["memory"].get("overcommit_mode", 0))
+        result["pcp_catalog"] = catalog
+        result["catalog"] = catalog
 
         # Evaluate per-sample SLIs and update entire-minute Good/Bad state
         slis = evaluate_sli_sample(result)

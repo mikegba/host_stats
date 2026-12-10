@@ -647,6 +647,7 @@ class LinuxHostTelemetryCollector(HostTelemetryCollector):
             "commit_pct": round(commit * 100.0 / commit_limit, 1),
             "handles": handles,
             "handles_pct": round(handles * 100.0 / file_max, 3),
+            "handles_max": file_max,
             "processes": processes,
             "threads": threads,
             "swap_total_gb": round(swap_total / _GIB, 1),

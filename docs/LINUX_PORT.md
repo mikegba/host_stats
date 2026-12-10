@@ -76,36 +76,49 @@ permanently on Linux, so Linux evaluates two kernel signals that matter there in
 `LNX-CLOCKSRC` (INFO: clocksource fell back from TSC-class to hpet/acpi_pm) and
 `CPU-STEAL` (WARN: hypervisor steal > 10%). Linux therefore evaluates 13 rules, Windows 12.
 
-## Open decisions (presentation layer, not yet changed)
+## Presentation on Linux
 
-The UIs, the `tkinter` pill and the Grafana generator still use Windows vocabulary on both
-OSes. Proposed Linux wording, driven by `platform.os` so Windows text is unchanged:
+Both web apps and the `tkinter` pill choose their wording from the snapshot's `platform.os`.
+Each OS-specific string is written `osText("<Windows literal>", "<Linux text>")` (the pill uses
+`_os_text`), so Windows renders its original literal unchanged. The Linux wording:
 
-| Shown today | On Linux, show |
+| Windows | Linux |
 | :--- | :--- |
-| "PCP Windows Host & Per-Socket Health" | "PCP Linux Host & Per-Socket Health" (or OS-neutral "Host & Per-Socket Health") |
-| DPC / DPC+ISR | softirq / softirq+hardirq |
-| Commit Charge %, Commit Limit Trajectory | Memory backing pressure % (or Commit % when strict overcommit) |
-| Standby Cache | Page cache (reclaimable) |
-| Kernel Nonpaged & Paged Pool | Kernel slab: unreclaimable / reclaimable |
-| Executive Handles (% of 250k) | Open file handles (% of fs.file-max) |
-| `windows.pmie`, "12 rules", `WINDOWS:x:y` PMIDs | `linux.pmie`, the evaluated rule count, Linux PMDA names |
-| "C:" default volume | "/" |
+| "PCP Windows Host & Per-Socket Health" | "PCP Linux Host & Per-Socket Health" |
+| DPC / DPC+ISR | softirq / softirq+hardirq ("IRQ") |
+| Commit Charge %, Commit Limit Trajectory | Backing Pressure %, RAM + Swap Backing Trajectory (Commit (strict) under `overcommit_memory=2`) |
+| Standby Cache | Page Cache |
+| Kernel Nonpaged & Paged Pool | Kernel Slab: Unreclaimable & Reclaimable |
+| Executive Handles (% of 250k) | Open File Handles (% of `fs.file-max`) |
+| `windows.pmie`, fixed "12 rules" | `linux.pmie`, the evaluated rule count |
+| `WINDOWS:x:y` PMIDs and Win32 help text | pmdalinux PMIDs and help text (`pcp_catalog.LINUX_CATALOG_OVERRIDES`) |
 
-Semantic questions that are more than a rename:
+The rule messages and SLI names and details come from `pcp_catalog.py` in Linux wording. Rule IDs,
+thresholds and pass/fail logic are shared. The one exception is SLI-A5's handle ceiling, which uses
+`handles_pct < 80` (of `fs.file-max`) on Linux instead of the Windows 250k executive-handle limit.
 
-1. **Per-core softirq is judged against the Windows DPC ceiling (15%).** On Linux, network
-   receive softirq is often pinned to one core by IRQ affinity, by design. On the
-   development host a 36 MB/s download put one core at 21.7% softirq, and the CPU verdict
-   tile showed CRITICAL while CPU PSI was 0.6%. Proposal: on Linux, use `irq.full`/`cpu.some`
-   PSI for the verdict and keep per-core softirq as a diagnostic.
-2. **SLI-A4 ignores steal.** On a VM, steal above 10% is lost capacity, and it is
-   arguably an availability breach.
-3. **Handle exhaustion.** On Linux the limit that bites is per-process (`RLIMIT_NOFILE`), not
-   system-wide `file-max`. A per-process top-N headroom would be the faithful signal.
-4. **The Linux-native PCP path.** PCP runs natively on Linux (`pmcd`/`pmproxy` are live on the
-   development host). The collector could read `pmproxy` rather than `/proc`, which would make
-   the dashboard and Grafana use one source.
+**CPU verdict (App 2, Band 2).** On Linux the verdict is PSI-led: CRITICAL at `cpu.some >= 25%` or
+`irq.full >= 15%`, WARNING at 10% / 8%, WATCH at `cpu.some >= 5%`. Per-core softirq share stays on the
+Band 4.2 charts as a diagnostic. Network receive softirq is often pinned to one core by IRQ affinity
+by design; under the Windows per-core DPC ceiling a 36 MB/s download made the tile CRITICAL while
+CPU PSI was 0.6%.
+
+### How the Windows rendering is proven unchanged
+
+The same frozen snapshot is rendered by the HEAD-of-`main` UI and the changed UI with
+`platform.os=windows`. The page text of App 2 and App 1 must be identical, across the live view,
+every simulation preset and every App 1 popover. `tests/validate_dashboards.py` checks the reverse
+on every run: on Linux no Windows-only term may appear in either app, and on Windows the original
+wording must be present. `tests/test_linux_collector.py` checks the Linux catalog, rule and SLI text
+the same way.
+
+### Approved, not yet done
+
+1. **Grafana generator:** emit a Linux dashboard and rules (pmdalinux metric names) alongside the
+   Windows one.
+2. **Steal in SLI-A4:** count hypervisor steal above 10% as a CPU availability breach on VMs.
+3. **PCP `pmproxy` bridge:** implement the source the README already claims, and read Linux values
+   from `pmcd` where it runs. This is its own slice.
 
 ## Deferred Work Register
 
@@ -117,3 +130,7 @@ Semantic questions that are more than a rename:
 | Disk P50/P99 are temporal, not per-I/O | Per-I/O latency distributions need eBPF (biolatency) | Optional eBPF/PCP `bpf` PMDA source |
 | Hard-coded SLIs: A1, A3 always good; per-SLI `compliance_pct` is 100/95 | Pre-existing, shared by both OSes | Measure collector liveness and overhead |
 | README's "PCP pmproxy bridge" is not implemented (`urllib` is imported but unused) | Pre-existing documentation fiction | Implement the bridge (see open decision 4) or correct the README |
+| Two copies of the OS-specific UI text (inline `osText` pairs in each HTML file and in the pill) | Kept inline so the Windows literal stays visibly unchanged at the point of use | Move both OS vocabularies to one served table if a third OS is added |
+| Pill's pmie popover shows the first 10 rules only, so Linux's `LNX-CLOCKSRC` and `CPU-STEAL` (rules 12-13) are not visible there | Pre-existing cap (Windows' `WIN-TIMER` is hidden the same way) | Paginate the list or prioritise fired rules |
+| Process names on Linux come from `comm` (15 chars, renamable by threads, e.g. `MainThread`) | Matches Windows' image name in cost | Prefer the `/proc/<pid>/exe` basename or `cmdline[0]` |
+

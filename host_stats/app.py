@@ -1,11 +1,14 @@
 """
-Native Windows Desktop Pill Bar & Diagnostic Popover Flyout App (tkinter).
+Native Desktop Pill Bar & Diagnostic Popover Flyout App (tkinter) for Windows and Linux.
 Features:
 - Glanceable 6-module menu-bar pill (CPU, RAM, DISK, NET+SOCKETS, PSI, PMIE ALERTS)
 - PSI-driven dynamic color schemes highlighting resource stall impact (Nominal / Contention / Impact)
 - Canonical PCP metric names on every gauge/chart/row
 - Interactive mouseover PCP Help Text (-T) inspector card in every popover
-- Live windows.pmie alerting rule evaluation & alert badge
+- Live windows.pmie / linux.pmie alerting rule evaluation & alert badge
+
+OS-specific wording goes through ``_os_text(windows, linux)``, keyed on the snapshot's
+``platform.os``, so the Windows text is the unchanged literal.
 """
 
 from __future__ import annotations
@@ -53,7 +56,7 @@ class HostStatsDesktopApp:
         self._hover_zones: List[Tuple[int, int, int, int, str]] = []
 
         self.root = tk.Tk()
-        self.root.title("host_stats (PCP Windows)")
+        self.root.title(self._os_text("host_stats (PCP Windows)", "host_stats (PCP Linux)"))
         self.root.overrideredirect(True)
         self.root.attributes("-topmost", True)
         self.root.attributes("-alpha", 0.96)
@@ -188,6 +191,10 @@ class HostStatsDesktopApp:
             py = self.pill_y - self.POP_H - 6
         self.popover.geometry(f"{self.POP_W}x{self.POP_H}+{px}+{py}")
 
+    def _os_text(self, windows: str, linux: str) -> str:
+        """Return the label for the OS that produced the latest snapshot."""
+        return linux if self.latest.get("platform", {}).get("os") == "linux" else windows
+
     def _tick(self) -> None:
         self.latest = self.collector.sample()
         self._render_all()
@@ -307,11 +314,11 @@ class HostStatsDesktopApp:
         fy = self.POP_H - 96
         c.create_rectangle(0, fy, self.POP_W, self.POP_H, fill=BG_TOOLTIP, outline=BORDER_COLOR)
         metric_key = self.hovered_metric or default_metric
-        meta = PCP_METRIC_CATALOG.get(metric_key, {})
+        meta = self.latest.get("pcp_catalog", PCP_METRIC_CATALOG).get(metric_key, {})
         c.create_text(
             14,
             fy + 14,
-            text=f"PCP Metric: {metric_key}",
+            text=f"PCP Metric: {meta.get('display_name', metric_key)}",
             fill=ACCENT_BLUE,
             font=("Consolas", 9, "bold"),
             anchor="w",
@@ -363,7 +370,10 @@ class HostStatsDesktopApp:
             c.create_text(
                 14,
                 50,
-                text=f"user: {cpu['user_pct']:.1f}%  |  sys: {cpu['sys_pct']:.1f}%  |  dpc: {cpu['dpc_pct']:.2f}%  |  intr: {cpu['intr_pct']:.2f}%  |  timer: {cpu['timer_ms']}ms",
+                text=self._os_text(
+                    f"user: {cpu['user_pct']:.1f}%  |  sys: {cpu['sys_pct']:.1f}%  |  dpc: {cpu['dpc_pct']:.2f}%  |  intr: {cpu['intr_pct']:.2f}%  |  timer: {cpu['timer_ms']}ms",
+                    f"user: {cpu['user_pct']:.1f}%  |  sys: {cpu['sys_pct']:.1f}%  |  softirq: {cpu['dpc_pct']:.2f}%  |  hardirq: {cpu['intr_pct']:.2f}%  |  steal: {cpu.get('steal_pct', 0.0):.2f}%",
+                ),
                 fill=TEXT_MUTED,
                 font=("Consolas", 8),
                 anchor="w",
@@ -420,7 +430,10 @@ class HostStatsDesktopApp:
             c.create_text(
                 14,
                 50,
-                text=f"avail: {mem['avail_gb']}G  |  cached: {mem['cache_gb']}G  |  commit_pct: {mem['commit_pct']:.1f}% ({mem['commit_gb']}/{mem['commit_limit_gb']}G)",
+                text=self._os_text(
+                    f"avail: {mem['avail_gb']}G  |  cached: {mem['cache_gb']}G  |  commit_pct: {mem['commit_pct']:.1f}% ({mem['commit_gb']}/{mem['commit_limit_gb']}G)",
+                    f"avail: {mem['avail_gb']}G  |  cached: {mem['cache_gb']}G  |  backing: {mem['commit_pct']:.1f}% ({mem['commit_gb']}/{mem['commit_limit_gb']}G)",
+                ),
                 fill=TEXT_MUTED,
                 font=("Consolas", 8),
                 anchor="w",
@@ -435,7 +448,10 @@ class HostStatsDesktopApp:
             c.create_text(
                 14,
                 146,
-                text=f"mem.pool.nonpaged_bytes: {mem['nonpaged_mb']:.0f} MB   |   handles: {mem['handles']:,}",
+                text=self._os_text(
+                    f"mem.pool.nonpaged_bytes: {mem['nonpaged_mb']:.0f} MB   |   handles: {mem['handles']:,}",
+                    f"slab unreclaimable: {mem['nonpaged_mb']:.0f} MB   |   open files: {mem['handles']:,}",
+                ),
                 fill=TEXT_MAIN,
                 font=("Consolas", 8, "bold"),
                 anchor="w",
@@ -484,7 +500,7 @@ class HostStatsDesktopApp:
             self._register_hover(14, 142, self.POP_W - 14, 320, "filesys.full")
             for idx, v in enumerate(dk["volumes"]):
                 vy = 176 + idx * 52
-                c.create_text(14, vy, text=f"filesys [{v['mount']}] (NTFS)", fill=TEXT_MAIN, font=("Consolas", 9, "bold"), anchor="w")
+                c.create_text(14, vy, text=f"filesys [{v['mount']}] ({v.get('fstype', 'NTFS').upper()})", fill=TEXT_MAIN, font=("Consolas", 9, "bold"), anchor="w")
                 c.create_text(self.POP_W - 14, vy, text=f"{v['used_gb']} / {v['total_gb']} GB ({v['pct']}%)", fill=TEXT_MUTED, font=("Consolas", 8), anchor="e")
                 c.create_rectangle(14, vy + 14, self.POP_W - 14, vy + 24, fill=BG_PANEL, outline="")
                 vw = int((v["pct"] / 100.0) * (self.POP_W - 28))
@@ -528,14 +544,14 @@ class HostStatsDesktopApp:
 
         elif mod == "psi":
             psi = d["psi"]
-            c.create_text(14, 19, text="Linux PSI Parity • kernel.all.pressure.*", fill=TEXT_MAIN, font=("Segoe UI", 10, "bold"), anchor="w")
+            c.create_text(14, 19, text=self._os_text("Linux PSI Parity • kernel.all.pressure.*", "Linux PSI (native) • kernel.all.pressure.*"), fill=TEXT_MAIN, font=("Segoe UI", 10, "bold"), anchor="w")
             rows = [
-                ("cpu.some", "kernel.all.pressure.cpu.some.avg", "Runnable threads delayed by CPU / DPC"),
+                ("cpu.some", "kernel.all.pressure.cpu.some.avg", self._os_text("Runnable threads delayed by CPU / DPC", "Runnable tasks delayed waiting for a CPU")),
                 ("memory.some", "kernel.all.pressure.memory.some.avg", "Threads stalled on synchronous page-ins"),
                 ("memory.full", "kernel.all.pressure.memory.full.avg", "All active threads thrashing on memory"),
-                ("io.some", "kernel.all.pressure.io.some.avg", "Threads waiting on PhysicalDisk queue"),
+                ("io.some", "kernel.all.pressure.io.some.avg", self._os_text("Threads waiting on PhysicalDisk queue", "Tasks waiting on block I/O")),
                 ("io.full", "kernel.all.pressure.io.full.avg", "Host I/O-bound across active work"),
-                ("irq.full", "kernel.all.pressure.irq.full.avg", "CPU preempted by hardware ISRs & DPCs"),
+                ("irq.full", "kernel.all.pressure.irq.full.avg", self._os_text("CPU preempted by hardware ISRs & DPCs", "CPU consumed by hardirq & softirq handling")),
             ]
             for idx, (key, mname, desc) in enumerate(rows):
                 ry = 56 + idx * 56
@@ -561,7 +577,7 @@ class HostStatsDesktopApp:
         elif mod == "pmie":
             rules = d["pmie_rules"]
             fired_count = sum(1 for r in rules if r["fired"])
-            c.create_text(14, 19, text=f"pmie Alert Engine • windows.pmie ({fired_count} Active)", fill=TEXT_MAIN, font=("Segoe UI", 10, "bold"), anchor="w")
+            c.create_text(14, 19, text=self._os_text(f"pmie Alert Engine • windows.pmie ({fired_count} Active)", f"pmie Alert Engine • linux.pmie ({fired_count} Active)"), fill=TEXT_MAIN, font=("Segoe UI", 10, "bold"), anchor="w")
             for idx, r in enumerate(rules[:10]):
                 ry = 54 + idx * 35
                 self._register_hover(10, ry - 6, self.POP_W - 10, ry + 26, r["metric"])

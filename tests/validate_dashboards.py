@@ -1,8 +1,8 @@
 """
 End-to-end Playwright & Grafana Linter validation suite for host_stats:
 1. Grafana Dashboard CI Linter (`grafana/generate_dashboard.py`)
-2. App 1 ('http://127.0.0.1:8765/'): 4K 16:9 Widescreen Menu-Bar Pill & 3-Across Time-Series Popover Flyouts
-3. App 2 ('http://127.0.0.1:8765/slo'): 4K 16:9 Widescreen 9-Band Good-Minute SLO & Impact Health Dashboard
+2. App 1 ('/'): 4K 16:9 Widescreen Menu-Bar Pill & 3-Across Time-Series Popover Flyouts
+3. App 2 ('/slo'): 4K 16:9 Widescreen 9-Band Good-Minute SLO & Impact Health Dashboard
 
 Validates:
 - Time Window dropdown (#select-window: 30s, 1m, 5m, 15m, 30m, 1h)
@@ -11,15 +11,20 @@ Validates:
 - All 34 SVG time-series graphs + inline sparklines on App 2 (/slo) and popover time-series graphs on App 1 (/)
 - P50 + P99 percentiles, separate Read/Write latency modes, fixed y-axes with overflow markers, and deep-link URL state
 - Zero console errors and zero page errors
+- Per-OS vocabulary: on Linux no Windows-only term (DPC, Commit Charge, Nonpaged, windows.pmie, ...)
+  appears in either app or any App 1 popover / App 2 simulation; on Windows the original text is kept
 """
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import socket
 import subprocess
 import sys
 import time
+import urllib.request
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
@@ -32,6 +37,37 @@ EDGE_CANDIDATES = [
     r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
     r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
 ]
+
+
+#: Windows-only vocabulary that must not be shown when the server runs on Linux.
+WINDOWS_ONLY_TERMS = re.compile(
+    r"Windows|WINDOWS|windows\.pmie|\bNT\b|Win32|\bDPC\b|\bISR\b|Commit Charge|Nonpaged|"
+    r"Paged Pool|Standby|Executive|250k|NTFS|commit_pct"
+)
+
+
+def _server_os(base_url: str) -> str:
+    with urllib.request.urlopen(f"{base_url}/api/stats?window=60", timeout=30) as resp:
+        return json.load(resp).get("platform", {}).get("os", "windows")
+
+
+def _assert_os_vocabulary(server_os: str, app: str, texts: list[str], windows_marker: str) -> None:
+    """Fail if a Linux render shows Windows-only terms, or a Windows render lost its wording."""
+    assert texts, f"{app}: no rendered text collected to check vocabulary against"
+    joined = "\n".join(texts)
+    if server_os == "linux":
+        hits = sorted({m.group(0) for m in WINDOWS_ONLY_TERMS.finditer(joined)})
+        assert not hits, f"{app}: Windows-only terms shown on Linux: {hits}"
+    else:
+        assert windows_marker in joined, f"{app}: Windows wording {windows_marker!r} missing on Windows"
+    print(f"[{app}] OS vocabulary OK for {server_os} ({len(texts)} views checked)")
+
+
+def _free_port() -> int:
+    """An ephemeral TCP port that is free on 127.0.0.1 right now."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
 
 
 def _is_port_open(host: str, port: int) -> bool:
@@ -52,26 +88,34 @@ def main() -> None:
     dash = build_dashboard()
     lint_dashboard(dash)
 
-    # 2. Ensure web_server is running on 127.0.0.1:8765
-    server_proc = None
-    if not _is_port_open("127.0.0.1", 8765):
-        server_proc = subprocess.Popen(
-            [sys.executable, "-m", "host_stats.web_server", "--port", "8765"],
-            cwd=str(REPO_ROOT),
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        for _ in range(30):
-            if _is_port_open("127.0.0.1", 8765):
-                break
-            time.sleep(0.2)
+    # 2. Start this checkout's own web_server on a free port. Never reuse whatever already
+    #    answers on 8765: under WSL mirrored networking 127.0.0.1:8765 can be a server on the
+    #    Windows host running different code, and the suite would silently test that instead.
+    port = _free_port()
+    base_url = f"http://127.0.0.1:{port}"
+    server_proc = subprocess.Popen(
+        [sys.executable, "-m", "host_stats.web_server", "--port", str(port)],
+        cwd=str(REPO_ROOT),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+    )
+    deadline = time.monotonic() + 90
+    while not _is_port_open("127.0.0.1", port):
+        if server_proc.poll() is not None:
+            raise RuntimeError(f"web_server exited ({server_proc.returncode}): {server_proc.stderr.read().decode()[-2000:]}")
+        if time.monotonic() > deadline:
+            server_proc.terminate()
+            raise RuntimeError(f"web_server did not open port {port} within 90s")
+        time.sleep(0.2)
+    print(f"[server] this checkout's web_server (pid {server_proc.pid}) on {base_url}")
 
     try:
+        server_os = _server_os(base_url)
         with sync_playwright() as p:
             browser = _launch_browser(p)
 
             # =================================================================
-            # Validate App 1: http://127.0.0.1:8765/ (4K 16:9 Widescreen)
+            # Validate App 1: / (4K 16:9 Widescreen)
             # =================================================================
             page1 = browser.new_page(viewport={"width": 2880, "height": 1620})
             errors1: list[str] = []
@@ -83,7 +127,7 @@ def main() -> None:
                 else None,
             )
 
-            page1.goto("http://127.0.0.1:8765/", wait_until="networkidle")
+            page1.goto(f"{base_url}/", wait_until="networkidle")
             page1.wait_for_timeout(800)
             assert not errors1, f"App 1 (/) had JS errors on load: {errors1}"
 
@@ -102,12 +146,15 @@ def main() -> None:
 
             pill_buttons = page1.locator("#pill-bar > button").count()
             assert pill_buttons == 7, f"Expected 7 pill buttons, got {pill_buttons}"
+            app1_texts = [page1.title(), page1.inner_text("body")]
             for idx in range(pill_buttons):
                 page1.locator("#pill-bar > button").nth(idx).click()
                 page1.wait_for_timeout(100)
                 svg_count = page1.locator("#popover-card svg").count()
                 assert svg_count >= 2, f"Expected >=2 SVG time-series graphs in App 1 popover {idx}, got {svg_count}"
                 assert not errors1, f"App 1 error on pill {idx}: {errors1}"
+                app1_texts.append(page1.inner_text("#popover-card"))
+            _assert_os_vocabulary(server_os, "App 1 /", app1_texts, "windows.pmie")
 
             page1.locator("#pill-bar > button").nth(0).click()
             page1.wait_for_timeout(200)
@@ -120,7 +167,7 @@ def main() -> None:
             assert dim1["w"] > dim1["h"], f"App 1 (/) must be landscape (width > height), got {dim1}"
 
             # =================================================================
-            # Validate App 2: http://127.0.0.1:8765/slo (4K 16:9 Widescreen)
+            # Validate App 2: /slo (4K 16:9 Widescreen)
             # =================================================================
             page2 = browser.new_page(viewport={"width": 2880, "height": 1620})
             errors2: list[str] = []
@@ -132,7 +179,7 @@ def main() -> None:
                 else None,
             )
 
-            page2.goto("http://127.0.0.1:8765/slo", wait_until="networkidle")
+            page2.goto(f"{base_url}/slo", wait_until="networkidle")
             page2.wait_for_timeout(800)
             assert not errors2, f"App 2 (/slo) had JS errors on load: {errors2}"
 
@@ -188,10 +235,13 @@ def main() -> None:
                     assert "PAUSED" in page2.locator("#hdr-freshness-badge").inner_text()
                 assert not errors2, f"App 2 error on refresh={ref_val}: {errors2}"
 
+            app2_texts = [page2.title(), page2.inner_text("body")]
             for btn_id in ["btn-io_stall", "btn-mem_thrash", "btn-dpc_storm", "btn-stale_unknown", "btn-live"]:
                 page2.locator(f"#{btn_id}").click()
                 page2.wait_for_timeout(150)
                 assert not errors2, f"App 2 error on {btn_id}: {errors2}"
+                app2_texts.append(page2.inner_text("body"))
+            _assert_os_vocabulary(server_os, "App 2 /slo", app2_texts, "PCP Windows Host")
 
             dim2 = page2.evaluate("() => ({w: document.documentElement.scrollWidth, h: document.documentElement.scrollHeight})")
             print(
@@ -203,8 +253,8 @@ def main() -> None:
             browser.close()
             print("[VALIDATION PASS] All Grafana CI lint & Playwright 4K landscape assertions passed with 0 errors!")
     finally:
-        if server_proc is not None:
-            server_proc.terminate()
+        server_proc.terminate()
+        server_proc.wait(timeout=10)
 
 
 if __name__ == "__main__":
