@@ -30,26 +30,12 @@ counters (% = rate / 1e4); ``kernel.all.cpu.*`` are millisecond counters (% = ra
 
 from __future__ import annotations
 
-import textwrap
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List
+
+from slo_rules import REPORTING, Composite, Dialect, Sli, _h, build_rules_yaml as _build
 
 VIRTUAL_NICS = 'instname!~"lo|veth.*|docker.*|br-.*|virbr.*"'
-REPORTING = "max by(host) (hinv_ncpu)"
-
-
-def _h(metric: str) -> str:
-    """One value per host for a per-host scalar metric."""
-    return f"max by(host) ({metric})"
-
-
-def minute_state(cond: str) -> str:
-    """1 for hosts where ``cond`` returns a series, 0 for every other reporting host."""
-    return f"(max by(host) (0 * (\n{_indent(cond)}\n)) + 1)\nor on(host) (0 * {REPORTING})"
-
-
-def _indent(text: str, n: int = 2) -> str:
-    return textwrap.indent(text.strip("\n"), " " * n)
 
 
 PSI = {
@@ -62,10 +48,8 @@ CPU_STEAL_PCT = f"{_h('rate(kernel_all_cpu_steal[1m])')} / 10 / on(host) {REPORT
 STEAL_BREACH_PCT = 10.0
 OBS_PROCS = 'instname=~".*(pmcd|pmie|pmlogger|pmproxy|host_stats).*"'
 
-# Each SLI: (name, sli_id, lens, service, good_cond, unknown_cond_or_alias)
-# unknown is either a condition string or ("alias", <recorded unknown_min name>).
-Unknown = Tuple[str, str]
-SLIS: List[Tuple[str, str, str, str, str, Unknown]] = [
+# Each SLI: (name, sli_id, lens, service, good_cond, unknown) -- see slo_rules.Sli.
+SLIS: List[Sli] = [
     (
         "sli:pcp_linux_avail_pipeline", "SLI-A1", "availability", "pcp-linux-observability",
         f"""
@@ -217,7 +201,7 @@ and on(host) (
     ),
 ]
 
-COMPOSITES: List[Tuple[str, str, str, str, str]] = [
+COMPOSITES: List[Composite] = [
     (
         "slo:pcp_linux_lens_a_availability", "SLO-A-COMPOSITE", "availability",
         """
@@ -267,128 +251,37 @@ HEADER = """\
 """
 
 
-def _rule(record: str, expr: str, labels: Optional[Dict[str, str]] = None) -> str:
-    out = [f"      - record: {record}"]
-    if labels:
-        out.append("        labels:")
-        out += [f'          {k}: "{v}"' for k, v in labels.items()]
-    out.append("        expr: |")
-    out.append(_indent(expr, 10))
-    return "\n".join(out)
-
-
-def _alert(name: str, expr: str, labels: Dict[str, str], annotations: Dict[str, str]) -> str:
-    out = [f"      - alert: {name}", "        expr: |", _indent(expr, 10), "        labels:"]
-    out += [f"          {k}: {v}" for k, v in labels.items()]
-    out.append("        annotations:")
-    out += [f'          {k}: "{v}"' for k, v in annotations.items()]
-    return "\n".join(out)
-
-
-def _sli_rules(name: str, sli_id: str, lens: str, service: str, good: str, unknown: Unknown) -> List[str]:
-    labels = {"sli_id": sli_id, "lens": lens, "service": service}
-    kind, value = unknown
-    unknown_expr = value if kind == "alias" else minute_state(value)
-    return [
-        _rule(f"{name}:unknown_min", unknown_expr, labels),
-        _rule(f"{name}:good_min", f"(\n{_indent(minute_state(good))}\n)\n* on(host) (1 - {name}:unknown_min)", labels),
-        _rule(f"{name}:bad_min", f"clamp_min(1 - {name}:good_min - on(host) {name}:unknown_min, 0)", labels),
-    ]
-
-
-def build_rules_yaml() -> str:
-    """Return the complete Linux rules file as YAML text."""
-    helpers = [
-        _rule(
+LINUX = Dialect(
+    header=HEADER,
+    group_prefix="pcp_linux",
+    lens_a="slo:pcp_linux_lens_a_availability",
+    lens_b="slo:pcp_linux_lens_b_intent",
+    alert_prefix="PCPLinux",
+    dashboard_uid="pcp-linux-health-slo",
+    intent_description=(
+        "Observability functional intent (6-domain coverage, process/socket attribution, or tcp_info fidelity) "
+        "failed for >=4 minutes in the last 1h."
+    ),
+    helpers=(
+        (
             "pcp_linux:mem_backing:pct",
             f"100 * (({_h('mem_physmem')} - {_h('mem_util_available')}) + ({_h('mem_util_swapTotal')} - {_h('mem_util_swapFree')}))\n"
             f"/ clamp_min({_h('mem_physmem')} + {_h('mem_util_swapTotal')}, 1)",
         ),
-        _rule(
+        (
             "pcp_linux:nic_admin_up_not_running:count",
             f"count by(host) (\n  (network_interface_running{{{VIRTUAL_NICS}}} == 0)\n"
             f"  and on(host, instname) (network_interface_up == 1)\n)",
         ),
-    ]
-    sli_rules: List[str] = []
-    for sli in SLIS:
-        sli_rules += _sli_rules(*sli)
-    for name, slo_id, lens, cond, unknown_alias in COMPOSITES:
-        labels = {"slo_id": slo_id, "lens": lens}
-        sli_rules += [
-            _rule(f"{name}:unknown_min", unknown_alias, labels),
-            _rule(f"{name}:good_min", f"(\n{_indent(minute_state(cond))}\n)\n* on(host) (1 - {name}:unknown_min)", labels),
-            _rule(f"{name}:bad_min", f"clamp_min(1 - {name}:good_min - on(host) {name}:unknown_min, 0)", labels),
-        ]
+    ),
+    slis=SLIS,
+    composites=COMPOSITES,
+)
 
-    rolling: List[str] = []
-    for lens_name in ("slo:pcp_linux_lens_a_availability", "slo:pcp_linux_lens_b_intent"):
-        rolling += [
-            _rule(f"{lens_name}:bad_min_5m", f"sum_over_time({lens_name}:bad_min[5m])"),
-            _rule(
-                f"{lens_name}:compliance_28d_pct",
-                f"100 * sum_over_time({lens_name}:good_min[28d])\n"
-                f"/ on(host) clamp_min(sum_over_time({lens_name}:good_min[28d]) + on(host) sum_over_time({lens_name}:bad_min[28d]), 1)",
-            ),
-            _rule(f"{lens_name}:budget_remaining_28d_min", f"201 - sum_over_time({lens_name}:bad_min[28d])"),
-            _rule(f"{lens_name}:unknown_share_28d_pct", f"100 * sum_over_time({lens_name}:unknown_min[28d]) / 40320"),
-        ]
 
-    a = "slo:pcp_linux_lens_a_availability:bad_min"
-    b = "slo:pcp_linux_lens_b_intent:bad_min"
-    dash = "http://localhost:3000/d/pcp-linux-health-slo?var-host={{ $labels.host }}"
-    alerts = [
-        _alert(
-            "PCPLinuxAvailabilitySLOFastBurn",
-            f"(sum_over_time({a}[1h]) >= 4)\nand\n(sum_over_time({a}[5m]) >= 1)",
-            {"severity": "page", "burn_tier": "fast_burn_14_4x", "lens": "availability"},
-            {
-                "summary": "Fast SLO burn on {{ $labels.host }} (Lens A: Availability & Resilience)",
-                "description": "{{ $value }} bad minutes in the last 1h (>=2% of 201m 28d budget) and active in the last 5m.",
-                "dashboard_url": f"{dash}&from=now-3h&to=now",
-            },
-        ),
-        _alert(
-            "PCPLinuxIntentSLOFastBurn",
-            f"(sum_over_time({b}[1h]) >= 4)\nand\n(sum_over_time({b}[5m]) >= 1)",
-            {"severity": "page", "burn_tier": "fast_burn_14_4x", "lens": "intent"},
-            {
-                "summary": "Fast SLO burn on {{ $labels.host }} (Lens B: Functional Intent & Attribution)",
-                "description": "Observability functional intent (6-domain coverage, process/socket attribution, or tcp_info fidelity) failed for >=4 minutes in the last 1h.",
-                "dashboard_url": f"{dash}&from=now-3h&to=now",
-            },
-        ),
-        _alert(
-            "PCPLinuxSLOSlowBurn",
-            f"((sum_over_time({a}[6h]) >= 10) and (sum_over_time({a}[30m]) >= 1))\n"
-            f"or\n((sum_over_time({b}[6h]) >= 10) and (sum_over_time({b}[30m]) >= 1))",
-            {"severity": "page", "burn_tier": "slow_burn_6x"},
-            {
-                "summary": "Slow SLO burn on {{ $labels.host }} (>=5% of 28d error budget consumed in 6h)",
-                "dashboard_url": f"{dash}&from=now-6h&to=now",
-            },
-        ),
-        _alert(
-            "PCPLinuxSLOBudgetDrift",
-            f"((sum_over_time({a}[3d]) >= 20) and (sum_over_time({a}[6h]) >= 1))\n"
-            f"or\n((sum_over_time({b}[3d]) >= 20) and (sum_over_time({b}[6h]) >= 1))",
-            {"severity": "ticket", "burn_tier": "budget_drift"},
-            {
-                "summary": "SLO budget drift on {{ $labels.host }} (>=10% of 28d error budget consumed in 3d)",
-                "dashboard_url": f"{dash}&from=now-3d&to=now",
-            },
-        ),
-    ]
-
-    groups = [
-        ("pcp_linux_sli_minute_classification", "1m", helpers + sli_rules),
-        ("pcp_linux_slo_rolling_windows", "5m", rolling),
-        ("pcp_linux_slo_burn_rate_alerts", "1m", alerts),
-    ]
-    body = ["groups:"]
-    for gname, interval, rules in groups:
-        body += [f"  - name: {gname}", f"    interval: {interval}", "    rules:", "\n\n".join(rules), ""]
-    return HEADER + "\n" + "\n".join(body).rstrip() + "\n"
+def build_rules_yaml() -> str:
+    """Return the complete Linux rules file as YAML text."""
+    return _build(LINUX)
 
 
 #: pmproxy /metrics?names= lists, one Prometheus scrape job each. pmproxy (PCP 7.1.1) answers
