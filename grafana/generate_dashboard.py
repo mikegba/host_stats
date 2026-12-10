@@ -275,10 +275,10 @@ def build_dashboard() -> Dict[str, Any]:
             ),
             grid_pos={"h": 3, "w": 8, "x": 16, "y": 0},
             expr=(
-                "((time() - timestamp(kernel_all_uptime{host=~\"$host\"})) <= 30) "
-                "* (1 + (pmda_elevated{host=~\"$host\"} or vector(1)))"
+                "(time() - max by(host) (timestamp(kernel_all_uptime{host=~\"$host\"})) <= bool 30) * on(host) "
+                "(1 + max by(host) (pmda_elevated{host=~\"$host\"}))"
             ),
-            legend_format="{{host}} | Domains: 6/6 | PSI: Active | PMIE: 32 Rules",
+            legend_format="{{host}}",
             mappings=[
                 {"options": {"0": {"color": COLOR_UNKNOWN, "index": 0, "text": "UNKNOWN (Stale >30s / Agent Down)"}}, "type": "value"},
                 {"options": {"1": {"color": COLOR_WATCH, "index": 1, "text": "REPORTING 1/1 · NON-ADMIN BASE (No ESTATS)"}}, "type": "value"},
@@ -475,11 +475,13 @@ def build_dashboard() -> Dict[str, Any]:
             ),
             grid_pos={"h": 4, "w": 5, "x": 0, "y": 11},
             expr=(
-                "((time() - timestamp(kernel_all_uptime{host=~\"$host\"})) <= 30) * ("
-                "1 + "
-                "(max(kernel_all_pressure_cpu_some_pct{host=~\"$host\"}) > 10 or max(mem_util_commit_pct{host=~\"$host\"}) > 80) + "
-                "(max(kernel_all_pressure_cpu_some_pct{host=~\"$host\"}) > 25 or max(kernel_all_pressure_io_some_pct{host=~\"$host\"}) > 40 or max(mem_util_commit_pct{host=~\"$host\"}) > 85) + "
-                "(max(kernel_all_pressure_memory_full_pct{host=~\"$host\"}) > 10 or max(mem_util_commit_pct{host=~\"$host\"}) >= 92 or max(filesys_full{host=~\"$host\"}) >= 90)"
+                # Highest tier wins: 1 + [any watch/warn/crit] + [any warn/crit] + [any crit].
+                # Each term is 0 where its source is absent (PSI on stock PCP-for-Windows), so a
+                # missing series cannot blank the verdict.
+                "(time() - max by(host) (timestamp(kernel_all_uptime{host=~\"$host\"})) <= bool 30) * on(host) (1 + "
+                "clamp_max(clamp_max(((max by(host) (kernel_all_pressure_cpu_some_pct{host=~\"$host\"})) > bool 10 or on(host) (0 * max by(host) (hinv_ncpu{host=~\"$host\"}))) + on(host) ((max by(host) (mem_util_commit_pct{host=~\"$host\"})) > bool 80 or on(host) (0 * max by(host) (hinv_ncpu{host=~\"$host\"}))), 1) + on(host) clamp_max(((max by(host) (kernel_all_pressure_cpu_some_pct{host=~\"$host\"})) > bool 25 or on(host) (0 * max by(host) (hinv_ncpu{host=~\"$host\"}))) + on(host) ((max by(host) (kernel_all_pressure_io_some_pct{host=~\"$host\"})) > bool 40 or on(host) (0 * max by(host) (hinv_ncpu{host=~\"$host\"}))) + on(host) ((max by(host) (mem_util_commit_pct{host=~\"$host\"})) > bool 85 or on(host) (0 * max by(host) (hinv_ncpu{host=~\"$host\"}))), 1) + on(host) clamp_max(((max by(host) (kernel_all_pressure_memory_full_pct{host=~\"$host\"})) > bool 10 or on(host) (0 * max by(host) (hinv_ncpu{host=~\"$host\"}))) + on(host) ((max by(host) (mem_util_commit_pct{host=~\"$host\"})) >= bool 92 or on(host) (0 * max by(host) (hinv_ncpu{host=~\"$host\"}))) + on(host) ((max by(host) (filesys_full{host=~\"$host\"} unless on(host, instname) (filesys_readonly{host=~\"$host\"} == 1))) >= bool 90 or on(host) (0 * max by(host) (hinv_ncpu{host=~\"$host\"}))), 1), 1) + on(host) "
+                "clamp_max(clamp_max(((max by(host) (kernel_all_pressure_cpu_some_pct{host=~\"$host\"})) > bool 25 or on(host) (0 * max by(host) (hinv_ncpu{host=~\"$host\"}))) + on(host) ((max by(host) (kernel_all_pressure_io_some_pct{host=~\"$host\"})) > bool 40 or on(host) (0 * max by(host) (hinv_ncpu{host=~\"$host\"}))) + on(host) ((max by(host) (mem_util_commit_pct{host=~\"$host\"})) > bool 85 or on(host) (0 * max by(host) (hinv_ncpu{host=~\"$host\"}))), 1) + on(host) clamp_max(((max by(host) (kernel_all_pressure_memory_full_pct{host=~\"$host\"})) > bool 10 or on(host) (0 * max by(host) (hinv_ncpu{host=~\"$host\"}))) + on(host) ((max by(host) (mem_util_commit_pct{host=~\"$host\"})) >= bool 92 or on(host) (0 * max by(host) (hinv_ncpu{host=~\"$host\"}))) + on(host) ((max by(host) (filesys_full{host=~\"$host\"} unless on(host, instname) (filesys_readonly{host=~\"$host\"} == 1))) >= bool 90 or on(host) (0 * max by(host) (hinv_ncpu{host=~\"$host\"}))), 1), 1) + on(host) "
+                "clamp_max(((max by(host) (kernel_all_pressure_memory_full_pct{host=~\"$host\"})) > bool 10 or on(host) (0 * max by(host) (hinv_ncpu{host=~\"$host\"}))) + on(host) ((max by(host) (mem_util_commit_pct{host=~\"$host\"})) >= bool 92 or on(host) (0 * max by(host) (hinv_ncpu{host=~\"$host\"}))) + on(host) ((max by(host) (filesys_full{host=~\"$host\"} unless on(host, instname) (filesys_readonly{host=~\"$host\"} == 1))) >= bool 90 or on(host) (0 * max by(host) (hinv_ncpu{host=~\"$host\"}))), 1)"
                 ")"
             ),
             legend_format="Host Impact Verdict",
@@ -498,8 +500,8 @@ def build_dashboard() -> Dict[str, Any]:
             ),
             grid_pos={"h": 4, "w": 5, "x": 5, "y": 11},
             expr=(
-                "((time() - timestamp(kernel_all_uptime{host=~\"$host\"})) <= 30) * ("
-                "1 + 3 * (1 - (sli:pcp_win_avail_pipeline:good_min{host=~\"$host\"} * sli:pcp_win_avail_freshness:good_min{host=~\"$host\"} * sli:pcp_win_avail_overhead:good_min{host=~\"$host\"}))"
+                "(time() - max by(host) (timestamp(kernel_all_uptime{host=~\"$host\"})) <= bool 30) * on(host) ("
+                "1 + 3 * (1 - (sli:pcp_win_avail_pipeline:good_min{host=~\"$host\"} * on(host) sli:pcp_win_avail_freshness:good_min{host=~\"$host\"} * on(host) sli:pcp_win_avail_overhead:good_min{host=~\"$host\"}))"
                 ")"
             ),
             legend_format="Availability Lens (SLI-A1..A3)",
@@ -518,8 +520,8 @@ def build_dashboard() -> Dict[str, Any]:
             ),
             grid_pos={"h": 4, "w": 5, "x": 10, "y": 11},
             expr=(
-                "((time() - timestamp(kernel_all_uptime{host=~\"$host\"})) <= 30) * ("
-                "1 + 3 * (1 - (sli:pcp_win_intent_coverage:good_min{host=~\"$host\"} * sli:pcp_win_intent_attribution:good_min{host=~\"$host\"} * sli:pcp_win_intent_estats:good_min{host=~\"$host\"}))"
+                "(time() - max by(host) (timestamp(kernel_all_uptime{host=~\"$host\"})) <= bool 30) * on(host) ("
+                "1 + 3 * (1 - (sli:pcp_win_intent_coverage:good_min{host=~\"$host\"} * on(host) sli:pcp_win_intent_attribution:good_min{host=~\"$host\"} * on(host) sli:pcp_win_intent_estats:good_min{host=~\"$host\"}))"
                 ")"
             ),
             legend_format="Functional Intent Lens (SLI-B1..B3)",
@@ -559,7 +561,7 @@ def build_dashboard() -> Dict[str, Any]:
             panel_id=11,
             title="3A. Are tasks stalling for memory? (Memory Pressure: some & full % of wall time)",
             subtitle_and_desc=(
-                "Subtitle: Rate of kernel.all.pressure.memory.{some,full}.total as % of wall time + Windows hard-fault page-in stalls | Bad direction: higher (Watch >=1% some, Critical >=10% some or any non-zero full).\n"
+                "Subtitle: [Needs a PMDA exporting kernel.all.pressure.*; stock PCP-for-Windows has none, so this panel is empty there] Rate of kernel.all.pressure.memory.{some,full}.total as % of wall time + Windows hard-fault page-in stalls | Bad direction: higher (Watch >=1% some, Critical >=10% some or any non-zero full).\n"
                 "PCP Metrics: kernel.all.pressure.memory.some.total, kernel.all.pressure.memory.full.total (derived: kernel.all.pressure.memory.{some,full}.pct)"
             ),
             grid_pos={"h": 7, "w": 8, "x": 0, "y": 15},
@@ -591,7 +593,7 @@ def build_dashboard() -> Dict[str, Any]:
             panel_id=12,
             title="3B. Are runnable threads stalling for a CPU or preempted by DPC/ISR? (CPU & IRQ Pressure %)",
             subtitle_and_desc=(
-                "Subtitle: Rate of kernel.all.pressure.cpu.some.total and kernel.all.pressure.irq.full.total as % of wall time | Bad direction: higher (Warning >=5%, Critical >=25% CPU some or >=15% IRQ/DPC full).\n"
+                "Subtitle: [Needs a PMDA exporting kernel.all.pressure.*; stock PCP-for-Windows has none, so this panel is empty there] Rate of kernel.all.pressure.cpu.some.total and kernel.all.pressure.irq.full.total as % of wall time | Bad direction: higher (Warning >=5%, Critical >=25% CPU some or >=15% IRQ/DPC full).\n"
                 "PCP Metrics: kernel.all.pressure.cpu.some.total, kernel.all.pressure.irq.full.total (Rules: PSI-01, PSI-04)"
             ),
             grid_pos={"h": 7, "w": 8, "x": 8, "y": 15},
@@ -623,7 +625,7 @@ def build_dashboard() -> Dict[str, Any]:
             panel_id=13,
             title="3C. Are threads blocked waiting on disk I/O completion? (Storage I/O Pressure: some & full %)",
             subtitle_and_desc=(
-                "Subtitle: Rate of kernel.all.pressure.io.{some,full}.total as % of wall time | Bad direction: higher (Warning >=10% some, Critical >=40% some or >=20% full).\n"
+                "Subtitle: [Needs a PMDA exporting kernel.all.pressure.*; stock PCP-for-Windows has none, so this panel is empty there] Rate of kernel.all.pressure.io.{some,full}.total as % of wall time | Bad direction: higher (Warning >=10% some, Critical >=40% some or >=20% full).\n"
                 "PCP Metrics: kernel.all.pressure.io.some.total, kernel.all.pressure.io.full.total (Rule: PSI-03)"
             ),
             grid_pos={"h": 7, "w": 8, "x": 16, "y": 15},
@@ -825,7 +827,7 @@ def build_dashboard() -> Dict[str, Any]:
                 {
                     "datasource": _ds(),
                     "expr": "topk(8, 100 * (rate(kernel_percpu_cpu_dpc{host=~\"$host\"}[$__rate_interval]) + rate(kernel_percpu_cpu_intr{host=~\"$host\"}[$__rate_interval])))",
-                    "legendFormat": "Core {{instance}} (DPC + ISR %)",
+                    "legendFormat": "Core {{instname}} (DPC + ISR %)",
                     "refId": "A",
                 },
                 {
@@ -862,7 +864,7 @@ def build_dashboard() -> Dict[str, Any]:
                 },
                 {
                     "datasource": _ds(),
-                    "expr": "kernel_all_load{host=~\"$host\", instance=\"1 minute\"} / clamp_min(hinv_ncpu{host=~\"$host\"}, 1)",
+                    "expr": "max by(host) (kernel_all_load{host=~\"$host\", instname=\"1 minute\"}) / clamp_min(max by(host) (hinv_ncpu{host=~\"$host\"}), 1)",
                     "legendFormat": "1m Load Average / Logical CPU",
                     "refId": "B",
                 },
@@ -937,7 +939,7 @@ def build_dashboard() -> Dict[str, Any]:
                 {
                     "datasource": _ds(),
                     "expr": "rate(disk_dev_read_time{host=~\"$host\"}[$__rate_interval]) / clamp_min(rate(disk_dev_read{host=~\"$host\"}[$__rate_interval]), 1)",
-                    "legendFormat": "Disk {{instance}} Read Await (counter mean ms)",
+                    "legendFormat": "Disk {{instname}} Read Await (counter mean ms)",
                     "refId": "C",
                 },
             ],
@@ -975,7 +977,7 @@ def build_dashboard() -> Dict[str, Any]:
                 {
                     "datasource": _ds(),
                     "expr": "rate(disk_dev_write_time{host=~\"$host\"}[$__rate_interval]) / clamp_min(rate(disk_dev_write{host=~\"$host\"}[$__rate_interval]), 1)",
-                    "legendFormat": "Disk {{instance}} Write Await (counter mean ms)",
+                    "legendFormat": "Disk {{instname}} Write Await (counter mean ms)",
                     "refId": "C",
                 },
             ],
@@ -1001,7 +1003,7 @@ def build_dashboard() -> Dict[str, Any]:
                 {
                     "datasource": _ds(),
                     "expr": "max_over_time(disk_dev_queue_len{host=~\"$host\"}[$__interval])",
-                    "legendFormat": "Disk {{instance}} Max Queue Depth",
+                    "legendFormat": "Disk {{instname}} Max Queue Depth",
                     "refId": "A",
                 },
             ],
@@ -1027,7 +1029,7 @@ def build_dashboard() -> Dict[str, Any]:
                 {
                     "datasource": _ds(),
                     "expr": "100 * rate(disk_dev_split_io{host=~\"$host\"}[$__rate_interval]) / clamp_min(rate(disk_dev_total{host=~\"$host\"}[$__rate_interval]), 1)",
-                    "legendFormat": "Disk {{instance}} Split I/O Ratio (%)",
+                    "legendFormat": "Disk {{instname}} Split I/O Ratio (%)",
                     "refId": "A",
                 },
             ],
@@ -1056,19 +1058,19 @@ def build_dashboard() -> Dict[str, Any]:
             targets=[
                 {
                     "datasource": _ds(),
-                    "expr": "quantile by(host) (0.50, network_persocket_round_trip_rtt{host=~\"$host\", state=\"ESTAB\"})",
+                    "expr": "quantile by(host) (0.50, network_persocket_round_trip_rtt{host=~\"$host\"} > 0)",
                     "legendFormat": "P50 Socket RTT (Typical Customer / Peer)",
                     "refId": "A",
                 },
                 {
                     "datasource": _ds(),
-                    "expr": "quantile by(host) (0.99, network_persocket_round_trip_rtt{host=~\"$host\", state=\"ESTAB\"})",
+                    "expr": "quantile by(host) (0.99, network_persocket_round_trip_rtt{host=~\"$host\"} > 0)",
                     "legendFormat": "P99 Socket RTT (Tail Customer / Peer)",
                     "refId": "B",
                 },
                 {
                     "datasource": _ds(),
-                    "expr": "max by(host) (network_persocket_round_trip_rtt{host=~\"$host\", state=\"ESTAB\"})",
+                    "expr": "max by(host) (network_persocket_round_trip_rtt{host=~\"$host\"})",
                     "legendFormat": "Max Single-Socket RTT",
                     "refId": "C",
                 },
@@ -1132,7 +1134,7 @@ def build_dashboard() -> Dict[str, Any]:
                 },
                 {
                     "datasource": _ds(),
-                    "expr": "count by(host) (network_persocket_backoff{host=~\"$host\"} >= 3) or vector(0)",
+                    "expr": "count by(host) (network_persocket_backoff{host=~\"$host\"} >= 3) or on(host) (0 * max by(host) (hinv_ncpu{host=~\"$host\"}))",
                     "legendFormat": "Sockets Stuck in RTO Backoff >= 3 (SCK-03)",
                     "refId": "B",
                 },
@@ -1232,8 +1234,8 @@ def build_dashboard() -> Dict[str, Any]:
             targets=[
                 {
                     "datasource": _ds(),
-                    "expr": "filesys_full{host=~\"$host\"}",
-                    "legendFormat": "Volume {{instance}} Used (%)",
+                    "expr": "(filesys_full{host=~\"$host\"} unless on(host, instname) (filesys_readonly{host=~\"$host\"} == 1))",
+                    "legendFormat": "Volume {{instname}} Used (%)",
                     "refId": "A",
                 },
             ],
@@ -1296,7 +1298,7 @@ def build_dashboard() -> Dict[str, Any]:
             targets=[
                 {
                     "datasource": _ds(),
-                    "expr": "count by(host) (network_persocket_state{host=~\"$host\", state=\"CLOSE-WAIT\"}) or vector(0)",
+                    "expr": "count by(host) (network_persocket_state{host=~\"$host\"} == 8) or on(host) (0 * max by(host) (hinv_ncpu{host=~\"$host\"}))",
                     "legendFormat": "CLOSE-WAIT Leaked Sockets (Count, SCK-04 >50)",
                     "refId": "A",
                 },
@@ -1390,14 +1392,14 @@ def build_dashboard() -> Dict[str, Any]:
             targets=[
                 {
                     "datasource": _ds(),
-                    "expr": "topk(10, network_persocket_round_trip_rtt{host=~\"$host\", state=~\"ESTAB|CLOSE-WAIT\"})",
+                    "expr": "topk(10, network_persocket_round_trip_rtt{host=~\"$host\"} > 0)",
                     "format": "table",
                     "instant": True,
                     "refId": "A",
                 },
                 {
                     "datasource": _ds(),
-                    "expr": "topk(10, network_persocket_sendq{host=~\"$host\", state=~\"ESTAB|CLOSE-WAIT\"})",
+                    "expr": "topk(10, network_persocket_sendq{host=~\"$host\"})",
                     "format": "table",
                     "instant": True,
                     "refId": "B",
@@ -1423,25 +1425,25 @@ def build_dashboard() -> Dict[str, Any]:
             targets=[
                 {
                     "datasource": _ds(),
-                    "expr": "rate(eventlog_system_records{host=~\"$host\"}[$__rate_interval]) or vector(0)",
+                    "expr": "rate(eventlog_system_records{host=~\"$host\"}[$__rate_interval])",
                     "legendFormat": "System Event Log Rate / sec (eventlog.system.records)",
                     "refId": "A",
                 },
                 {
                     "datasource": _ds(),
-                    "expr": "rate(eventlog_application_records{host=~\"$host\"}[$__rate_interval]) or vector(0)",
+                    "expr": "rate(eventlog_application_records{host=~\"$host\"}[$__rate_interval])",
                     "legendFormat": "Application Event Log Rate / sec (eventlog.application.records)",
                     "refId": "B",
                 },
                 {
                     "datasource": _ds(),
-                    "expr": "count by(host) (service_state{host=~\"$host\"} == 2 or service_state{host=~\"$host\"} == 3) or vector(0)",
+                    "expr": "count by(host) (service_state{host=~\"$host\"} == 2 or service_state{host=~\"$host\"} == 3) or on(host) (0 * max by(host) (hinv_ncpu{host=~\"$host\"}))",
                     "legendFormat": "Services Stuck in START/STOP_PENDING (SVC-01)",
                     "refId": "C",
                 },
                 {
                     "datasource": _ds(),
-                    "expr": "rate(pmcd_pmie_eval_true{host=~\"$host\"}[$__rate_interval]) or vector(0)",
+                    "expr": "rate(pmcd_pmie_eval_true{host=~\"$host\"}[$__rate_interval])",
                     "legendFormat": "Fired windows.pmie Alert Evaluations / sec",
                     "refId": "D",
                 },
@@ -1779,6 +1781,7 @@ if __name__ == "__main__":
     # Running this file puts grafana/ on sys.path, so the sibling module imports directly.
     from linux_dashboard import build_linux_dashboard, lint_linux_dashboard
     from linux_rules import write_rules
+    from windows_rules import write_rules as write_windows_rules
 
     dash = build_dashboard()
     lint_dashboard(dash)
@@ -1792,6 +1795,10 @@ if __name__ == "__main__":
     linux_path = Path(__file__).resolve().parent / "pcp_linux_host_and_socket_health_dashboard.json"
     linux_path.write_text(json.dumps(linux_dash, indent=2) + "\n", encoding="utf-8")
     print(f"Wrote {linux_path} ({linux_path.stat().st_size:,} bytes)")
+
+    windows_rules_path = Path(__file__).resolve().parent / "pcp_windows_slo_recording_and_alert_rules.yml"
+    write_windows_rules(windows_rules_path)
+    print(f"Wrote {windows_rules_path} ({windows_rules_path.stat().st_size:,} bytes)")
 
     rules_path = Path(__file__).resolve().parent / "pcp_linux_slo_recording_and_alert_rules.yml"
     write_rules(rules_path)

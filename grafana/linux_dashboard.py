@@ -224,6 +224,10 @@ PANEL_OVERRIDES: Dict[int, Dict[str, Any]] = {
         },
     },
     13: {
+        "desc": (
+            "Subtitle: Rate of kernel.all.pressure.io.{some,full}.total as % of wall time | Bad direction: higher (Warning >=10% some, Critical >=40% some or >=20% full).\n"
+            "PCP Metrics: kernel.all.pressure.io.some.total, kernel.all.pressure.io.full.total (microsecond counters: % = rate / 1e4; Rule: PSI-03)"
+        ),
         "targets": {
             "A": (_psi_pct("io", "some"), "I/O Pressure — some (% wall time >=1 task blocked on disk)"),
             "B": (_psi_pct("io", "full"), "I/O Pressure — full (% wall time host I/O-bound)"),

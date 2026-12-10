@@ -1304,7 +1304,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Subtitle: Rate of kernel.all.pressure.io.{some,full}.total as % of wall time | Bad direction: higher (Warning >=10% some, Critical >=40% some or >=20% full).\nPCP Metrics: kernel.all.pressure.io.some.total, kernel.all.pressure.io.full.total (Rule: PSI-03)\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-3-summary-signals-and-psi-pressure",
+      "description": "Subtitle: Rate of kernel.all.pressure.io.{some,full}.total as % of wall time | Bad direction: higher (Warning >=10% some, Critical >=40% some or >=20% full).\nPCP Metrics: kernel.all.pressure.io.some.total, kernel.all.pressure.io.full.total (microsecond counters: % = rate / 1e4; Rule: PSI-03)\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-3-summary-signals-and-psi-pressure",
       "fieldConfig": {
         "defaults": {
           "color": {
