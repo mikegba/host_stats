@@ -154,7 +154,9 @@ def main() -> None:
                 assert svg_count >= 2, f"Expected >=2 SVG time-series graphs in App 1 popover {idx}, got {svg_count}"
                 assert not errors1, f"App 1 error on pill {idx}: {errors1}"
                 app1_texts.append(page1.inner_text("#popover-card"))
-            _assert_os_vocabulary(server_os, "App 1 /", app1_texts, "windows.pmie")
+            _assert_os_vocabulary(server_os, "App 1 /", app1_texts, "CPU & NT Kernel Scheduler")
+            # Case-insensitive: the heading is CSS-uppercased and inner_text applies text-transform.
+            assert "host_stats rule alerts" in "\n".join(app1_texts).lower(), "App 1: host_stats rule label missing"
 
             page1.locator("#pill-bar > button").nth(0).click()
             page1.wait_for_timeout(200)
