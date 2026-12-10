@@ -1776,8 +1776,23 @@ def lint_dashboard(dashboard: Dict[str, Any]) -> None:
 
 
 if __name__ == "__main__":
+    # Running this file puts grafana/ on sys.path, so the sibling module imports directly.
+    from linux_dashboard import build_linux_dashboard, lint_linux_dashboard
+    from linux_rules import write_rules
+
     dash = build_dashboard()
     lint_dashboard(dash)
     out_path = Path(__file__).resolve().parent / "pcp_windows_host_and_socket_health_dashboard.json"
     out_path.write_text(json.dumps(dash, indent=2) + "\n", encoding="utf-8")
     print(f"Wrote {out_path} ({out_path.stat().st_size:,} bytes)")
+
+    linux_dash = build_linux_dashboard(dash)
+    lint_dashboard(linux_dash)
+    lint_linux_dashboard(linux_dash)
+    linux_path = Path(__file__).resolve().parent / "pcp_linux_host_and_socket_health_dashboard.json"
+    linux_path.write_text(json.dumps(linux_dash, indent=2) + "\n", encoding="utf-8")
+    print(f"Wrote {linux_path} ({linux_path.stat().st_size:,} bytes)")
+
+    rules_path = Path(__file__).resolve().parent / "pcp_linux_slo_recording_and_alert_rules.yml"
+    write_rules(rules_path)
+    print(f"Wrote {rules_path} ({rules_path.stat().st_size:,} bytes)")

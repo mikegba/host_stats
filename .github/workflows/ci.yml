@@ -51,6 +51,9 @@ jobs:
       - name: Run Grafana Dashboard-as-Code Linter
         run: python grafana/generate_dashboard.py
 
+      - name: Generated Grafana dashboards and rules match the committed files
+        run: git diff --exit-code -- grafana/
+
       - name: Run unit + Linux kernel integration tests
         run: python -m unittest discover -s tests -p "test_*.py" -v
 

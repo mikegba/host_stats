@@ -853,7 +853,7 @@ def _apply_linux_sli_semantics(slis: List[Dict], snapshot: Dict) -> None:
 # Linux catalog overrides
 # ---------------------------------------------------------------------------
 # PMIDs, units and help text below are pmdalinux's own (captured with `pminfo -dmT` on
-# PCP 6, Linux 6.6). Where the collector derives a value with no PCP metric of its own,
+# PCP 7.1.1, Linux 6.6). Where the collector derives a value with no PCP metric of its own,
 # the entry names the kernel source instead of inventing a PMID. ``display_name`` is
 # shown in place of the catalog key, which keeps its Windows-era name as the UI's
 # lookup key on both OSes.

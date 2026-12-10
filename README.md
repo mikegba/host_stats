@@ -48,7 +48,13 @@ python3 -m host_stats.web_server --port 8765
 
 On Linux, PSI, load average, disk await/%util, per-socket RTT, send-queue and TCP retransmissions are
 read from the kernel rather than modelled. Each snapshot's `platform.provenance` states the fidelity of every
-signal. The Windows→Linux mapping, its reasoning and the open decisions are in
+signal.
+
+For Grafana, `python grafana/generate_dashboard.py` also writes a Linux dashboard
+(`grafana/pcp_linux_host_and_socket_health_dashboard.json`) and Linux recording/alert rules
+(`grafana/pcp_linux_slo_recording_and_alert_rules.yml`). Both use pmdalinux metric names and were checked against
+a live pmproxy. The PMDAs they need and the Prometheus scrape config are covered in
+[`docs/LINUX_PORT.md`](docs/LINUX_PORT.md#grafana-on-linux). The Windows→Linux mapping, its reasoning and the open decisions are in
 [`docs/LINUX_PORT.md`](docs/LINUX_PORT.md).
 
 ---
