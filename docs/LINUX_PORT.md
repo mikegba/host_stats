@@ -44,7 +44,7 @@ No root is needed. Running as root additionally resolves the owning PID of *ever
 | `memory.paged_mb` | Paged pool | `SReclaimable` | equivalent: kernel memory the kernel can give back |
 | `memory.handles` | system handle count | allocated file handles (`file-nr`) | equivalent (see open decision 3) |
 | `psi.*` | **synthesized** from utilisation | `/proc/pressure/{cpu,memory,io}` | **measured**: PSI is a native Linux signal |
-| `psi["irq.full"]` | synthesized from DPC share | `/proc/pressure/irq` if present, else irq+softirq share | measured or proxy (shown in provenance) |
+| `psi["irq.full"]` | synthesized from DPC share | `/proc/pressure/irq` if present, else irq+softirq share; the model's value when the kernel has no PSI at all | measured, proxy or synthesized (shown in provenance) |
 | `disk.*_mb_s` | sum of per-process I/O counters | `/proc/diskstats` on physical devices | measured (Windows also counts pipe/network I/O through processes) |
 | `disk.*_await_ms` | **synthesized** | worst device `Δticks/Δios` | measured |
 | `disk.*_p50_ms` / `*_p99_ms` | **synthesized** | temporal percentile of 1 s await over 60 s | derived (true per-I/O percentiles need eBPF; see deferred work) |
@@ -54,7 +54,7 @@ No root is needed. Running as root additionally resolves the owning PID of *ever
 | `network.rtt_*` | **synthesized** placeholder | `tcp_info.tcpi_rtt` via sock_diag | **measured** per socket |
 | `network.sendq_*` | **synthesized** placeholder | sock_diag send-queue bytes | **measured** |
 | `network.retrans_*` | **synthesized** placeholder | `Δ RetransSegs / Δ OutSegs` (`/proc/net/snmp`) | **measured** |
-| `network.sockets[].pid` | `GetExtendedTcpTable` owner PID | inode → `/proc/<pid>/fd` | measured for own processes; all when root |
+| `network.sockets[].pid` | `GetExtendedTcpTable` owner PID | inode → `/proc/<pid>/fd` | measured where `/proc/<pid>/fd` is readable (all when root; not for other users' or non-dumpable processes when unprivileged); a socket whose owner was refused is marked `owner_hidden` |
 
 ### Commit charge is the one mapping that would have produced false incidents
 
@@ -116,8 +116,9 @@ repeat that comparison. PR #2 then changes Windows text deliberately, where the 
 untrue: the SLO window and budget labels (24 h in memory, 7.2-minute budget, not 28 days), the
 NOT JUDGED and unknown-share states, the PSI "not measured" details where PSI is synthesized, and
 SLI-B1's name ("every measured domain"). `tests/validate_dashboards.py` checks the reverse
-on every run: on Linux no Windows-only term may appear in either app, and on Windows the original
-wording must be present. `tests/test_linux_collector.py` checks the Linux catalog, rule and SLI text
+on every run: on Linux no Windows-only term may appear in either app (live views, App 1 popovers
+and App 2 simulations; App 1's simulation buttons are not clicked), and on Windows one marker
+phrase of the original wording must be present in each app. `tests/test_linux_collector.py` checks the Linux catalog, rule and SLI text
 the same way.
 
 ### PCP pmproxy bridge (slice 4)
@@ -195,11 +196,12 @@ pminfo -f pmcd.pmie.configfile pmcd.pmie.eval.unknown   # which pmie instances, 
 pmie -C -c <configfile>                                # parse check only: prints nothing, exit status 0 if valid
 # A config's own "delta = 2 min;" overrides -t, and a rule is unknown until it has the samples it
 # needs: a rule on a counter over `@0..N` is unknown for its first N+1 evaluations. Evaluate a
-# copy with a short delta, long enough for the config's longest window plus 3 more evaluations,
+# copy with a short delta (and -t for a config with no delta line), long enough for the config's
+# longest window plus 5 more evaluations,
 # and judge each rule only by its last 3 evaluations:
 N=$(grep -oE '@0\.\.[0-9]+' <configfile> | sed 's/@0\.\.//' | sort -n | tail -1)
 sed -E 's/^(\s*delta\s*=).*/\1 5 sec;/' <configfile> > /path/to/short.cf
-pmie -v -c /path/to/short.cf -T $(( (${N:-0} + 5) * 5 ))sec > /path/to/pmie-v.log
+pmie -v -t 5sec -c /path/to/short.cf -T $(( (${N:-0} + 5) * 5 ))sec > /path/to/pmie-v.log
 awk -F': *' 'NF==2 && $2 ~ /^(true|false|unknown)$/ { seq[$1] = seq[$1] substr($2,1,1) }
              END { for (r in seq) if (substr(seq[r], length(seq[r]) - 2) == "uuu") print r, seq[r] }' /path/to/pmie-v.log
 ```
@@ -242,9 +244,10 @@ relax SLI-A2: an unknown evaluation is a rule that cannot see what it was writte
 | ~~PR #2 review (R1): SLI-A3's CPU share was taken over the time since the previous request (back-to-back requests read 4.98% vs 0.14% at 1 s), and each start-up recorded an invented bad minute~~ Resolved (R1): the share is averaged over a rolling 10..60 s window and is None (not judged) before that; an SLI sample is good, bad or not judged (`null`) when an input was not measured (A3 before its window, A6 with no volumes, A7 with no interfaces), and a minute with only unjudged samples is unknown. A bad sample is never hidden by unjudged ones | — | Closed |
 | ~~PR #2 review (R1): the apps showed fixed or 28-day figures for an in-memory 24 h window (Unknown Share 0.0%, "28d" budget of 201 min, Coverage tile always OK, page badge from the current minute, invented fallbacks)~~ Resolved (R1): budget is (1 - 99.5%) x 1,440 = 7.2 min, a constant over the in-memory window's capacity (not over the minutes actually held, as R1's commit message says); the Unknown Share, the Coverage tile (from SLI-A2/B1) and the page badge (fast burn >= 14.4x) are computed; burn legends say 1 h / 6 h; unjudged verdicts render as NOT JUDGED; the pill draws a lone point as a dot | — | Closed |
 | ~~R1 gate review: a wall-clock step back merged every real minute until the clock caught up into one (R1's `idx > cur` guard)~~ Resolved (R2): minutes are aligned to the wall clock once at start-up and then advance with monotonic time, so wall steps neither merge nor invent minutes; tests drive monotonic time with the wall clock stepped back 30 min and forward 3 h | — | Closed |
+| ~~R3 gate review: the in-memory window held 1,441 minutes (1,440 finished plus the current one); per-SLI unknown minutes left out an unjudged current minute; App 2's SLI summary and page badge read OK from stale data; unjudged states had three labels; App 1's simulations left the breaching SLI at 100% compliance; a test stepped a clock by exactly the 60 s window limit, so float rounding made it fail at random~~ Resolved (R4): history keeps 1,439 finished minutes plus the current one; unknown minutes count an unjudged current minute; stale data reads UNKNOWN (STALE); one label, NOT JUDGED; the simulations set the breaching SLI's compliance; the test clocks are exact | — | Closed |
 | ~~R1 gate review: synthesized PSI was shown beside its limit as a passed check, and SLI-B1 counted the modelled PSI domain as coverage~~ Resolved (R2): the detail says "not measured (synthesized here, not judged)"; SLI-B1 counts the measured domains only (5/5 where PSI is synthesized), and a real missing domain is still a breach | — | Closed |
-| ~~R1 gate review: unprivileged Linux, another user's socket made SLI-B2 bad~~ Resolved (R3; R2's fix failed open): the Linux collector marks a socket `owner_hidden` only when it runs unprivileged and the socket belongs to another uid with a real inode (`socket_owner_hidden()`); B2 counts those and does not judge them, and every other socket is attributed only with a PID > 0 and a process name, so an unmatched socket as root, our own, or an orphan is bad, and so is a Windows socket with owning PID 0 ("Idle", which R2 still passed). All hidden -> not judged. Tests use records shaped as each backend emits them | — | Closed |
-| ~~R1 gate review: per-SLI `budget_28d_min` still in the API; simulations wrote 28-day-scale budget history; unmeasured lens drawn green; SLO % tile showed one lens alone~~ Resolved (R2) | — | Closed |
+| ~~R1 gate review: unprivileged Linux, another user's socket made SLI-B2 bad~~ Resolved (R4; R2's fix failed open, R3's inferred hiding from uids): the owner scan (`scan_socket_owners()`) records the uids of processes whose `/proc/<pid>/fd` refused this collector, and a socket is `owner_hidden` only when its owner was not found, it has a real inode, and a process of its uid refused us. That covers other users' processes and our own non-dumpable ones (the reference host refuses some of its own uid's), and excuses nothing where nothing was refused (root, CAP_DAC_READ_SEARCH). B2 counts hidden sockets without judging them; every other socket needs a PID > 0 and a process name (a Windows socket with owning PID 0, "Idle", is unattributed); all hidden -> not judged | — | Closed |
+| ~~R1 gate review: per-SLI `budget_28d_min` still in the API; simulations wrote 28-day-scale budget history; unmeasured lens drawn green; SLO % tile showed one lens alone~~ Resolved in R2 for App 2 and the API, and in R3 for App 1, which R2 had missed | — | Closed |
 | R1's and R2's commit messages overstated their red-first counts (R1: "13 red"; R2: "12" for R1 and "every new R2 test"). The R2 gate's Record-integrity reviewer re-derived them with the old behaviour patched back in: 11 of R1's 17 new engine tests and 7 of R2's 8 new tests fail behaviourally; the others are fail-open guards or failed only because a new function did not exist | Recorded so the counts are not repeated (lessons log, 2026-12-10) | From R3 on, each count in a commit message is printed by a command named beside it |
 | SLI-A3's CPU window cannot fill above 60 samples/s (600-point buffer), and after a gap of more than 50 s it can fall back to not measured for up to 10 s (the window keeps no reading older than 60 s and needs one at least 10 s old); either leaves A3 and Lens A not judged. The start-up priming samples count toward the SLO | Sampling is driven by requests; owner decision 2026-12-10: fixed by the fixed-timer sampler | Issue #5 |
 | Page badge pages on few judged minutes (1 bad among 13 or fewer judged minutes is >= 14.4x; a bad first minute is 200x) | A minimum-evidence rule for paging belongs with the alerting design | Issue #3 (pmie burn alerts) |
