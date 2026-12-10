@@ -41,6 +41,34 @@ def _status_color(pct: float, warn: float = 70.0, crit: float = 88.0) -> str:
     return ACCENT_BLUE
 
 
+
+def sparkline_runs(
+    series: list, x: int, y: int, w: int, h: int, max_val: float = 100.0
+) -> List[List[Tuple[int, int]]]:
+    """Canvas points for ``series``, split into runs at gaps.
+
+    ``None`` entries are gaps (no sample) and break the line. Each run is a list of (x, y)
+    pixel points inside the box (x, y, w, h); a run of one point is a lone measurement. The
+    y scale tops out at ``max_val`` or the largest measured value, whichever is larger.
+    """
+    measured = [v for v in series if v is not None]
+    if not measured:
+        return []
+    top = max(max_val, max(measured), 1.0)
+    n = len(series)
+    runs: List[List[Tuple[int, int]]] = []
+    run: List[Tuple[int, int]] = []
+    for i, val in enumerate(list(series) + [None]):
+        if val is None:
+            if run:
+                runs.append(run)
+            run = []
+            continue
+        px = x + int((i / max(1, n - 1)) * w)
+        py = y + h - int(min(1.0, val / top) * (h - 4)) - 2
+        run.append((px, py))
+    return runs
+
 class HostStatsDesktopApp:
     """Frameless menu-bar micro-widget pill + PCP-aware popover flyouts."""
 
@@ -299,21 +327,13 @@ class HostStatsDesktopApp:
     def _draw_sparkline(self, c: tk.Canvas, x: int, y: int, w: int, h: int, series: list, color: str, max_val: float = 100.0) -> None:
         """Draw ``series`` as a line; None entries are gaps (no sample), drawn as breaks."""
         c.create_rectangle(x, y, x + w, y + h, fill=BG_PANEL, outline=BORDER_COLOR)
-        measured = [v for v in series if v is not None]
-        if not measured:
-            return
-        top = max(max_val, max(measured), 1.0)
-        n = len(series)
-        segment: List[int] = []
-        for i, val in enumerate(list(series) + [None]):
-            if val is None:
-                if len(segment) >= 4:
-                    c.create_line(*segment, fill=color, width=2, smooth=True)
-                segment = []
-                continue
-            px = x + int((i / max(1, n - 1)) * w)
-            py = y + h - int(min(1.0, val / top) * (h - 4)) - 2
-            segment.extend((px, py))
+        for run in sparkline_runs(series, x, y, w, h, max_val):
+            if len(run) == 1:
+                # A lone measured point between gaps: a dot, so it is not silently dropped.
+                px, py = run[0]
+                c.create_oval(px - 2, py - 2, px + 2, py + 2, fill=color, outline=color)
+            else:
+                c.create_line(*[v for pt in run for v in pt], fill=color, width=2, smooth=True)
 
     def _draw_pcp_tooltip_footer(self, c: tk.Canvas, default_metric: str) -> None:
         """Renders the bottom PCP Metric & Help Text (-T) mouseover inspector panel."""

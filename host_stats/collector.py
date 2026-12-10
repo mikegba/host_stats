@@ -26,10 +26,13 @@ from .pcp_catalog import (
     metric_catalog_for,
 )
 
-# ---------------------------------------------------------------------------
-# Win32 / NT Native Structure Definitions (ctypes)
-# ---------------------------------------------------------------------------
-
+# Good-minute SLO engine constants.
+SLO_WINDOW_MIN = 1440  # minutes of SLO history held in memory (24 h)
+LENS_OBJECTIVE_PCT = 99.5  # both lenses' good-minute objective
+# Collector CPU share (SLI-A3) is averaged over a window of at least this many seconds, and
+# never reaches back further than the maximum, so request frequency cannot distort it.
+SELF_CPU_MIN_WINDOW_S = 10.0
+SELF_CPU_MAX_WINDOW_S = 60.0
 
 
 class HostTelemetryCollector:
@@ -145,18 +148,23 @@ class HostTelemetryCollector:
         # tests (epoch seconds).
         self._clock = time.time
         self._cur_minute_idx: int = int(self._clock() // 60)
-        self._cur_min_a_good: bool = True
-        self._cur_min_b_good: bool = True
+        # Current-minute state: None until a sample in this minute judges it (see fold_minute).
+        self._cur_min_a_good: Optional[bool] = None
+        self._cur_min_b_good: Optional[bool] = None
         self.slo_minutes_a: deque[Optional[int]] = deque(maxlen=1440)
         self.slo_minutes_b: deque[Optional[int]] = deque(maxlen=1440)
 
-        # Collector self-measurement baseline: (wall clock, process CPU seconds) of the
-        # previous sample, for SLI-A2/A3 and the snapshot's `collector` block.
-        self._prev_self_sample: Optional[Tuple[float, float]] = None
+        # Collector self-measurement: (wall clock, process CPU seconds) readings of recent
+        # samples, for SLI-A2/A3 and the snapshot's `collector` block. _perf_clock and
+        # _cpu_clock are seams for tests.
+        self._perf_clock = time.perf_counter
+        self._cpu_clock = time.process_time
+        self._self_points: deque[Tuple[float, float]] = deque(maxlen=600)
+        self._prev_self_wall: Optional[float] = None
 
-        # Per-SLI good-minute history (1 good, 0 bad), recorded from real samples only.
+        # Per-SLI minute history (1 good, 0 bad, None unknown), recorded from real samples only.
         self._sli_minutes: Dict[str, deque] = {}
-        self._sli_cur_good: Dict[str, bool] = {}
+        self._sli_cur_good: Dict[str, Optional[bool]] = {}
 
         # Prime the counter baselines (CPU, disk and network deltas need a previous reading).
         # History before these samples is a gap (None), never an invented trajectory.
@@ -174,21 +182,23 @@ class HostTelemetryCollector:
     def _update_sli_minutes(self, slis: List[Dict], new_minute: bool, skipped: int = 0) -> None:
         """Fold this sample into each SLI's current minute and set its compliance fields.
 
-        A minute is good only if every sample in it was good (same rule as the lenses). On a
-        new minute the finished one is recorded first, then ``skipped`` unknown minutes (None)
-        for minutes with no sample at all. History keeps the last 1440 minutes.
+        Samples fold into the minute by :func:`fold_minute` (same rule as the lenses). On a
+        new minute the finished one is recorded first (1, 0 or None), then ``skipped`` unknown
+        minutes (None) for minutes with no sample at all. History keeps the last
+        :data:`SLO_WINDOW_MIN` minutes.
         """
         for s in slis:
             sid = s["id"]
-            history = self._sli_minutes.setdefault(sid, deque(maxlen=1440))
+            history = self._sli_minutes.setdefault(sid, deque(maxlen=SLO_WINDOW_MIN))
             if new_minute and sid in self._sli_cur_good:
-                history.append(1 if self._sli_cur_good[sid] else 0)
+                history.append(_minute_value(self._sli_cur_good[sid]))
                 history.extend([None] * skipped)
-                self._sli_cur_good[sid] = bool(s["good"])
+                self._sli_cur_good[sid] = fold_minute(None, s["good"])
             else:
-                self._sli_cur_good[sid] = self._sli_cur_good.get(sid, True) and bool(s["good"])
-            s["compliance_pct"] = minute_compliance_pct(history, self._sli_cur_good[sid])
-            s["judged_minutes"] = sum(1 for m in history if m is not None) + 1
+                self._sli_cur_good[sid] = fold_minute(self._sli_cur_good.get(sid), s["good"])
+            current = self._sli_cur_good[sid]
+            s["compliance_pct"] = minute_compliance_pct(history, current)
+            s["judged_minutes"] = sum(1 for m in history if m is not None) + (current is not None)
             s["unknown_minutes"] = sum(1 for m in history if m is None)
 
     def _self_rss_bytes(self) -> Optional[int]:
@@ -201,18 +211,26 @@ class HostTelemetryCollector:
     def _self_measurement(self, wall_start: float) -> Dict[str, Optional[float]]:
         """Measure this collector: collection time, its CPU share of the host, RSS, sample gap.
 
-        ``cpu_host_pct`` is process CPU time since the previous sample divided by wall time and
-        by logical CPUs (so 2% means 2% of the whole host); it is None on the first sample.
+        ``cpu_host_pct`` is this process's CPU time over a rolling window divided by the
+        window's wall time and by logical CPUs (2% means 2% of the whole host). The window
+        reaches back to the oldest reading at most :data:`SELF_CPU_MAX_WINDOW_S` old and must
+        span at least :data:`SELF_CPU_MIN_WINDOW_S`; until it does the share is None (not
+        measured), so how often clients request a sample cannot inflate it. ``gap_s`` is the
+        wall time since the previous sample (None on the first).
         """
-        now = time.perf_counter()
-        cpu_s = time.process_time()
-        prev = self._prev_self_sample
-        self._prev_self_sample = (now, cpu_s)
+        now = self._perf_clock()
+        cpu_s = self._cpu_clock()
+        gap_s = round(now - self._prev_self_wall, 2) if self._prev_self_wall is not None else None
+        self._prev_self_wall = now
+        points = self._self_points
+        while points and (now - points[0][0] > SELF_CPU_MAX_WINDOW_S or points[0][0] > now):
+            points.popleft()
+        cpu_host_pct = None
+        if points and now - points[0][0] >= SELF_CPU_MIN_WINDOW_S:
+            span = now - points[0][0]
+            cpu_host_pct = round(max(0.0, cpu_s - points[0][1]) * 100.0 / (span * self.ncpu), 3)
+        points.append((now, cpu_s))
         rss = self._self_rss_bytes()
-        cpu_host_pct = gap_s = None
-        if prev is not None and now > prev[0]:
-            gap_s = round(now - prev[0], 2)
-            cpu_host_pct = round(max(0.0, cpu_s - prev[1]) * 100.0 / ((now - prev[0]) * self.ncpu), 3)
         return {
             "collect_ms": round((now - wall_start) * 1000.0, 1),
             "cpu_host_pct": cpu_host_pct,
@@ -501,28 +519,30 @@ class HostTelemetryCollector:
 
         # Evaluate per-sample SLIs and update entire-minute Good/Bad state
         slis = evaluate_sli_sample(result)
-        sample_a_good = all(s["good"] for s in slis if s["lens"] == "Availability")
-        sample_b_good = all(s["good"] for s in slis if s["lens"] == "Intent")
+        sample_a_good = lens_sample_state([s["good"] for s in slis if s["lens"] == "Availability"])
+        sample_b_good = lens_sample_state([s["good"] for s in slis if s["lens"] == "Intent"])
 
         min_idx = int(self._clock() // 60)
-        new_minute = min_idx != self._cur_minute_idx
+        # Only a later minute starts a new one: a wall clock stepped back folds into the
+        # current minute instead of recording extra minutes.
+        new_minute = min_idx > self._cur_minute_idx
         # Whole minutes that passed with no sample at all are unknown, not good.
         skipped = min(1440, max(0, min_idx - self._cur_minute_idx - 1)) if new_minute else 0
         self._update_sli_minutes(slis, new_minute=new_minute, skipped=skipped)
         if new_minute:
-            self.slo_minutes_a.append(1 if self._cur_min_a_good else 0)
-            self.slo_minutes_b.append(1 if self._cur_min_b_good else 0)
+            self.slo_minutes_a.append(_minute_value(self._cur_min_a_good))
+            self.slo_minutes_b.append(_minute_value(self._cur_min_b_good))
             self.slo_minutes_a.extend([None] * skipped)
             self.slo_minutes_b.extend([None] * skipped)
             self._cur_minute_idx = min_idx
-            self._cur_min_a_good = sample_a_good
-            self._cur_min_b_good = sample_b_good
+            self._cur_min_a_good = fold_minute(None, sample_a_good)
+            self._cur_min_b_good = fold_minute(None, sample_b_good)
         else:
-            self._cur_min_a_good = self._cur_min_a_good and sample_a_good
-            self._cur_min_b_good = self._cur_min_b_good and sample_b_good
+            self._cur_min_a_good = fold_minute(self._cur_min_a_good, sample_a_good)
+            self._cur_min_b_good = fold_minute(self._cur_min_b_good, sample_b_good)
 
-        judged_a = list(self.slo_minutes_a) + [1 if self._cur_min_a_good else 0]
-        judged_b = list(self.slo_minutes_b) + [1 if self._cur_min_b_good else 0]
+        judged_a = list(self.slo_minutes_a) + [_minute_value(self._cur_min_a_good)]
+        judged_b = list(self.slo_minutes_b) + [_minute_value(self._cur_min_b_good)]
         bad_a = sum(1 for x in judged_a if x == 0)
         bad_b = sum(1 for x in judged_b if x == 0)
         # Unknown minutes (None) are excluded from compliance and reported on their own.
@@ -530,8 +550,11 @@ class HostTelemetryCollector:
         comp_b = minute_compliance_pct(self.slo_minutes_b, self._cur_min_b_good)
         unknown_a = round(100.0 * judged_a.count(None) / len(judged_a), 2)
         unknown_b = round(100.0 * judged_b.count(None) / len(judged_b), 2)
-        budget_a_left = max(0, 201 - bad_a)
-        budget_b_left = max(0, 201 - bad_b)
+        # Error budget over the minutes this process holds (SLO_WINDOW_MIN), not a 28-day
+        # window it does not have: (1 - objective) x window minutes.
+        budget_total = round((100.0 - LENS_OBJECTIVE_PCT) / 100.0 * SLO_WINDOW_MIN, 2)
+        budget_a_left = round(max(0.0, budget_total - bad_a), 2)
+        budget_b_left = round(max(0.0, budget_total - bad_b), 2)
 
         self.slo_comp_a_history.append(comp_a)
         self.slo_comp_b_history.append(comp_b)
@@ -539,23 +562,24 @@ class HostTelemetryCollector:
         self.slo_budget_b_history.append(float(budget_b_left))
         # Burn rates (Lens A): bad fraction of the judged minutes in the last 1h / 6h, divided by
         # the error-budget fraction (0.5% at 99.5%). None until a minute in the window is judged.
-        self.slo_burn_fast_history.append(burn_rate(judged_a[-60:], objective_pct=99.5))
-        self.slo_burn_slow_history.append(burn_rate(judged_a[-360:], objective_pct=99.5))
+        self.slo_burn_fast_history.append(burn_rate(judged_a[-60:], objective_pct=LENS_OBJECTIVE_PCT))
+        self.slo_burn_slow_history.append(burn_rate(judged_a[-360:], objective_pct=LENS_OBJECTIVE_PCT))
 
         result["slo"] = {
             "window_desc": (
-                "In-process: the last <= 24h of judged minutes (Prometheus rules hold the 28d window) "
-                "| Live Minute-by-Minute Evaluation"
+                f"Last {SLO_WINDOW_MIN // 60}h of minutes held in memory since this process started; "
+                "unknown minutes (no measurement) are excluded from compliance and shown on their own"
             ),
+            "window_min": SLO_WINDOW_MIN,
             "burn_fast_history": sw(self.slo_burn_fast_history, w_sec),
             "burn_slow_history": sw(self.slo_burn_slow_history, w_sec),
             "lens_a": {
                 "name": "Lens A — Availability & Resilience",
                 "subtitle": "Is the platform & telemetry service available, fresh, and free of resource stalls?",
                 "compliance_pct": comp_a,
-                "objective_pct": 99.50,
-                "budget_28d_min": 201,
-                "budget_total_min": 201,
+                "objective_pct": LENS_OBJECTIVE_PCT,
+                "window_min": SLO_WINDOW_MIN,
+                "budget_total_min": budget_total,
                 "budget_left_min": budget_a_left,
                 "bad_minutes": bad_a,
                 "unknown_pct": unknown_a,
@@ -568,9 +592,9 @@ class HostTelemetryCollector:
                 "name": "Lens B — Functional Intent & Value",
                 "subtitle": "Did it deliver all 6 domains, attribute culprits in the same minute, and honor ESTATS?",
                 "compliance_pct": comp_b,
-                "objective_pct": 99.50,
-                "budget_28d_min": 201,
-                "budget_total_min": 201,
+                "objective_pct": LENS_OBJECTIVE_PCT,
+                "window_min": SLO_WINDOW_MIN,
+                "budget_total_min": budget_total,
                 "budget_left_min": budget_b_left,
                 "bad_minutes": bad_b,
                 "unknown_pct": unknown_b,
@@ -584,13 +608,48 @@ class HostTelemetryCollector:
         return result
 
 
-def minute_compliance_pct(recorded: "deque[Optional[int]] | List[Optional[int]]", current_good: bool) -> float:
+def fold_minute(state: Optional[bool], sample_good: Optional[bool]) -> Optional[bool]:
+    """Fold one sample's verdict into its minute's state.
+
+    Verdicts are True (good), False (bad) or None (not judged: an input was not measured).
+    A bad sample makes the minute bad and nothing undoes it; otherwise a judged good sample
+    makes it good; a minute with only unjudged samples stays None (unknown).
+    """
+    if state is False or sample_good is False:
+        return False
+    if sample_good is True:
+        return True
+    return state
+
+
+def lens_sample_state(verdicts: List[Optional[bool]]) -> Optional[bool]:
+    """A lens's verdict for one sample: bad if any SLI is bad, unknown if any is unjudged."""
+    if any(v is False for v in verdicts):
+        return False
+    if any(v is None for v in verdicts):
+        return None
+    return True
+
+
+def _minute_value(state: Optional[bool]) -> Optional[int]:
+    """A minute state as recorded in history: 1 good, 0 bad, None unknown."""
+    return None if state is None else (1 if state else 0)
+
+
+def minute_compliance_pct(
+    recorded: "deque[Optional[int]] | List[Optional[int]]", current: Optional[bool]
+) -> Optional[float]:
     """% of judged minutes that were good: the recorded minutes plus the current one.
 
-    Recorded minutes are 1 (good), 0 (bad) or None (unknown: no sample); unknown minutes are
-    excluded rather than counted as good.
+    Recorded minutes are 1 (good), 0 (bad) or None (unknown); unknown minutes, and a current
+    minute not yet judged (None), are excluded rather than counted as good. None when no
+    minute has been judged at all.
     """
-    judged = [m for m in recorded if m is not None] + [1 if current_good else 0]
+    judged = [m for m in recorded if m is not None]
+    if current is not None:
+        judged.append(1 if current else 0)
+    if not judged:
+        return None
     return round(100.0 * sum(judged) / len(judged), 2)
 
 

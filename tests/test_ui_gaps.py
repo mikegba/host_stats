@@ -91,3 +91,26 @@ class GapRenderingTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class TriStateHelpersTest(unittest.TestCase):
+    """An unjudged verdict (null) or an unmeasured value never renders as good or as a number."""
+
+    def _helpers(self, page: str) -> list:
+        html = (UI / page).read_text(encoding="utf-8")
+        src = "\n".join(_function_source(html, n) for n in ("isMeasured", "verdictKey", "fmtMeasured", "windowHours"))
+        src += (
+            "\nconsole.log(JSON.stringify([verdictKey(true), verdictKey(false), verdictKey(null),"
+            " verdictKey(undefined), fmtMeasured(null, 1, '%'), fmtMeasured(99.456, 1, '%'),"
+            " windowHours({window_min: 1440})]));"
+        )
+        out = subprocess.run([NODE], input=src, capture_output=True, encoding="utf-8", timeout=30, check=True)
+        return json.loads(out.stdout)
+
+    def test_both_pages(self) -> None:
+        for page in ("index.html", "slo.html"):
+            with self.subTest(page=page):
+                self.assertEqual(
+                    self._helpers(page), ["good", "bad", "unknown", "unknown", "—", "99.5%", 24]
+                )

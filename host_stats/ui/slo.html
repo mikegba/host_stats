@@ -142,7 +142,7 @@
         <div class="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 mt-2 border-t border-slate-800 text-[11px] text-slate-300 leading-relaxed">
           <div><strong class="text-sky-300 font-mono">1. Unified Severity Scale:</strong> <span class="text-rose-400 font-bold">CRITICAL</span> (active stall/breach), <span class="text-amber-400 font-bold">WARNING</span> (degraded/approaching limit), <span class="text-sky-400 font-bold">WATCH</span> (minor queue), <span class="text-emerald-400 font-bold">OK</span> (nominal), <span class="text-slate-400 font-bold">UNKNOWN</span> (&gt;30s stale).</div>
           <div><strong class="text-emerald-300 font-mono">2. Percentiles (P50 + P99) &amp; Mode Split:</strong> P50 (Median) and P99 (Tail) plotted together across Disk Read, Disk Write, TCP RTT, Send-Q, and CPU/<span data-linux-text="softirq">DPC</span> cores. Separate graphs for Reads vs Writes.</div>
-          <div><strong class="text-purple-300 font-mono">3. Good-Minute SLOs &amp; Fixed Axes:</strong> 99.50% = 201m budget / 28d (40,320m). Fixed impact y-axes with <code class="text-rose-300">▲ OVERFLOW</code> markers and <code class="text-sky-300">▼ONSET</code> vertical annotations.</div>
+          <div><strong class="text-purple-300 font-mono">3. Good-Minute SLOs &amp; Fixed Axes:</strong> 99.50% of the minutes held in memory (last 24h = 1,440m, so a 7.2m budget); unknown minutes are excluded, not counted good. Fixed impact y-axes with <code class="text-rose-300">▲ OVERFLOW</code> markers and <code class="text-sky-300">▼ONSET</code> vertical annotations.</div>
         </div>
       </details>
     </header>
@@ -158,11 +158,11 @@
           <div class="flex items-center gap-2">
             <span class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">BAND 1</span>
             <h2 class="text-xs font-bold uppercase tracking-wider text-slate-200">
-              Good-Minute SLO Compliance, 28d Error Budget &amp; Burn Rate
+              Good-Minute SLO Compliance, Error Budget (last 24h) &amp; Burn Rate
             </h2>
           </div>
           <span class="text-[11px] font-mono text-slate-400">
-            Target ≥ 99.50% (201m / 28d) • No Dual Y-Axes
+            Target ≥ 99.50% (7.2m of 1,440m) • No Dual Y-Axes
           </span>
         </div>
 
@@ -484,6 +484,11 @@
     // History arrays use null for a gap (no sample yet, or none in that bucket). A gap must
     // never be drawn as a zero: these helpers give the measured values and measured runs.
     function isMeasured(v) { return typeof v === "number" && !Number.isNaN(v); }
+    // Tri-state verdicts from the API: true good, false bad, null not judged (an input was not
+    // measured). A not-judged verdict is shown as such, never as good or bad.
+    function verdictKey(v) { return v === true ? "good" : (v === false ? "bad" : "unknown"); }
+    function fmtMeasured(v, digits, unit) { return isMeasured(v) ? `${v.toFixed(digits)}${unit}` : "—"; }
+    function windowHours(slo) { return Math.round((slo.window_min || 1440) / 60); }
     function numericValues(arr) { return (arr || []).filter(isMeasured); }
     function lastNumeric(arr) {
       for (let i = (arr || []).length - 1; i >= 0; i--) if (isMeasured(arr[i])) return arr[i];
@@ -561,8 +566,8 @@
           if (c.slo) {
             c.slo.lens_a.cur_minute_good = false;
             c.slo.lens_a.compliance_pct = 99.18;
-            c.slo.lens_a.budget_left_min = 148;
             c.slo.lens_a.bad_minutes = 5;
+            c.slo.lens_a.budget_left_min = Math.max(0, c.slo.lens_a.budget_total_min - 5);
             c.slo.lens_a.compliance_history = c.slo.lens_a.compliance_history.map((v, i) => i >= tailStart ? 99.18 : v);
             c.slo.lens_a.budget_history = c.slo.lens_a.budget_history.map((v, i) => i >= tailStart ? 148 : v);
             c.slo.burn_fast_history = c.slo.burn_fast_history.map((v, i) => i >= tailStart ? 18.2 : v);
@@ -603,8 +608,8 @@
           if (c.slo) {
             c.slo.lens_a.cur_minute_good = false;
             c.slo.lens_a.compliance_pct = 99.12;
-            c.slo.lens_a.budget_left_min = 132;
             c.slo.lens_a.bad_minutes = 6;
+            c.slo.lens_a.budget_left_min = Math.max(0, c.slo.lens_a.budget_total_min - 6);
             c.slo.lens_a.compliance_history = c.slo.lens_a.compliance_history.map((v, i) => i >= tailStart ? 99.12 : v);
             c.slo.lens_a.budget_history = c.slo.lens_a.budget_history.map((v, i) => i >= tailStart ? 132 : v);
             c.slo.burn_fast_history = c.slo.burn_fast_history.map((v, i) => i >= tailStart ? 19.4 : v);
@@ -645,8 +650,8 @@
           if (c.slo) {
             c.slo.lens_a.cur_minute_good = false;
             c.slo.lens_a.compliance_pct = 99.25;
-            c.slo.lens_a.budget_left_min = 160;
             c.slo.lens_a.bad_minutes = 4;
+            c.slo.lens_a.budget_left_min = Math.max(0, c.slo.lens_a.budget_total_min - 4);
             c.slo.lens_a.compliance_history = c.slo.lens_a.compliance_history.map((v, i) => i >= tailStart ? 99.25 : v);
             c.slo.lens_a.budget_history = c.slo.lens_a.budget_history.map((v, i) => i >= tailStart ? 160 : v);
             c.slo.burn_fast_history = c.slo.burn_fast_history.map((v, i) => i >= tailStart ? 16.5 : v);
@@ -984,16 +989,16 @@
 
       document.getElementById("panel-1a").innerHTML = `
         <div class="flex items-center justify-between">
-          <span class="text-xs font-bold text-slate-200">1A. Are we meeting the 28d Good-Minute SLO?</span>
+          <span class="text-xs font-bold text-slate-200">1A. Are we meeting the Good-Minute SLO (last ${windowHours(slo)}h)?</span>
           <a href="#glossary-drawer" class="text-[10px] font-mono text-sky-400 hover:underline">Runbook ↗</a>
         </div>
         <div class="text-[10px] font-mono text-slate-400">
-          Rolling 28d compliance (%) • ▼ Below 99.50% is bad • Fixed floor 98.5..100% (documented exception)
+          Compliance over judged minutes in memory (%) • unknown minutes excluded • ▼ Below 99.50% is bad • Fixed floor 98.5..100% (documented exception)
         </div>
         ${buildThresholdTimeSeriesSVG({
           seriesList: [
-            { name: "Lens A (Avail)", data: la.compliance_history || Array(60).fill(la.compliance_pct), color: "#34d399", fillOpacity: 0.1 },
-            { name: "Lens B (Intent)", data: lb.compliance_history || Array(60).fill(lb.compliance_pct), color: "#38bdf8", fillOpacity: 0.05 }
+            { name: "Lens A (Avail)", data: la.compliance_history, color: "#34d399", fillOpacity: 0.1 },
+            { name: "Lens B (Intent)", data: lb.compliance_history, color: "#38bdf8", fillOpacity: 0.05 }
           ],
           yMin: 98.5,
           yMax: 100.0,
@@ -1005,47 +1010,48 @@
 
       document.getElementById("panel-1b").innerHTML = `
         <div class="flex items-center justify-between">
-          <span class="text-xs font-bold text-slate-200">1B. How much 28d error budget (minutes) is left?</span>
-          <span class="text-[10px] font-mono text-slate-400">201m / 28d (floored from 201.6m)</span>
+          <span class="text-xs font-bold text-slate-200">1B. How much error budget (minutes) is left in the last ${windowHours(slo)}h?</span>
+          <span class="text-[10px] font-mono text-slate-400">${la.budget_total_min}m = ${(100 - la.objective_pct).toFixed(1)}% of ${slo.window_min}m</span>
         </div>
         <div class="text-[10px] font-mono text-slate-400">
-          Remaining budget (min) • ▼ Low is bad (0m exhausted) • Recovers as bad minutes roll past 28d
+          Remaining budget (min) • ▼ Low is bad (0m exhausted) • Recovers as bad minutes roll out of the ${windowHours(slo)}h window
         </div>
         ${buildThresholdTimeSeriesSVG({
           seriesList: [
-            { name: "Lens A Rem", data: la.budget_history || Array(60).fill(la.budget_left_min), color: "#34d399", fillOpacity: 0.1 },
-            { name: "Lens B Rem", data: lb.budget_history || Array(60).fill(lb.budget_left_min), color: "#a78bfa", fillOpacity: 0.05 }
+            { name: "Lens A Rem", data: la.budget_history, color: "#34d399", fillOpacity: 0.1 },
+            { name: "Lens B Rem", data: lb.budget_history, color: "#a78bfa", fillOpacity: 0.05 }
           ],
           yMin: 0,
-          yMax: 205,
+          yMax: la.budget_total_min * 1.1,
           fixedY: true,
           thresholds: [
-            { value: 40, label: "40m Watch", style: "watch" },
+            { value: la.budget_total_min * 0.2, label: "20% Watch", style: "watch" },
             { value: 0, label: "0m Exhausted", shadeBelow: true }
           ],
           unit: "m"
         })}
       `;
 
-      const fastBurnSeries = slo.burn_fast_history || Array(60).fill(la.cur_minute_good ? 0.2 : 16.0);
-      const slowBurnSeries = slo.burn_slow_history || Array(60).fill(la.bad_minutes * 1.5);
-      const badMinBars = fastBurnSeries.map(v => v >= 14.4 ? 4.0 : (v >= 6.0 ? 2.0 : 0.0));
+      const fastBurnSeries = slo.burn_fast_history;
+      const slowBurnSeries = slo.burn_slow_history;
+      // The page badge follows the fast burn rate itself, not the current minute.
+      const fastNow = lastNumeric(fastBurnSeries);
+      const pageKey = !isMeasured(fastNow) ? "unknown" : (fastNow >= 14.4 ? "bad" : "good");
       document.getElementById("panel-1c").innerHTML = `
         <div class="flex items-center justify-between">
           <span class="text-xs font-bold text-slate-200">1C. Are customers being hurt right now? (Bad Mins &amp; Burn)</span>
-          <span class="text-[10px] font-mono px-1.5 py-0.5 rounded border ${!la.cur_minute_good ? 'verdict-crit font-bold' : 'verdict-ok'}">
-            ${!la.cur_minute_good ? 'TIER 1 PAGE (≥14.4x)' : 'TIER 1 PAGE: OK (<1x)'}
+          <span class="text-[10px] font-mono px-1.5 py-0.5 rounded border ${{ good: 'verdict-ok', bad: 'verdict-crit font-bold', unknown: 'verdict-unknown' }[pageKey]}">
+            ${pageKey === "unknown" ? "TIER 1 PAGE: NOT YET JUDGED" : (pageKey === "bad" ? `TIER 1 PAGE (${fmtMeasured(fastNow, 1, "x")} ≥ 14.4x)` : `TIER 1 PAGE: OK (${fmtMeasured(fastNow, 1, "x")} < 14.4x)`)}
           </span>
         </div>
         <div class="text-[10px] font-mono text-slate-400">
-          Only SLO burn-rate alarms page (Finding F5) • Bad mins/5m (bars) &amp; Burn rate (x) • ▲ High is bad
+          Only SLO burn-rate alarms page (Finding F5) • Burn rate (x) over judged minutes • ${la.bad_minutes} bad min in last ${windowHours(slo)}h • ▲ High is bad
         </div>
         ${buildThresholdTimeSeriesSVG({
           seriesList: [
-            { name: "Fast Burn (1h/5m)", data: fastBurnSeries, color: "#fb7185", fillOpacity: 0.14 },
-            { name: "Slow Burn (6h/30m)", data: slowBurnSeries, color: "#fbbf24", fillOpacity: 0.08 }
+            { name: "Fast Burn (last 1h)", data: fastBurnSeries, color: "#fb7185", fillOpacity: 0.14 },
+            { name: "Slow Burn (last 6h)", data: slowBurnSeries, color: "#fbbf24", fillOpacity: 0.08 }
           ],
-          barsSeries: badMinBars,
           yMin: 0,
           yMax: 20,
           fixedY: true,
@@ -1058,24 +1064,42 @@
       `;
 
       // Band 1D Collapsible SLI Summary
+      // Worst first: bad, then not judged, then good; within each, lowest compliance first
+      // (an SLI with no compliance yet sorts after those that have one).
+      const verdictRank = { bad: 0, unknown: 1, good: 2 };
       const sortedSlis = [...slo.slis].sort((a, b) => {
-        if (a.good !== b.good) return a.good ? 1 : -1;
-        return (a.compliance_pct ?? 100) - (b.compliance_pct ?? 100);
+        const r = verdictRank[verdictKey(a.good)] - verdictRank[verdictKey(b.good)];
+        if (r !== 0) return r;
+        const ca = isMeasured(a.compliance_pct) ? a.compliance_pct : Infinity;
+        const cb = isMeasured(b.compliance_pct) ? b.compliance_pct : Infinity;
+        return ca - cb;
       });
-      const badSlis = sortedSlis.filter(s => !s.good);
+      const badSlis = sortedSlis.filter(s => s.good === false);
+      const unjudgedSlis = sortedSlis.filter(s => verdictKey(s.good) === "unknown");
       const sliSummaryEl = document.getElementById("sli-pill-summary");
-      if (badSlis.length === 0) {
-        sliSummaryEl.className = "text-[11px] text-emerald-300 font-bold";
-        sliSummaryEl.textContent = "• All 10 SLIs Passing This Minute";
-      } else {
+      if (badSlis.length > 0) {
         sliSummaryEl.className = "text-[11px] text-rose-400 font-bold";
-        sliSummaryEl.textContent = `• ${badSlis.length} Breaching: ${badSlis.map(s => s.id).join(", ")}`;
+        sliSummaryEl.textContent = `• ${badSlis.length} Breaching: ${badSlis.map(s => s.id).join(", ")}`
+          + (unjudgedSlis.length ? ` • ${unjudgedSlis.length} not judged` : "");
+      } else if (unjudgedSlis.length > 0) {
+        sliSummaryEl.className = "text-[11px] text-slate-300 font-bold";
+        sliSummaryEl.textContent = `• ${unjudgedSlis.length} Not Judged: ${unjudgedSlis.map(s => s.id).join(", ")}`;
+      } else {
+        sliSummaryEl.className = "text-[11px] text-emerald-300 font-bold";
+        sliSummaryEl.textContent = `• All ${sortedSlis.length} SLIs Passing This Sample`;
       }
+      const unknownShare = Math.max(...numericValues([la.unknown_pct, lb.unknown_pct]), 0);
+      const unkBadge = document.getElementById("unknown-share-badge");
+      unkBadge.textContent = `Unknown Share: ${unknownShare.toFixed(1)}% of minutes`;
+      unkBadge.className = "text-[10px] px-1.5 py-0.5 rounded border " + (unknownShare > 5
+        ? "bg-amber-500/15 text-amber-300 border-amber-500/30"
+        : "bg-emerald-500/15 text-emerald-300 border-emerald-500/30");
 
       document.getElementById("sli-table-body").innerHTML = sortedSlis.map(s => {
-        const compPct = s.compliance_pct ?? (s.good ? 100.0 : 95.0);
-        const badgeCls = isStale ? "verdict-unknown" : (s.good ? "verdict-ok" : "verdict-crit");
-        const badgeTxt = isStale ? "UNKNOWN" : (s.good ? "GOOD MINUTE" : "BAD MINUTE");
+        const compPct = s.compliance_pct;
+        const k = isStale ? "unknown" : verdictKey(s.good);
+        const badgeCls = { good: "verdict-ok", bad: "verdict-crit", unknown: "verdict-unknown" }[k];
+        const badgeTxt = isStale ? "UNKNOWN" : { good: "GOOD SAMPLE", bad: "BAD SAMPLE", unknown: "NOT JUDGED" }[k];
         const isLensA = s.lens === "Availability" || s.lens === "A";
         const lensCls = isLensA ? "text-emerald-300 bg-emerald-500/10 border-emerald-500/30" : "text-sky-300 bg-sky-500/10 border-sky-500/30";
         const lensLabel = isLensA ? "Lens A (Avail)" : "Lens B (Intent)";
@@ -1085,8 +1109,8 @@
             <td class="py-1.5 px-2"><span class="px-1.5 py-0.5 rounded text-[10px] border ${lensCls}">${lensLabel}</span></td>
             <td class="py-1.5 px-2 text-slate-200">${s.name}</td>
             <td class="py-1.5 px-2 text-sky-400">${s.metric}</td>
-            <td class="py-1.5 px-2 text-slate-300">${s.detail}</td>
-            <td class="py-1.5 px-2 text-right font-bold ${compPct >= 99.5 ? 'text-emerald-300' : 'text-rose-400'}">${compPct.toFixed(1)}%</td>
+            <td class="py-1.5 px-2 text-slate-300">${s.detail}<div class="text-[10px] text-slate-500">${s.judged_minutes ?? 0} judged min • ${s.unknown_minutes ?? 0} unknown min</div></td>
+            <td class="py-1.5 px-2 text-right font-bold ${!isMeasured(compPct) ? 'text-slate-400' : (compPct >= s.objective_pct ? 'text-emerald-300' : 'text-rose-400')}">${fmtMeasured(compPct, 1, "%")}</td>
             <td class="py-1.5 pl-2 text-right"><span class="px-2 py-0.5 rounded text-[10px] font-bold border ${badgeCls}">${badgeTxt}</span></td>
           </tr>
         `;
@@ -1097,7 +1121,7 @@
       // =====================================================================
       const evalStamp = isStale ? "STALE (>30s)" : `eval ${d.timestamp}`;
       const tiles = [
-        { title: "OVERALL HOST", rule: "SLI-A1..B3", v: overallVerdict, sub: isStale ? "Telemetry >30s old" : (overallVerdict.key === "OK" ? "10/10 SLIs Good" : "Active SLO Burn"), spark: la.compliance_history, col: "#34d399", band: "band-1" },
+        { title: "OVERALL HOST", rule: "SLI-A1..B3", v: overallVerdict, sub: isStale ? "Telemetry >30s old" : `${slo.slis.filter(s => s.good === true).length}/${slo.slis.length} SLIs good • ${badSlis.length} bad`, spark: la.compliance_history, col: "#34d399", band: "band-1" },
         { title: "MEMORY SUBSYSTEM", rule: "PSI-02 / MEM-02", v: getVerdict(memLevel), sub: `full=${memFull.toFixed(1)}% • ${osText("Commit", d.memory.overcommit_mode === 2 ? "Commit" : "Backing")}=${d.memory.commit_pct.toFixed(1)}%`, spark: d.psi_history["memory.some"], col: "#a78bfa", band: "band-3" },
         osText(
           { title: "CPU & DPC/IRQ", rule: "PSI-01 / CPU-02", v: getVerdict(cpuLevel), sub: `DPC P50=${dpcP50}% P99=${dpcP99}%`, spark: d.cpu.dpc_p99_history, col: "#f59e0b", band: "band-3" },
@@ -1105,7 +1129,16 @@
         ),
         { title: "STORAGE I/O", rule: "PSI-03 / FS-01", v: getVerdict(ioLevel), sub: `R P99=${rP99}ms • W P99=${wP99}ms`, spark: d.disk.r_p99_history, col: "#38bdf8", band: "band-3" },
         { title: "NETWORK & SOCKETS", rule: "SCK-04 / NET-01", v: getVerdict(netLevel), sub: `RTT P50=${rttP50}ms P99=${rttP99}ms`, spark: d.network.rtt_p99_history, col: "#fb7185", band: "band-4" },
-        { title: "COVERAGE & FRESHNESS", rule: "SLI-A2 / SLI-B1", v: isStale ? getVerdict("UNKNOWN") : getVerdict("OK"), sub: isStale ? "Low Confidence (>5%)" : "6/6 Domains • 0% Unk", spark: d.events_history, col: "#34d399", band: "band-0" }
+        (() => {
+          // From the measured SLI-A2 (collection time, rule cadence) and SLI-B1 (6-domain
+          // coverage) verdicts and the real unknown-minute share; not a fixed OK.
+          const a2 = verdictKey((slo.slis.find(s => s.id === "SLI-A2") || {}).good);
+          const b1 = verdictKey((slo.slis.find(s => s.id === "SLI-B1") || {}).good);
+          const level = (a2 === "bad" || b1 === "bad") ? "CRITICAL"
+            : (a2 === "unknown" || b1 === "unknown" || unknownShare > 5) ? "WATCH" : "OK";
+          return { title: "COVERAGE & FRESHNESS", rule: "SLI-A2 / SLI-B1", v: getVerdict(level),
+                   sub: `A2 ${a2} • B1 ${b1} • ${unknownShare.toFixed(1)}% Unk`, spark: d.events_history, col: "#34d399", band: "band-0" };
+        })()
       ];
       document.getElementById("verdict-tiles").innerHTML = tiles.map(t => `
         <div onclick="jumpToBand('${t.band}')" class="p-2.5 rounded-xl border ${t.v.cls} cursor-pointer transition hover:brightness-110 flex flex-col justify-between space-y-1">
@@ -1716,7 +1749,7 @@
         ${buildThresholdTimeSeriesSVG({
           seriesList: [
             { name: "CRIT Alerts", data: d.events_crit_history || d.events_history, color: "#f43f5e", fillOpacity: 0.2 },
-            { name: "WARN Alerts", data: d.events_warn_history || Array(60).fill(0), color: "#fbbf24", fillOpacity: 0.12 }
+            { name: "WARN Alerts", data: d.events_warn_history, color: "#fbbf24", fillOpacity: 0.12 }
           ],
           yMin: 0,
           yMax: 4,

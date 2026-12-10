@@ -271,8 +271,8 @@
           if (c.slo) {
             c.slo.lens_a.cur_minute_good = false;
             c.slo.lens_a.compliance_pct = 98.36;
-            c.slo.lens_a.budget_left_min = 197;
             c.slo.lens_a.bad_minutes = 4;
+            c.slo.lens_a.budget_left_min = Math.max(0, c.slo.lens_a.budget_total_min - 4);
             c.slo.lens_a.compliance_history = c.slo.lens_a.compliance_history.map((v, i) => i >= tailStart ? 98.36 : v);
             c.slo.slis.forEach(s => { if (s.id === "SLI-A6") { s.good = false; s.detail = "I/O PSI 46.2% (>40% threshold breached)"; } });
           }
@@ -303,8 +303,8 @@
           if (c.slo) {
             c.slo.lens_a.cur_minute_good = false;
             c.slo.lens_a.compliance_pct = 96.72;
-            c.slo.lens_a.budget_left_min = 195;
             c.slo.lens_a.bad_minutes = 6;
+            c.slo.lens_a.budget_left_min = Math.max(0, c.slo.lens_a.budget_total_min - 6);
             c.slo.lens_a.compliance_history = c.slo.lens_a.compliance_history.map((v, i) => i >= tailStart ? 96.72 : v);
             c.slo.slis.forEach(s => { if (s.id === "SLI-A5") { s.good = false; s.detail = osText("Commit 95.2% (>=92%), Mem Full PSI 24.6% (>10%)", "Backing 95.2% (>=92%), Mem Full PSI 24.6% (>10%)"); } });
           }
@@ -335,8 +335,8 @@
           if (c.slo) {
             c.slo.lens_a.cur_minute_good = false;
             c.slo.lens_a.compliance_pct = 98.36;
-            c.slo.lens_a.budget_left_min = 198;
             c.slo.lens_a.bad_minutes = 3;
+            c.slo.lens_a.budget_left_min = Math.max(0, c.slo.lens_a.budget_total_min - 3);
             c.slo.lens_a.compliance_history = c.slo.lens_a.compliance_history.map((v, i) => i >= tailStart ? 98.36 : v);
             c.slo.slis.forEach(s => { if (s.id === "SLI-A4") { s.good = false; s.detail = "CPU PSI 42.0% (>25%), IRQ Full PSI 26.2% (>15%)"; } });
           }
@@ -432,6 +432,11 @@
     // History arrays use null for a gap (no sample yet, or none in that bucket). A gap must
     // never be drawn as a zero: these helpers give the measured values and measured runs.
     function isMeasured(v) { return typeof v === "number" && !Number.isNaN(v); }
+    // Tri-state verdicts from the API: true good, false bad, null not judged (an input was not
+    // measured). A not-judged verdict is shown as such, never as good or bad.
+    function verdictKey(v) { return v === true ? "good" : (v === false ? "bad" : "unknown"); }
+    function fmtMeasured(v, digits, unit) { return isMeasured(v) ? `${v.toFixed(digits)}${unit}` : "—"; }
+    function windowHours(slo) { return Math.round((slo.window_min || 1440) / 60); }
     function numericValues(arr) { return (arr || []).filter(isMeasured); }
     function lastNumeric(arr) {
       for (let i = (arr || []).length - 1; i >= 0; i--) if (isMeasured(arr[i])) return arr[i];
@@ -654,23 +659,35 @@
           title: "SLO %",
           metric: "kernel.all.pressure.cpu.some.avg",
           th: themeClasses(
-            d.slo && (!d.slo.lens_a.cur_minute_good || !d.slo.lens_b.cur_minute_good)
+            d.slo && (d.slo.lens_a.cur_minute_good === false || d.slo.lens_b.cur_minute_good === false)
               ? { level: "impact" }
               : { level: "nominal" }
           ),
-          val: d.slo ? `${Math.min(d.slo.lens_a.compliance_pct, d.slo.lens_b.compliance_pct).toFixed(1)}%` : "100%",
-          right: `<span class="text-xs font-mono ${d.slo && d.slo.lens_a.cur_minute_good && d.slo.lens_b.cur_minute_good ? "text-emerald-400" : "text-rose-400"}">${d.slo && d.slo.lens_a.cur_minute_good && d.slo.lens_b.cur_minute_good ? "GOOD" : "BURN"}</span>`
+          val: d.slo && numericValues([d.slo.lens_a.compliance_pct, d.slo.lens_b.compliance_pct]).length
+            ? `${Math.min(...numericValues([d.slo.lens_a.compliance_pct, d.slo.lens_b.compliance_pct])).toFixed(1)}%`
+            : "—",
+          right: (() => {
+            const k = !d.slo ? "unknown"
+              : (d.slo.lens_a.cur_minute_good === false || d.slo.lens_b.cur_minute_good === false) ? "bad"
+              : (d.slo.lens_a.cur_minute_good === true && d.slo.lens_b.cur_minute_good === true) ? "good" : "unknown";
+            const cls = { good: "text-emerald-400", bad: "text-rose-400", unknown: "text-slate-400" }[k];
+            return `<span class="text-xs font-mono ${cls}">${{ good: "GOOD", bad: "BURN", unknown: "NOT JUDGED" }[k]}</span>`;
+          })()
         }
       ];
 
       // Band 1: SLO Compliance Time-Series Cards (Lens A & Lens B)
       if (d.slo) {
         const renderLensCard = (lens, colorHex) => {
-          const met = lens.compliance_pct >= lens.objective_pct && lens.cur_minute_good;
-          const borderCls = met ? "border-emerald-500/30 bg-[#101823]" : "border-rose-500/60 bg-rose-500/10";
-          const badgeCls = lens.cur_minute_good
-            ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
-            : "bg-rose-500/20 text-rose-300 border-rose-500/50";
+          const minute = verdictKey(lens.cur_minute_good);
+          const met = isMeasured(lens.compliance_pct) && lens.compliance_pct >= lens.objective_pct && minute !== "bad";
+          const borderCls = met || !isMeasured(lens.compliance_pct)
+            ? "border-emerald-500/30 bg-[#101823]" : "border-rose-500/60 bg-rose-500/10";
+          const badgeCls = {
+            good: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
+            bad: "bg-rose-500/20 text-rose-300 border-rose-500/50",
+            unknown: "bg-slate-500/15 text-slate-300 border-slate-500/40"
+          }[minute];
           return `
             <div onclick="selectModule('slo')" class="glass-card border ${borderCls} rounded-xl p-2.5 cursor-pointer hover:border-sky-400/60 transition space-y-1.5 shadow-lg">
               <div class="flex items-center justify-between gap-2">
@@ -679,15 +696,15 @@
                   <div class="text-[11px] text-slate-400">${lens.subtitle}</div>
                 </div>
                 <span class="px-2 py-0.5 rounded text-[11px] font-mono font-bold border ${badgeCls}">
-                  ${lens.cur_minute_good ? "MINUTE: GOOD" : "MINUTE: BAD (BURNING)"}
+                  ${{ good: "MINUTE: GOOD", bad: "MINUTE: BAD (BURNING)", unknown: "MINUTE: NOT YET JUDGED" }[minute]}
                 </span>
               </div>
               <div class="flex flex-wrap items-baseline justify-between gap-2 font-mono text-xs">
-                <span>Compliance: <strong class="text-sm ${met ? 'text-emerald-400' : 'text-rose-400'}">${lens.compliance_pct.toFixed(2)}%</strong> (≥${lens.objective_pct.toFixed(2)}%)</span>
-                <span>Budget: <strong class="text-emerald-300">${lens.budget_left_min}m</strong>/${lens.budget_28d_min}m</span>
+                <span>Compliance: <strong class="text-sm ${met ? 'text-emerald-400' : 'text-rose-400'}">${fmtMeasured(lens.compliance_pct, 2, "%")}</strong> (≥${lens.objective_pct.toFixed(2)}%, last ${windowHours(d.slo)}h)</span>
+                <span>Budget: <strong class="text-emerald-300">${lens.budget_left_min.toFixed(1)}m</strong>/${lens.budget_total_min}m • Unknown ${fmtMeasured(lens.unknown_pct, 1, "%")}</span>
               </div>
               ${svgMultiTimeSeries({
-                seriesList: [{ name: "Good-Minute %", data: lens.compliance_history || Array(60).fill(lens.compliance_pct), color: colorHex, fillOpacity: 0.12 }],
+                seriesList: [{ name: "Good-Minute %", data: lens.compliance_history, color: colorHex, fillOpacity: 0.12 }],
                 yMin: 96.0,
                 yMax: 100.0,
                 thresholds: [{ value: lens.objective_pct, label: `${lens.objective_pct}% SLO`, shadeBelow: true }],
@@ -730,7 +747,7 @@
 
       document.getElementById("pmie-chart-box").innerHTML = svgMultiTimeSeries({
         seriesList: [
-          { name: "Active Alerts", data: d.events_history || Array(60).fill(0), color: "#f43f5e", fillOpacity: 0.16 }
+          { name: "Active Alerts", data: d.events_history, color: "#f43f5e", fillOpacity: 0.16 }
         ],
         yMin: 0,
         yMax: 4,
@@ -1017,20 +1034,20 @@
               <div class="text-sm font-bold">Customer-Centric Good-Minute SLO &amp; Burn-Rate Time Series</div>
               <div class="text-xs font-mono text-slate-400">Measure: % of judged minutes where expectations were met for the entire 60s minute</div>
             </div>
-            <span class="px-2.5 py-1 rounded-lg text-xs font-mono font-bold border ${th.badge}">28d = 40,320m</span>
+            <span class="px-2.5 py-1 rounded-lg text-xs font-mono font-bold border ${th.badge}">In memory: last ${windowHours(d.slo)}h = ${d.slo.window_min}m</span>
           </div>
           <div class="p-3.5 space-y-3 text-xs">
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <div class="font-bold text-slate-200 mb-1">1. 28d Error Budget Remaining (Minutes)</div>
+                <div class="font-bold text-slate-200 mb-1">1. Error Budget Remaining, last ${windowHours(d.slo)}h (Minutes of ${d.slo.lens_a.budget_total_min})</div>
                 ${svgMultiTimeSeries({
                   seriesList: [
                     { name: "Lens A Rem", data: d.slo.lens_a.budget_history, color: "#34d399", fillOpacity: 0.12 },
                     { name: "Lens B Rem", data: d.slo.lens_b.budget_history, color: "#38bdf8", fillOpacity: 0.06 }
                   ],
                   yMin: 0,
-                  yMax: 205,
-                  thresholds: [{ value: 40, label: "40m Reserve", shadeBelow: true }],
+                  yMax: d.slo.lens_a.budget_total_min * 1.1,
+                  thresholds: [{ value: d.slo.lens_a.budget_total_min * 0.2, label: "20% Reserve", shadeBelow: true }],
                   unit: "m"
                 })}
               </div>
@@ -1038,8 +1055,8 @@
                 <div class="font-bold text-slate-200 mb-1">2. Multi-Window Burn Rate (x)</div>
                 ${svgMultiTimeSeries({
                   seriesList: [
-                    { name: "Fast (1h/5m)", data: d.slo.burn_fast_history, color: "#fb7185", fillOpacity: 0.15 },
-                    { name: "Slow (6h/30m)", data: d.slo.burn_slow_history, color: "#fbbf24", fillOpacity: 0.08 }
+                    { name: "Fast (last 1h)", data: d.slo.burn_fast_history, color: "#fb7185", fillOpacity: 0.15 },
+                    { name: "Slow (last 6h)", data: d.slo.burn_slow_history, color: "#fbbf24", fillOpacity: 0.08 }
                   ],
                   yMin: 0,
                   yMax: 20,
@@ -1050,9 +1067,12 @@
             </div>
             <div class="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-48 overflow-y-auto pr-1">
               ${slis.map(s => {
-                const cls = s.good
-                  ? "border-slate-800 glass-panel text-slate-200"
-                  : "border-rose-500/60 bg-rose-500/15 text-rose-200";
+                const k = verdictKey(s.good);
+                const cls = {
+                  good: "border-slate-800 glass-panel text-slate-200",
+                  bad: "border-rose-500/60 bg-rose-500/15 text-rose-200",
+                  unknown: "border-slate-600 bg-slate-500/10 text-slate-300"
+                }[k];
                 return `
                   <div class="p-2 rounded-xl border ${cls} flex items-center justify-between font-mono">
                     <div class="truncate">
@@ -1060,8 +1080,8 @@
                       <span class="font-semibold ml-1">${s.name}</span>
                       <div class="text-[10px] text-slate-400 truncate">${s.detail}</div>
                     </div>
-                    <span class="font-bold shrink-0 ml-2 ${s.good ? 'text-emerald-400' : 'text-rose-400'}">
-                      ${s.good ? 'GOOD' : 'BREACH'} (${s.objective_pct}%)
+                    <span class="font-bold shrink-0 ml-2 ${{ good: 'text-emerald-400', bad: 'text-rose-400', unknown: 'text-slate-400' }[k]}">
+                      ${{ good: 'GOOD', bad: 'BREACH', unknown: 'NOT JUDGED' }[k]} ${fmtMeasured(s.compliance_pct, 1, "%")} / ${s.objective_pct}%
                     </span>
                   </div>
                 `;

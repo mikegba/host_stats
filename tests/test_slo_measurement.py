@@ -15,7 +15,7 @@ from host_stats.pcp_catalog import evaluate_pmie_rules, evaluate_sli_sample  # n
 IS_LINUX = sys.platform.startswith("linux")
 
 
-def _snapshot(collector: dict | None, vol_pct: float = 50.0) -> dict:
+def _snapshot(collector: dict | None, vol_pct: float = 50.0, platform_os: str | None = None) -> dict:
     snap = {
         "cpu": {"total_pct": 10.0, "dpc_pct": 0.1, "intr_pct": 0.1, "timer_ms": 1.0, "cores": [10.0], "dpc_p99_pct": 0.2},
         "memory": {"used_pct": 20.0, "avail_gb": 8.0, "commit_pct": 30.0, "commit_gb": 3.0, "commit_limit_gb": 10.0,
@@ -27,6 +27,8 @@ def _snapshot(collector: dict | None, vol_pct: float = 50.0) -> dict:
     }
     if collector is not None:
         snap["collector"] = collector
+    if platform_os is not None:
+        snap["platform"] = {"os": platform_os}
     snap["pmie_rules"] = evaluate_pmie_rules(snap)
     return snap
 
@@ -82,6 +84,14 @@ class FilesystemBoundaryTest(unittest.TestCase):
         snap = _snapshot(HEALTHY, vol_pct=90.0)
         self.assertTrue(next(r for r in snap["pmie_rules"] if r["id"] == "FS-01")["fired"])
 
+    def test_fs01_text_states_the_boundary_it_applies(self) -> None:
+        # A rule fired at exactly 90.0 must not show an expression or message saying "> 90".
+        for os_name in ("windows", "linux"):
+            snap = _snapshot(HEALTHY, vol_pct=90.0, platform_os=os_name)
+            fs01 = next(r for r in snap["pmie_rules"] if r["id"] == "FS-01")
+            self.assertIn(f">= {pcp_catalog.FS_FULL_PCT:g}", fs01["expr"], os_name)
+            self.assertIn(f">={pcp_catalog.FS_FULL_PCT:g}%", fs01["message"], os_name)
+
 
 class RuleDisplayOrderTest(unittest.TestCase):
     def test_fired_rules_come_first_by_severity_and_survive_the_cap(self) -> None:
@@ -120,7 +130,8 @@ class CollectorBlockIntegrationTest(unittest.TestCase):
         block = snap["collector"]
         self.assertGreater(block["collect_ms"], 0.0)
         self.assertGreater(block["rss_mb"], 1.0)
-        self.assertGreaterEqual(block["cpu_host_pct"], 0.0)
+        # CPU share needs a >= 10 s window; right after start-up it is not yet measured.
+        self.assertIsNone(block["cpu_host_pct"])
         self.assertGreater(block["gap_s"], 0.0)
 
     def test_every_sli_reports_compliance_from_its_minute_history(self) -> None:
@@ -130,14 +141,18 @@ class CollectorBlockIntegrationTest(unittest.TestCase):
         slis = coll.sample(window_sec=60)["slo"]["slis"]
         self.assertEqual(len(slis), 10)
         for s in slis:
+            if s["judged_minutes"] == 0:
+                # Nothing judged yet (e.g. SLI-A3 before its 10 s CPU window): no compliance.
+                self.assertIsNone(s["compliance_pct"], s["id"])
+                self.assertIsNone(s["good"], s["id"])
+                continue
             self.assertIsInstance(s["compliance_pct"], float, s["id"])
-            self.assertGreaterEqual(s["judged_minutes"], 1, s["id"])
             if s["judged_minutes"] == 1:
                 # One judged minute: it is good only if every sample in it was good, so the
                 # value is 0 or 100, and a bad latest sample forces 0. (A good latest sample
                 # can still sit in a bad minute: the collector's warm-up samples count too.)
                 self.assertIn(s["compliance_pct"], (0.0, 100.0), s["id"])
-                if not s["good"]:
+                if s["good"] is False:
                     self.assertEqual(s["compliance_pct"], 0.0, s["id"])
 
 

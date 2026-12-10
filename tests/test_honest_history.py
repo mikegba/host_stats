@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+import time
 import unittest
 from collections import deque
 from pathlib import Path
@@ -69,14 +70,18 @@ class CollectorHistoryTest(unittest.TestCase):
     def test_slo_starts_with_no_invented_good_minutes(self) -> None:
         lens = self.snap["slo"]["lens_a"]
         self.assertLessEqual(len(lens["minute_bars"]), 2)
-        self.assertEqual(lens["budget_left_min"], 201 - lens["bad_minutes"])
+        # The budget is over the minutes held in memory (99.5% of 1440 min), never a 28d figure.
+        self.assertAlmostEqual(lens["budget_total_min"], 7.2, places=3)
+        self.assertAlmostEqual(lens["budget_left_min"], max(0.0, 7.2 - lens["bad_minutes"]), places=3)
 
 
 @unittest.skipUnless(HAS_BACKEND, "needs a collector backend for this OS")
 class UnknownMinutesTest(unittest.TestCase):
     def test_minutes_without_samples_count_as_unknown(self) -> None:
         coll = collector_mod.create_collector(history_len=60)
-        now = [1_000_000 * 60.0]
+        # Start the fake clock at the next real minute: a clock earlier than the one the
+        # collector started with would be a step back, which records no minute.
+        now = [(int(time.time() // 60) + 1) * 60.0]
         coll._clock = lambda: now[0]
         coll.sample(60)
         now[0] += 5 * 60  # five minutes with no sample at all

@@ -461,10 +461,10 @@ def evaluate_pmie_rules(snapshot: Dict) -> List[Dict]:
             "severity": "WARN",
             "Subsystem": "disk",
             "metric": "filesys.full",
-            "expr": "some_inst ( filesys.full > 90 )",
+            "expr": f"some_inst ( filesys.full >= {FS_FULL_PCT:g} )",
             "value": f"max {max_vol_pct:.1f}%",
             "fired": max_vol_pct >= FS_FULL_PCT,
-            "message": f"Mounted NTFS volume >90% full ({max_vol_pct:.1f}%)",
+            "message": f"Mounted NTFS volume >={FS_FULL_PCT:g}% full ({max_vol_pct:.1f}%)",
         },
         {
             "id": "SOCK-04",
@@ -531,7 +531,7 @@ def _apply_linux_rule_wording(rules: List[Dict], snapshot: Dict) -> None:
             "message": f"Memory {backing} high ({mem['commit_pct']:.1f}%)",
         },
         "FS-01": {
-            "message": f"Mounted local filesystem >90% full ({max_vol_pct:.1f}%)",
+            "message": f"Mounted local filesystem >={FS_FULL_PCT:g}% full ({max_vol_pct:.1f}%)",
         },
     }
     for rule in rules:
@@ -672,12 +672,53 @@ def compute_psi_impact_themes(snapshot: Dict) -> Dict[str, Dict[str, str]]:
     }
 
 
+Verdict = Optional[bool]
+
+
+def _fmt(value: Optional[float], spec: str, unit: str, missing: str) -> str:
+    """Format a measured value with its unit, or say plainly that it was not measured."""
+    return missing if value is None else f"{value:{spec}}{unit}"
+
+
+def verdict(*terms: Verdict) -> Verdict:
+    """Combine an SLI's terms: bad if any term is bad, else unknown if any was not measured.
+
+    Each term is True (passes), False (breaches) or None (its input was not measured). An
+    unmeasured input never makes an SLI good, and never hides a breach measured beside it.
+    """
+    if any(t is False for t in terms):
+        return False
+    if any(t is None for t in terms):
+        return None
+    return True
+
+
+def _source_judged(snapshot: Dict, key: str) -> bool:
+    """Whether a signal is measured (or a measured proxy) rather than synthesized.
+
+    Reads ``platform.provenance[key]``. A signal with no provenance entry is judged: the
+    conservative reading, since skipping it could only make an SLI look better.
+    """
+    src = snapshot.get("platform", {}).get("provenance", {}).get(key, "measured")
+    return not str(src).startswith("synthesized")
+
+
+def _psi_term(snapshot: Dict, key: str, ok: bool) -> Verdict:
+    """A PSI threshold term, or True (skipped) when this host's PSI is synthesized.
+
+    Owner rule: an SLI never claims a stall check it did not make, so a modelled PSI value
+    neither passes nor fails an SLI; the SLI's other terms still decide it.
+    """
+    return ok if _source_judged(snapshot, key) else True
+
+
 def evaluate_sli_sample(snapshot: Dict) -> List[Dict]:
     """
     Evaluates the 10 customer-centric SLIs across both lenses for the current sample:
       - Lens A (Availability & Resilience Lens): SLI-A1..SLI-A7
       - Lens B (Functional / Intent / Value Lens): SLI-B1..SLI-B3
-    A clock minute is GOOD only when every sample in the entire 60-second bucket passes.
+    Each SLI's ``good`` is True, False, or None when an input it needs was not measured in
+    this sample (see :func:`verdict`); the collector folds samples into minutes.
     """
     cpu = snapshot["cpu"]
     mem = snapshot["memory"]
@@ -689,7 +730,9 @@ def evaluate_sli_sample(snapshot: Dict) -> List[Dict]:
 
     max_vol_pct = max((v["pct"] for v in disk["volumes"]), default=0.0)
     close_wait = net["state_counts"].get("CLOSE-WAIT", 0)
-    nics_up = all(i.get("up", True) for i in net["interfaces"]) if net["interfaces"] else True
+    # No volumes / no interfaces means the input was not measured: unknown, not healthy.
+    max_vol_ok: Verdict = (max_vol_pct < FS_FULL_PCT) if disk["volumes"] else None
+    nics_up: Verdict = all(i.get("up", True) for i in net["interfaces"]) if net["interfaces"] else None
 
     # Check 6-domain completeness (SLI-B1)
     dom_cpu_ok = len(cpu.get("cores", [])) > 0 and cpu.get("timer_ms", 0) > 0
@@ -713,7 +756,7 @@ def evaluate_sli_sample(snapshot: Dict) -> List[Dict]:
     )
     rules_evaluated = len(rules) >= 12
 
-    # Collector self-measurements (absent -> the dependent SLIs are not good: never assumed).
+    # Collector self-measurements (absent -> the dependent SLI is unknown: never assumed).
     collector = snapshot.get("collector") or {}
     collect_ms = collector.get("collect_ms")
     cpu_host_pct = collector.get("cpu_host_pct")
@@ -745,7 +788,7 @@ def evaluate_sli_sample(snapshot: Dict) -> List[Dict]:
             "objective_pct": 99.9,
             "budget_28d_min": 40,
             "metric": f"collect_ms <= {COLLECT_MS_LIMIT:g} && rules evaluated >= 12",
-            "good": collect_ms is not None and collect_ms <= COLLECT_MS_LIMIT and rules_evaluated,
+            "good": verdict(None if collect_ms is None else collect_ms <= COLLECT_MS_LIMIT, rules_evaluated),
             "detail": (
                 f"Collected in {collect_ms:.0f} ms (<= {COLLECT_MS_LIMIT:g} ms), {len(rules)} rules evaluated"
                 if collect_ms is not None
@@ -759,15 +802,14 @@ def evaluate_sli_sample(snapshot: Dict) -> List[Dict]:
             "objective_pct": 99.9,
             "budget_28d_min": 40,
             "metric": f"collector cpu_host_pct < {OVERHEAD_CPU_HOST_PCT_LIMIT:g} && rss_mb < {OVERHEAD_RSS_MB_LIMIT:g}",
-            "good": (
-                cpu_host_pct is not None and rss_mb is not None
-                and cpu_host_pct < OVERHEAD_CPU_HOST_PCT_LIMIT and rss_mb < OVERHEAD_RSS_MB_LIMIT
+            "good": verdict(
+                None if cpu_host_pct is None else cpu_host_pct < OVERHEAD_CPU_HOST_PCT_LIMIT,
+                None if rss_mb is None else rss_mb < OVERHEAD_RSS_MB_LIMIT,
             ),
             "detail": (
-                f"Collector {cpu_host_pct:.2f}% host CPU (< {OVERHEAD_CPU_HOST_PCT_LIMIT:g}%), "
-                f"{rss_mb:.0f} MB RSS (< {OVERHEAD_RSS_MB_LIMIT:g} MB)"
-                if cpu_host_pct is not None and rss_mb is not None
-                else "Collector overhead not measured"
+                f"Collector {_fmt(cpu_host_pct, '.2f', '%', 'not yet measured (needs a 10 s window)')} host CPU "
+                f"(limit < {OVERHEAD_CPU_HOST_PCT_LIMIT:g}%), "
+                f"{_fmt(rss_mb, '.0f', ' MB', 'not measured')} RSS (limit < {OVERHEAD_RSS_MB_LIMIT:g} MB)"
             ),
         },
         {
@@ -777,7 +819,11 @@ def evaluate_sli_sample(snapshot: Dict) -> List[Dict]:
             "objective_pct": 99.5,
             "budget_28d_min": 201,
             "metric": "pressure.cpu.some <= 25% && pressure.irq.full <= 15%",
-            "good": psi["cpu.some"][0] <= 25.0 and psi["irq.full"][0] <= 15.0 and (cpu["dpc_pct"] + cpu["intr_pct"]) <= 15.0,
+            "good": verdict(
+                _psi_term(snapshot, "psi", psi["cpu.some"][0] <= 25.0),
+                _psi_term(snapshot, "psi.irq.full", psi["irq.full"][0] <= 15.0),
+                (cpu["dpc_pct"] + cpu["intr_pct"]) <= 15.0,
+            ),
             "detail": f"CPU PSI {psi['cpu.some'][0]:.1f}% (<=25%), DPC+ISR {cpu['dpc_pct'] + cpu['intr_pct']:.2f}% (<=15%)",
         },
         {
@@ -787,7 +833,11 @@ def evaluate_sli_sample(snapshot: Dict) -> List[Dict]:
             "objective_pct": 99.5,
             "budget_28d_min": 201,
             "metric": "mem.util.commit_pct < 92% && pressure.memory.full <= 10%",
-            "good": mem["commit_pct"] < 92.0 and psi["memory.full"][0] <= 10.0 and mem["handles"] < 250000,
+            "good": verdict(
+                mem["commit_pct"] < 92.0,
+                _psi_term(snapshot, "psi", psi["memory.full"][0] <= 10.0),
+                mem["handles"] < 250000,
+            ),
             "detail": f"Commit {mem['commit_pct']:.1f}% (<92%), Mem Full PSI {psi['memory.full'][0]:.1f}% (<=10%)",
         },
         {
@@ -797,8 +847,14 @@ def evaluate_sli_sample(snapshot: Dict) -> List[Dict]:
             "objective_pct": 99.5,
             "budget_28d_min": 201,
             "metric": "pressure.io.some <= 40% && filesys.full < 90%",
-            "good": psi["io.some"][0] <= 40.0 and psi["io.full"][0] <= 20.0 and max_vol_pct < FS_FULL_PCT,
-            "detail": f"I/O PSI {psi['io.some'][0]:.1f}% (<=40%), Max Vol {max_vol_pct:.1f}% (<90%)",
+            "good": verdict(
+                _psi_term(snapshot, "psi", psi["io.some"][0] <= 40.0 and psi["io.full"][0] <= 20.0),
+                max_vol_ok,
+            ),
+            "detail": (
+                f"I/O PSI {psi['io.some'][0]:.1f}% (<=40%), "
+                + (f"Max Vol {max_vol_pct:.1f}% (<{FS_FULL_PCT:g}%)" if disk["volumes"] else "no volumes measured")
+            ),
         },
         {
             "id": "SLI-A7",
@@ -807,8 +863,11 @@ def evaluate_sli_sample(snapshot: Dict) -> List[Dict]:
             "objective_pct": 99.5,
             "budget_28d_min": 201,
             "metric": "nic.up == 1 && retrans <= 5% && rtt <= 250ms && close_wait <= 50",
-            "good": nics_up and close_wait <= 50,
-            "detail": f"NICs Up, CLOSE-WAIT={close_wait} (<=50), {net['state_counts'].get('ESTAB', 0)} ESTAB",
+            "good": verdict(nics_up, close_wait <= 50),
+            "detail": (
+                f"NICs {'up' if nics_up else ('not measured' if nics_up is None else 'DOWN')}, "
+                f"CLOSE-WAIT={close_wait} (<=50), {net['state_counts'].get('ESTAB', 0)} ESTAB"
+            ),
         },
         # Lens B — Functional / Intent / Value SLIs ("Intent Lens")
         {
@@ -829,7 +888,11 @@ def evaluate_sli_sample(snapshot: Dict) -> List[Dict]:
             "budget_28d_min": 201,
             "metric": "persocket.pid > 0 && topk(1, process.psinfo.pid) > 0 && pmie.fresh",
             "good": sockets_attributed and procs_attributed and rules_evaluated,
-            "detail": f"100% sockets & top processes resolved to PID + {len(rules)} pmie rules",
+            "detail": (
+                f"Sockets {'all' if sockets_attributed else 'NOT all'} attributed to a process, "
+                f"top processes {'resolved' if procs_attributed else 'NOT resolved'} to PIDs, "
+                f"{len(rules)} rules evaluated (>= 12)"
+            ),
         },
         {
             "id": "SLI-B3",
@@ -866,13 +929,17 @@ def _apply_linux_sli_semantics(slis: List[Dict], snapshot: Dict) -> None:
     elevated = bool(snapshot.get("platform", {}).get("elevated"))
     irq_total = cpu["dpc_pct"] + cpu["intr_pct"]
     backing_name = "Commit (strict)" if mem.get("overcommit_mode") == 2 else "Backing"
-    a5_good = mem["commit_pct"] < 92.0 and psi["memory.full"][0] <= 10.0 and mem.get("handles_pct", 0.0) < 80.0
+    a5_good = verdict(
+        mem["commit_pct"] < 92.0,
+        _psi_term(snapshot, "psi", psi["memory.full"][0] <= 10.0),
+        mem.get("handles_pct", 0.0) < 80.0,
+    )
     by_id = {s["id"]: s for s in slis}
     steal = float(cpu.get("steal_pct", 0.0))
     by_id["SLI-A4"].update(
         name="Host Compute & IRQ Responsiveness",
         metric="pressure.cpu.some <= 25% && pressure.irq.full <= 15% && steal <= 10%",
-        good=bool(by_id["SLI-A4"]["good"]) and steal <= STEAL_BREACH_PCT,
+        good=verdict(by_id["SLI-A4"]["good"], steal <= STEAL_BREACH_PCT),
         detail=(
             f"CPU PSI {psi['cpu.some'][0]:.1f}% (<=25%), softirq+hardirq {irq_total:.2f}% (<=15%), "
             f"steal {steal:.2f}% (<={STEAL_BREACH_PCT:g}%)"
