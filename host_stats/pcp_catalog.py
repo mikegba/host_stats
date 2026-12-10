@@ -759,8 +759,8 @@ def evaluate_sli_sample(snapshot: Dict) -> List[Dict]:
     domains_total = len(measured_domains)
 
     # Check culprit attribution fidelity (SLI-B2)
-    # A socket whose owner the OS hid from this collector (``owner_hidden``: another user's
-    # socket seen by an unprivileged Linux collector) is not measured: counted, not judged.
+    # A socket whose owner the OS hid from this collector (``owner_hidden``: its owner's
+    # /proc/<pid>/fd refused the Linux collector) is not measured: counted, not judged.
     # Every other socket is attributed only with a real PID (> 0; Windows reports 0, "Idle",
     # for a socket with no owning process) and a process name. All hidden -> not judged.
     all_sockets = net.get("sockets", [])

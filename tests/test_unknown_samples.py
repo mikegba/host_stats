@@ -143,25 +143,47 @@ class LinuxOwnerHiddenTest(unittest.TestCase):
         if os.geteuid() == 0:
             self.assertEqual(denied, set(), "root is refused nothing")
 
-    def test_live_socket_records_carry_owner_hidden(self) -> None:
+    def test_live_socket_owner_hidden_follows_the_scan(self) -> None:
         import socket as sk
 
+        import host_stats.linux_collector as lc
         from host_stats.collector import create_collector
 
-        # Our own loopback connection guarantees at least one ESTAB socket to inspect.
+        # Our own loopback connection with a deep send queue (the peer never reads), so it is
+        # among the few sockets the collector shows (deepest send queue first).
         srv = sk.socket()
         srv.bind(("127.0.0.1", 0))
         srv.listen(1)
         cli = sk.create_connection(srv.getsockname())
         peer, _ = srv.accept()
+        cli.setblocking(False)
         try:
-            sockets = create_collector(history_len=60).sample(60)["network"]["sockets"]
+            while True:
+                cli.send(b"x" * 65536)
+        except BlockingIOError:
+            pass
+        ours = "%s:%d" % cli.getsockname()
+        coll = create_collector(history_len=60)
+        real_scan = lc.scan_socket_owners
+        try:
+            mine = [s for s in coll.sample(60)["network"]["sockets"] if s["local"] == ours]
+            self.assertEqual(len(mine), 1, "our loopback socket must be shown")
+            self.assertEqual(mine[0]["pid"], os.getpid())
+            self.assertIs(mine[0]["owner_hidden"], False, "its owner was found")
+
+            def refused(wanted):  # the same scan, but our uid's process refused and not found
+                owners, denied = real_scan(wanted)
+                return {i: p for i, p in owners.items() if p != os.getpid()}, denied | {os.geteuid()}
+
+            lc.scan_socket_owners = refused
+            mine = [s for s in coll.sample(60)["network"]["sockets"] if s["local"] == ours]
+            self.assertEqual(len(mine), 1)
+            self.assertEqual(mine[0]["pid"], -1)
+            self.assertIs(mine[0]["owner_hidden"], True, "owner not found and its uid refused us")
         finally:
+            lc.scan_socket_owners = real_scan
             for s in (cli, peer, srv):
                 s.close()
-        self.assertTrue(sockets, "the collector must show at least our loopback connection")
-        for s in sockets:
-            self.assertIn("owner_hidden", s)
 
     def test_without_kernel_psi_the_irq_term_is_marked_synthesized(self) -> None:
         from host_stats.collector import create_collector

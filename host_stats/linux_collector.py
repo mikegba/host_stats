@@ -251,6 +251,11 @@ def socket_owner_hidden(pid: int, sock_uid: int, inode: int, denied_uids: Set[in
     unmatched socket is hidden when a process of its uid refused us; when nothing of that uid
     was refused (running as root or with CAP_DAC_READ_SEARCH, say), it is genuinely
     unattributed. An inode of 0 is an orphan whose process has gone: never hidden.
+
+    Limits: refusal is tracked per uid, not per process, so while any process of a uid refuses
+    us, every unmatched socket of that uid counts as hidden. With /proc mounted hidepid=2 (or
+    systemd ProtectProc=invisible) other users' processes are absent from /proc instead of
+    refusing, so their sockets read as unattributed.
     """
     return pid < 0 and inode != 0 and sock_uid in denied_uids
 
@@ -572,7 +577,10 @@ class LinuxHostTelemetryCollector(HostTelemetryCollector):
                 "network.sockets.pid": (
                     "measured: /proc/<pid>/fd (all processes)"
                     if os.geteuid() == 0
-                    else "partial: only this user's processes; others shown by owning user (run as root for all PIDs)"
+                    else (
+                        "measured where /proc/<pid>/fd is readable (all with CAP_DAC_READ_SEARCH); a socket "
+                        "whose owner refused this collector is marked owner_hidden and shown by owning user"
+                    )
                 ),
             },
         }

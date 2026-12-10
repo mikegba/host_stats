@@ -1084,10 +1084,10 @@
       } else if (badSlis.length > 0) {
         sliSummaryEl.className = "text-[11px] text-rose-400 font-bold";
         sliSummaryEl.textContent = `• ${badSlis.length} Breaching: ${badSlis.map(s => s.id).join(", ")}`
-          + (unjudgedSlis.length ? ` • ${unjudgedSlis.length} not judged` : "");
+          + (unjudgedSlis.length ? ` • ${unjudgedSlis.length} NOT JUDGED` : "");
       } else if (unjudgedSlis.length > 0) {
         sliSummaryEl.className = "text-[11px] text-slate-300 font-bold";
-        sliSummaryEl.textContent = `• ${unjudgedSlis.length} Not Judged: ${unjudgedSlis.map(s => s.id).join(", ")}`;
+        sliSummaryEl.textContent = `• ${unjudgedSlis.length} NOT JUDGED: ${unjudgedSlis.map(s => s.id).join(", ")}`;
       } else {
         sliSummaryEl.className = "text-[11px] text-emerald-300 font-bold";
         sliSummaryEl.textContent = `• All ${sortedSlis.length} SLIs Passing This Sample`;
