@@ -103,10 +103,10 @@ python -m host_stats.app
 
 ### Two-Lens Good-Minute SLO Model (`% of Minutes Where Expectations Were Met for the Entire Minute`)
 
-SLO compliance is measured over a rolling 28-day window (`40,320` minutes) as the percentage of judged minutes where **every sample in the 60-second minute** met user expectations:
+SLO compliance is the percentage of judged minutes where **every sample in the 60-second minute** met user expectations. The objectives are defined over a 28-day window (`40,320` minutes); `host_stats` itself holds the last 24 hours (`1,440` minutes) in memory, so both apps report compliance and error budget over that window (at `99.50%`, a `7.2`-minute budget). A minute in which an input was not measured is **unknown**: it is excluded from compliance and shown as its own share, never counted good. A 28-day view needs archived history, which is planned as PCP-native work (see the register in [`docs/LINUX_PORT.md`](docs/LINUX_PORT.md)).
 
-1. **Lens A — Availability & Resilience Lens (`99.50%` Objective = `201` Bad Minutes / 28d):**
-   - **Telemetry Service Availability (`SLI-A1..A3`, `99.90%` / `40m`):** Pipeline liveness (`pmcd.agent.status == 0`), freshness (`age <= 30s`, preventing stale green tiles), and low overhead (`<2%` host CPU, `<256 MiB` RSS).
+1. **Lens A — Availability & Resilience Lens (`99.50%` Objective = `201` Bad Minutes / 28d; `7.2` / 24h in-process):**
+   - **Telemetry Service Availability (`SLI-A1..A3`, `99.90%` / `40m`):** In the apps these measure the `host_stats` collector itself: a sample was produced (A1), it was collected within `2 s` with all rules evaluated (A2), and the collector stays under `2%` host CPU (averaged over at least `10 s`) and `256 MiB` RSS (A3). The Grafana rules currently measure the PCP pipeline instead (`pmcd`, `pmie`, PCP daemon overhead); that second definition goes with the PCP-native rework.
    - **Windows Host & Socket Platform Availability (`SLI-A4..A7`, `99.50%` / `201m`):** Freedom from CPU/IRQ/DPC stalls (`PSI-01`, `PSI-04`), Memory Commit/PTE/Pool exhaustion (`MEM-02`, `PSI-02`), Storage I/O stalls & volume exhaustion (`PSI-03`, `DSK-01`), and TCP retransmission/RTT/backoff anomalies (`NET-03`, `SCK-01..04`).
 2. **Lens B — Functional / Intent / Value Lens (`99.50%` Composite / `99.90%` Coverage):**
    - **Complete 6-Domain Coverage (`SLI-B1`):** All 6 telemetry domains (CPU/DPC/Freq/Timer, Memory/Commit/Page Lists, PSI, Disk/Volumes, Network/Per-Socket TCP, and Process/SCM/Handles) delivered every minute with zero blind spots.

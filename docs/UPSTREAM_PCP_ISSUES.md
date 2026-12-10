@@ -20,15 +20,17 @@ curl -s --raw -H 'Connection: keep-alive' -o /dev/null -w '%{size_download}\n' "
 curl -s --raw -H 'Connection: close'      -o /dev/null -w '%{size_download}\n' "$U"; echo "rc=$?"
 ```
 
-**Observed.**
+**Observed** (PCP 7.1.1, 2026-12-10; the byte counts vary with the metric values):
 
 ```
-Connection: keep-alive -> http=200 bytes=4410 curl_rc=0
-Connection: close      -> http=200 bytes=4188 curl_rc=18   (18 = partial file)
+4370
+rc=0
+4150
+rc=18
 ```
 
-With keep-alive the body is chunk 4180 B, chunk 211 B, then the 0-terminator. With
-`Connection: close` the stream ends after the first chunk.
+The keep-alive request receives every chunk and the zero-length terminator (curl exit 0). The
+`Connection: close` request stops after the first chunk; curl exit 18 is "partial file".
 
 **Impact.** Clients that send `Connection: close` get truncated metrics, and some report an
 error. Python's `urllib` always does (`http.client.IncompleteRead`). Prometheus keeps
@@ -41,8 +43,10 @@ closed.
 
 ## 2. `vfs.files.max` is a 32-bit metric and reads -1 when `fs.file-max` is LONG_MAX
 
-**Summary.** On current kernels `fs.file-max` defaults to LONG_MAX (2^63 - 1), meaning no
-system-wide limit. pmdalinux exports `vfs.files.max` as a 32-bit signed int, so the value wraps
+**Summary.** On systemd hosts `fs.file-max` is LONG_MAX (2^63 - 1), meaning no system-wide
+limit: systemd's PID 1 raises it at boot (`bump_file_max_and_nr_open`; the kernel's own default
+is sized from RAM). The reference host has no `sysctl.d` entry for it, runs systemd 259, and
+reads 9223372036854775807. pmdalinux exports `vfs.files.max` as a 32-bit signed int, so the value wraps
 to -1. Consumers computing `vfs.files.count / vfs.files.max` get a negative or huge percentage.
 
 **Reproduce.**
