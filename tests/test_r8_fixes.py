@@ -324,7 +324,7 @@ class BridgeValueChecksTest(unittest.TestCase):
         import host_stats.pcp_bridge as pb
 
         self.assertIn("``error``", pb.__doc__)
-        source = Path(pb.__file__).read_text()
+        source = Path(pb.__file__).read_text(encoding="utf-8")
         self.assertNotIn("import urllib.request", source)
         self.assertNotIn("import urllib.error", source)
 
