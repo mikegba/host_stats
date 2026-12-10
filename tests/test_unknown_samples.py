@@ -6,6 +6,7 @@ window, start-up minute, synthesized PSI, clock steps, budget, privilege-hidden 
 
 from __future__ import annotations
 
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -104,19 +105,62 @@ class SocketAttributionTest(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform.startswith("linux"), "linux_collector imports pwd")
 class LinuxOwnerHiddenTest(unittest.TestCase):
-    def test_owner_is_hidden_only_from_an_unprivileged_collector_for_another_users_socket(self) -> None:
+    def test_owner_is_hidden_only_where_the_os_refused_this_collector(self) -> None:
         from host_stats.linux_collector import socket_owner_hidden
 
-        self.assertTrue(socket_owner_hidden(pid=-1, sock_uid=113, inode=4242, euid=1000))
-        self.assertFalse(socket_owner_hidden(pid=-1, sock_uid=113, inode=4242, euid=0), "root sees every fd")
-        self.assertFalse(socket_owner_hidden(pid=-1, sock_uid=1000, inode=4242, euid=1000), "our own socket")
-        self.assertFalse(socket_owner_hidden(pid=-1, sock_uid=113, inode=0, euid=1000), "orphan: no owner")
-        self.assertFalse(socket_owner_hidden(pid=77, sock_uid=113, inode=4242, euid=1000), "owner found")
+        # denied_uids: uids of processes whose /proc/<pid>/fd this collector could not read.
+        self.assertTrue(socket_owner_hidden(pid=-1, sock_uid=113, inode=4242, denied_uids={113}))
+        self.assertTrue(socket_owner_hidden(pid=-1, sock_uid=1000, inode=4242, denied_uids={1000}),
+                        "a non-dumpable process of our own uid is hidden too")
+        self.assertFalse(socket_owner_hidden(pid=-1, sock_uid=113, inode=4242, denied_uids=set()),
+                         "nothing was refused (root, CAP_DAC_READ_SEARCH): unmatched is unattributed")
+        self.assertFalse(socket_owner_hidden(pid=-1, sock_uid=113, inode=0, denied_uids={113}), "orphan: no owner")
+        self.assertFalse(socket_owner_hidden(pid=77, sock_uid=113, inode=4242, denied_uids={113}), "owner found")
+
+    def test_scan_reports_the_uids_it_was_refused(self) -> None:
+        from host_stats.linux_collector import scan_socket_owners
+
+        def refused_uids() -> set:
+            uids = set()
+            for name in os.listdir("/proc"):
+                if not name.isdigit():
+                    continue
+                try:
+                    os.listdir(f"/proc/{name}/fd")
+                except PermissionError:
+                    try:
+                        uids.add(os.stat(f"/proc/{name}").st_uid)
+                    except OSError:
+                        pass
+                except OSError:
+                    pass
+            return uids
+
+        before = refused_uids()
+        _owners, denied = scan_socket_owners({0})  # inode 0 never matches: forces a full scan
+        stable = before & refused_uids()  # refused in both walks: not a process that came or went
+        self.assertTrue(stable <= denied, f"scan denied={denied}, refused in both walks={stable}")
+        if os.geteuid() == 0:
+            self.assertEqual(denied, set(), "root is refused nothing")
 
     def test_live_socket_records_carry_owner_hidden(self) -> None:
+        import socket as sk
+
         from host_stats.collector import create_collector
 
-        for s in create_collector(history_len=60).sample(60)["network"]["sockets"]:
+        # Our own loopback connection guarantees at least one ESTAB socket to inspect.
+        srv = sk.socket()
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        cli = sk.create_connection(srv.getsockname())
+        peer, _ = srv.accept()
+        try:
+            sockets = create_collector(history_len=60).sample(60)["network"]["sockets"]
+        finally:
+            for s in (cli, peer, srv):
+                s.close()
+        self.assertTrue(sockets, "the collector must show at least our loopback connection")
+        for s in sockets:
             self.assertIn("owner_hidden", s)
 
     def test_without_kernel_psi_the_irq_term_is_marked_synthesized(self) -> None:
@@ -223,8 +267,11 @@ class CollectorWindowTest(unittest.TestCase):
         """Advance real (monotonic) time one minute per sample while the wall clock does
         whatever ``wall_offsets`` says; return how many minutes were recorded."""
         mono = [self.c._mono_now()]
-        perf = [self.c._perf_clock()]
-        cpu = [self.c._cpu_clock()]
+        # Exact, small, integer-valued clocks: a 60 s step then differs by exactly 60.0 (no float
+        # rounding across the 60 s window limit), and no real reading sits "in the future".
+        self.c._self_points.clear()
+        perf = [1000.0]
+        cpu = [10.0]
         self.c._mono_now = lambda: mono[0]
         # The collector's own clocks advance too, so SLI-A3 is measured and minutes are judged.
         self.c._perf_clock = lambda: perf[0]
@@ -257,6 +304,17 @@ class CollectorWindowTest(unittest.TestCase):
     def test_no_sli_claims_a_28_day_budget(self) -> None:
         for s in self.c.sample(60)["slo"]["slis"]:
             self.assertNotIn("budget_28d_min", s, s["id"])
+
+    def test_history_plus_the_current_minute_is_the_1440_minute_window(self) -> None:
+        from host_stats.collector import SLO_WINDOW_MIN
+
+        snap = self.c.sample(60)
+        self.assertEqual(self.c.slo_minutes_a.maxlen, SLO_WINDOW_MIN - 1)
+        for s in snap["slo"]["slis"]:
+            history = self.c._sli_minutes[s["id"]]
+            self.assertEqual(history.maxlen, SLO_WINDOW_MIN - 1, s["id"])
+            # Every minute, recorded or current, is either judged or unknown.
+            self.assertEqual(s["judged_minutes"] + s["unknown_minutes"], len(history) + 1, s["id"])
 
     def test_collection_time_uses_the_collectors_own_clock(self) -> None:
         self.c._perf_clock = lambda: 1000.0  # frozen: a sample takes no time on this clock

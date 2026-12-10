@@ -66,6 +66,9 @@ class CollectorSelfMeasurementSliTest(unittest.TestCase):
         self.assertIsNone(_sli(snap, "SLI-A2")["good"])
         self.assertIsNone(_sli(snap, "SLI-A3")["good"])
         self.assertIn("not measured", _sli(snap, "SLI-A3")["detail"])
+        # Each input on its own: CPU measured but RSS not, and the reverse.
+        self.assertIsNone(_sli(_snapshot(dict(HEALTHY, rss_mb=None)), "SLI-A3")["good"])
+        self.assertIsNone(_sli(_snapshot(dict(HEALTHY, cpu_host_pct=None)), "SLI-A3")["good"])
 
     def test_a1_detail_does_not_claim_more_than_it_checks(self) -> None:
         a1 = _sli(_snapshot(HEALTHY), "SLI-A1")

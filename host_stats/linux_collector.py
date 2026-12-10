@@ -241,16 +241,18 @@ _INTERPRETERS = re.compile(r"^(python[0-9.]*|pypy[0-9.]*|node|perl|ruby|java|bas
 _NAME_MAX = 40
 
 
-def socket_owner_hidden(pid: int, sock_uid: int, inode: int, euid: int) -> bool:
+def socket_owner_hidden(pid: int, sock_uid: int, inode: int, denied_uids: Set[int]) -> bool:
     """Whether the OS hid a socket's owning process from this collector.
 
-    A socket's owner is found by matching its inode in ``/proc/<pid>/fd``. An unprivileged
-    collector cannot read another user's ``fd`` directory, so an unmatched socket owned by
-    another uid is hidden, not unattributed. Root (``euid`` 0) reads every ``fd``, our own
-    sockets are always readable, and an inode of 0 (an orphan, whose process has gone) has no
-    owner to find: in those cases an unmatched socket is genuinely unattributed.
+    A socket's owner is found by matching its inode in ``/proc/<pid>/fd``. ``denied_uids`` are
+    the uids of processes whose ``fd`` directory this collector was refused (PermissionError,
+    as measured by :func:`scan_socket_owners`): other users' processes when unprivileged, and
+    also processes of our own uid that are non-dumpable or carry file capabilities. An
+    unmatched socket is hidden when a process of its uid refused us; when nothing of that uid
+    was refused (running as root or with CAP_DAC_READ_SEARCH, say), it is genuinely
+    unattributed. An inode of 0 is an orphan whose process has gone: never hidden.
     """
-    return pid < 0 and inode != 0 and euid != 0 and sock_uid != euid
+    return pid < 0 and inode != 0 and sock_uid in denied_uids
 
 
 def process_display_name(cmdline: bytes, comm: str) -> str:
@@ -422,15 +424,19 @@ def sock_diag_dump(family: int) -> List[TcpSocket]:
                 off += (ln + 3) & ~3
 
 
-def map_socket_inodes_to_pids(wanted: Set[int]) -> Dict[int, int]:
+def scan_socket_owners(wanted: Set[int]) -> Tuple[Dict[int, int], Set[int]]:
     """Resolve socket inodes to owning PIDs by scanning /proc/<pid>/fd.
 
-    Only processes whose fd directory is readable by this user are examined (all of them
-    when running as root). Stops as soon as every wanted inode is found.
+    Returns ``(owners, denied_uids)``: inode -> PID for every wanted inode found, and the uids
+    of processes whose ``fd`` directory this collector was refused (PermissionError), which
+    :func:`socket_owner_hidden` uses to tell a hidden owner from a missing one. A process that
+    exits during the scan is skipped. Stops as soon as every wanted inode is found; the denied
+    set is then partial, which does not matter because no wanted socket is unmatched.
     """
     found: Dict[int, int] = {}
+    denied: Set[int] = set()
     if not wanted:
-        return found
+        return found, denied
     with os.scandir("/proc") as it:
         for entry in it:
             if not entry.name.isdigit():
@@ -438,6 +444,12 @@ def map_socket_inodes_to_pids(wanted: Set[int]) -> Dict[int, int]:
             fd_dir = f"/proc/{entry.name}/fd"
             try:
                 fds = os.listdir(fd_dir)
+            except PermissionError:
+                try:
+                    denied.add(entry.stat().st_uid)
+                except OSError:
+                    pass
+                continue
             except OSError:
                 continue
             for fd in fds:
@@ -451,7 +463,7 @@ def map_socket_inodes_to_pids(wanted: Set[int]) -> Dict[int, int]:
                         found[inode] = int(entry.name)
             if len(found) == len(wanted):
                 break
-    return found
+    return found, denied
 
 
 def _username(uid: int) -> str:
@@ -912,9 +924,8 @@ class LinuxHostTelemetryCollector(HostTelemetryCollector):
 
         # Show the sockets most likely to be culprits: deepest send queue, then slowest RTT.
         shown = sorted(live, key=lambda s: (s.send_queue_bytes, s.rtt_ms or 0.0), reverse=True)[:8]
-        owners = map_socket_inodes_to_pids({s.inode for s in shown if s.inode})
+        owners, denied_uids = scan_socket_owners({s.inode for s in shown if s.inode})
         sockets_list = []
-        euid = os.geteuid()
         for s in shown:
             pid = owners.get(s.inode, -1)
             if pid >= 0:
@@ -925,7 +936,7 @@ class LinuxHostTelemetryCollector(HostTelemetryCollector):
                 {
                     "pid": pid,
                     "process": proc,
-                    "owner_hidden": socket_owner_hidden(pid, s.uid, s.inode, euid),
+                    "owner_hidden": socket_owner_hidden(pid, s.uid, s.inode, denied_uids),
                     "local": s.local,
                     "remote": s.remote,
                     "state": s.state,

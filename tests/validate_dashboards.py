@@ -12,7 +12,8 @@ Validates:
 - P50 + P99 percentiles, separate Read/Write latency modes, fixed y-axes with overflow markers, and deep-link URL state
 - Zero console errors and zero page errors
 - Per-OS vocabulary: on Linux no Windows-only term (DPC, Commit Charge, Nonpaged, windows.pmie, ...)
-  appears in either app or any App 1 popover / App 2 simulation; on Windows the original text is kept
+  appears in either app, any App 1 popover or any App 2 simulation (App 1's simulation buttons are
+  not clicked); on Windows one marker phrase of the original text must be present in each app
 """
 
 from __future__ import annotations

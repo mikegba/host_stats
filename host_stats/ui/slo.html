@@ -1036,12 +1036,13 @@
       const slowBurnSeries = slo.burn_slow_history;
       // The page badge follows the fast burn rate itself, not the current minute.
       const fastNow = lastNumeric(fastBurnSeries);
-      const pageKey = !isMeasured(fastNow) ? "unknown" : (fastNow >= 14.4 ? "bad" : "good");
+      // Stale telemetry judges nothing: the badge says so rather than reading OK from old data.
+      const pageKey = isStale ? "stale" : (!isMeasured(fastNow) ? "unknown" : (fastNow >= 14.4 ? "bad" : "good"));
       document.getElementById("panel-1c").innerHTML = `
         <div class="flex items-center justify-between">
           <span class="text-xs font-bold text-slate-200">1C. Are customers being hurt right now? (Bad Mins &amp; Burn)</span>
-          <span class="text-[10px] font-mono px-1.5 py-0.5 rounded border ${{ good: 'verdict-ok', bad: 'verdict-crit font-bold', unknown: 'verdict-unknown' }[pageKey]}">
-            ${pageKey === "unknown" ? "TIER 1 PAGE: NOT YET JUDGED" : (pageKey === "bad" ? `TIER 1 PAGE (${fmtMeasured(fastNow, 1, "x")} ≥ 14.4x)` : `TIER 1 PAGE: OK (${fmtMeasured(fastNow, 1, "x")} < 14.4x)`)}
+          <span class="text-[10px] font-mono px-1.5 py-0.5 rounded border ${{ good: 'verdict-ok', bad: 'verdict-crit font-bold', unknown: 'verdict-unknown', stale: 'verdict-unknown' }[pageKey]}">
+            ${pageKey === "stale" ? "TIER 1 PAGE: UNKNOWN (STALE)" : pageKey === "unknown" ? "TIER 1 PAGE: NOT JUDGED" : (pageKey === "bad" ? `TIER 1 PAGE (${fmtMeasured(fastNow, 1, "x")} ≥ 14.4x)` : `TIER 1 PAGE: OK (${fmtMeasured(fastNow, 1, "x")} < 14.4x)`)}
           </span>
         </div>
         <div class="text-[10px] font-mono text-slate-400">
@@ -1077,7 +1078,10 @@
       const badSlis = sortedSlis.filter(s => s.good === false);
       const unjudgedSlis = sortedSlis.filter(s => verdictKey(s.good) === "unknown");
       const sliSummaryEl = document.getElementById("sli-pill-summary");
-      if (badSlis.length > 0) {
+      if (isStale) {
+        sliSummaryEl.className = "text-[11px] text-slate-300 font-bold";
+        sliSummaryEl.textContent = "• UNKNOWN (STALE): telemetry >30s old, no SLI judged";
+      } else if (badSlis.length > 0) {
         sliSummaryEl.className = "text-[11px] text-rose-400 font-bold";
         sliSummaryEl.textContent = `• ${badSlis.length} Breaching: ${badSlis.map(s => s.id).join(", ")}`
           + (unjudgedSlis.length ? ` • ${unjudgedSlis.length} not judged` : "");
@@ -1130,14 +1134,14 @@
         { title: "STORAGE I/O", rule: "PSI-03 / FS-01", v: getVerdict(ioLevel), sub: `R P99=${rP99}ms • W P99=${wP99}ms`, spark: d.disk.r_p99_history, col: "#38bdf8", band: "band-3" },
         { title: "NETWORK & SOCKETS", rule: "SCK-04 / NET-01", v: getVerdict(netLevel), sub: `RTT P50=${rttP50}ms P99=${rttP99}ms`, spark: d.network.rtt_p99_history, col: "#fb7185", band: "band-4" },
         (() => {
-          // From the measured SLI-A2 (collection time, rule cadence) and SLI-B1 (6-domain
-          // coverage) verdicts and the real unknown-minute share; not a fixed OK.
+          // From the measured SLI-A2 (collection time, rule cadence) and SLI-B1 (coverage of
+          // every measured domain) verdicts and the real unknown-minute share; not a fixed OK.
           const a2 = verdictKey((slo.slis.find(s => s.id === "SLI-A2") || {}).good);
           const b1 = verdictKey((slo.slis.find(s => s.id === "SLI-B1") || {}).good);
           const level = (a2 === "bad" || b1 === "bad") ? "CRITICAL"
             : (a2 === "unknown" || b1 === "unknown" || unknownShare > 5) ? "WATCH" : "OK";
           return { title: "COVERAGE & FRESHNESS", rule: "SLI-A2 / SLI-B1", v: getVerdict(level),
-                   sub: `A2 ${a2 === "unknown" ? "not judged" : a2} • B1 ${b1 === "unknown" ? "not judged" : b1} • ${unknownShare.toFixed(1)}% Unk`, spark: d.events_history, col: "#34d399", band: "band-0" };
+                   sub: `A2 ${a2 === "unknown" ? "NOT JUDGED" : a2} • B1 ${b1 === "unknown" ? "NOT JUDGED" : b1} • ${unknownShare.toFixed(1)}% Unk`, spark: d.events_history, col: "#34d399", band: "band-0" };
         })()
       ];
       document.getElementById("verdict-tiles").innerHTML = tiles.map(t => `

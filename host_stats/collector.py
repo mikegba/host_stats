@@ -159,8 +159,8 @@ class HostTelemetryCollector:
         # Current-minute state: None until a sample in this minute judges it (see fold_minute).
         self._cur_min_a_good: Optional[bool] = None
         self._cur_min_b_good: Optional[bool] = None
-        self.slo_minutes_a: deque[Optional[int]] = deque(maxlen=1440)
-        self.slo_minutes_b: deque[Optional[int]] = deque(maxlen=1440)
+        self.slo_minutes_a: deque[Optional[int]] = deque(maxlen=SLO_WINDOW_MIN - 1)
+        self.slo_minutes_b: deque[Optional[int]] = deque(maxlen=SLO_WINDOW_MIN - 1)
 
         # Collector self-measurement: (wall clock, process CPU seconds) readings of recent
         # samples, for SLI-A2/A3 and the snapshot's `collector` block. _perf_clock and
@@ -201,11 +201,12 @@ class HostTelemetryCollector:
         Samples fold into the minute by :func:`fold_minute` (same rule as the lenses). On a
         new minute the finished one is recorded first (1, 0 or None), then ``skipped`` unknown
         minutes (None) for minutes with no sample at all. History keeps the last
+        ``SLO_WINDOW_MIN - 1`` finished minutes, so with the current one the window is
         :data:`SLO_WINDOW_MIN` minutes.
         """
         for s in slis:
             sid = s["id"]
-            history = self._sli_minutes.setdefault(sid, deque(maxlen=SLO_WINDOW_MIN))
+            history = self._sli_minutes.setdefault(sid, deque(maxlen=SLO_WINDOW_MIN - 1))
             if new_minute and sid in self._sli_cur_good:
                 history.append(_minute_value(self._sli_cur_good[sid]))
                 history.extend([None] * skipped)
@@ -215,7 +216,7 @@ class HostTelemetryCollector:
             current = self._sli_cur_good[sid]
             s["compliance_pct"] = minute_compliance_pct(history, current)
             s["judged_minutes"] = sum(1 for m in history if m is not None) + (current is not None)
-            s["unknown_minutes"] = sum(1 for m in history if m is None)
+            s["unknown_minutes"] = sum(1 for m in history if m is None) + (current is None)
 
     def _self_rss_bytes(self) -> Optional[int]:
         """This process's resident memory in bytes, or None if the OS will not report it.

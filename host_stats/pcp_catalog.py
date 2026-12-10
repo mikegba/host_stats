@@ -745,7 +745,7 @@ def evaluate_sli_sample(snapshot: Dict) -> List[Dict]:
     max_vol_ok: Verdict = (max_vol_pct < FS_FULL_PCT) if disk["volumes"] else None
     nics_up: Verdict = all(i.get("up", True) for i in net["interfaces"]) if net["interfaces"] else None
 
-    # Check 6-domain completeness (SLI-B1)
+    # Domain completeness (SLI-B1): every measured domain (6, or 5 where PSI is synthesized)
     dom_cpu_ok = len(cpu.get("cores", [])) > 0 and cpu.get("timer_ms", 0) > 0
     dom_mem_ok = mem.get("total_gb", 0) > 0 and mem.get("commit_limit_gb", 0) > 0
     # A synthesized PSI domain is not coverage: SLI-B1 then counts the 5 measured domains.
