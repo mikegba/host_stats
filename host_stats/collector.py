@@ -159,6 +159,7 @@ class HostTelemetryCollector:
         # Current-minute state: None until a sample in this minute judges it (see fold_minute).
         self._cur_min_a_good: Optional[bool] = None
         self._cur_min_b_good: Optional[bool] = None
+        self._lens_started = False  # True once a sample has been folded into a lens minute
         self.slo_minutes_a: deque[Optional[int]] = deque(maxlen=SLO_WINDOW_MIN - 1)
         self.slo_minutes_b: deque[Optional[int]] = deque(maxlen=SLO_WINDOW_MIN - 1)
 
@@ -174,11 +175,24 @@ class HostTelemetryCollector:
         self._sli_minutes: Dict[str, deque] = {}
         self._sli_cur_good: Dict[str, Optional[bool]] = {}
 
-        # Prime the counter baselines (CPU, disk and network deltas need a previous reading).
-        # History before these samples is a gap (None), never an invented trajectory.
-        self.sample()
+        # Prime the counter baselines (CPU, disk and network deltas need a previous reading)
+        # without recording anything: the first reading has no deltas to report. The second
+        # sample is the first recorded one. History before it is a gap (None).
+        self._prime_baselines()
         time.sleep(0.08)
         self.sample()
+
+    def _prime_baselines(self) -> None:
+        """Take one reading from every source so later samples have counter deltas.
+
+        Nothing is recorded: the readings would be unmeasured 0.0 rates (no previous counter),
+        so they are neither history nor SLO evidence.
+        """
+        cpu = self._query_cpu()
+        mem = self._query_memory()
+        disk, proc_info = self._query_disks_and_procs()
+        self._query_network_and_sockets(proc_info["pid_map"])
+        self._update_psi_and_load(cpu, mem, disk)
 
     def _steady_wall_clock(self) -> float:
         """Epoch seconds as of start-up plus the monotonic time elapsed since.
@@ -546,7 +560,9 @@ class HostTelemetryCollector:
         # Whole minutes that passed with no sample at all are unknown, not good.
         skipped = min(1440, max(0, min_idx - self._cur_minute_idx - 1)) if new_minute else 0
         self._update_sli_minutes(slis, new_minute=new_minute, skipped=skipped)
-        if new_minute:
+        # The first sample starts the record: a minute that ended before any sample was folded
+        # into it is recorded neither here nor per SLI (see _update_sli_minutes).
+        if new_minute and self._lens_started:
             self.slo_minutes_a.append(_minute_value(self._cur_min_a_good))
             self.slo_minutes_b.append(_minute_value(self._cur_min_b_good))
             self.slo_minutes_a.extend([None] * skipped)
@@ -557,6 +573,7 @@ class HostTelemetryCollector:
         else:
             self._cur_min_a_good = fold_minute(self._cur_min_a_good, sample_a_good)
             self._cur_min_b_good = fold_minute(self._cur_min_b_good, sample_b_good)
+        self._lens_started = True
 
         judged_a = list(self.slo_minutes_a) + [_minute_value(self._cur_min_a_good)]
         judged_b = list(self.slo_minutes_b) + [_minute_value(self._cur_min_b_good)]

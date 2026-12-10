@@ -675,6 +675,23 @@ def compute_psi_impact_themes(snapshot: Dict) -> Dict[str, Dict[str, str]]:
 Verdict = Optional[bool]
 
 
+def socket_attribution(sockets: List[Dict], known_pids: "set[int]") -> Dict[str, int]:
+    """Summarise SLI-B2's socket attribution over every live socket, not only those displayed.
+
+    A socket is ``hidden`` when the OS hid its owner from the collector (``owner_hidden``), and
+    ``unattributed`` when it is not hidden and its PID is not a real one (> 0) whose process
+    name was resolved (``known_pids``: the PIDs in the process map). Windows reports PID 0
+    ("Idle") for a socket with no owning process; a PID missing from the map (a process that
+    appeared after the process scan) has no name, only a "pid:N" placeholder.
+    """
+    hidden = sum(1 for s in sockets if s.get("owner_hidden"))
+    unattributed = sum(
+        1 for s in sockets
+        if not s.get("owner_hidden") and not (s.get("pid", 0) > 0 and s.get("pid") in known_pids)
+    )
+    return {"sockets": len(sockets), "hidden": hidden, "unattributed": unattributed}
+
+
 def _fmt(value: Optional[float], spec: str, unit: str, missing: str) -> str:
     """Format a measured value with its unit, or say plainly that it was not measured."""
     return missing if value is None else f"{value:{spec}}{unit}"
@@ -763,12 +780,24 @@ def evaluate_sli_sample(snapshot: Dict) -> List[Dict]:
     # /proc/<pid>/fd refused the Linux collector) is not measured: counted, not judged.
     # Every other socket is attributed only with a real PID (> 0; Windows reports 0, "Idle",
     # for a socket with no owning process) and a process name. All hidden -> not judged.
-    all_sockets = net.get("sockets", [])
-    visible_sockets = [s for s in all_sockets if not s.get("owner_hidden", False)]
-    hidden_sockets = len(all_sockets) - len(visible_sockets)
+    # The backends summarise every live socket in ``attribution`` (the ``sockets`` list is the
+    # 8 displayed); a snapshot without it is judged over the listed sockets.
+    summary = net.get("attribution")
+    if summary is None:
+        listed = net.get("sockets", [])
+        summary = {
+            "sockets": len(listed),
+            "hidden": sum(1 for s in listed if s.get("owner_hidden", False)),
+            "unattributed": sum(
+                1 for s in listed
+                if not s.get("owner_hidden", False)
+                and not (s.get("pid", 0) > 0 and s.get("process") and not str(s.get("process")).startswith("pid:"))
+            ),
+        }
+    hidden_sockets = summary["hidden"]
     sockets_attributed: Verdict = (
-        None if all_sockets and not visible_sockets
-        else all(s.get("pid", 0) > 0 and bool(s.get("process")) for s in visible_sockets)
+        None if summary["sockets"] and summary["hidden"] == summary["sockets"]
+        else summary["unattributed"] == 0
     )
     procs_attributed = (
         len(procs.get("top_cpu", [])) > 0
@@ -983,7 +1012,7 @@ def _apply_linux_sli_semantics(slis: List[Dict], snapshot: Dict) -> None:
         detail=(
             "Privileged mode: /proc + sock_diag with full PID attribution"
             if elevated
-            else "Unprivileged mode: /proc + sock_diag (PIDs of other users' sockets need root)"
+            else "Unprivileged mode: /proc + sock_diag (sockets whose owner refused the collector are counted as hidden)"
         ),
     )
 
@@ -1102,8 +1131,10 @@ LINUX_CATALOG_OVERRIDES: Dict[str, Dict[str, str]] = {
         "From a NETLINK_SOCK_DIAG inet_diag dump of every IPv4 and IPv6 TCP socket.", type_="STRING"),
     "network.persocket.process_name": _linux(
         "collector-native (/proc/<pid>/fd)", "none ( per-socket )", "Owning process name and PID",
-        "Socket inode resolved to its owning PID through /proc/<pid>/fd. Unprivileged, only this "
-        "user's processes resolve; other sockets show their owning user.", type_="STRING"),
+        "Socket inode resolved to its owning PID through /proc/<pid>/fd. A socket whose owning "
+        "process refused the collector its fd directory (another user's, or a non-dumpable one of "
+        "our own, unless running as root or with CAP_DAC_READ_SEARCH) shows its owning user and is "
+        "marked owner_hidden.", type_="STRING"),
     "network.persocket.rtt": _linux(
         "collector-native (sock_diag tcp_info)", "millisec ( per-socket )", "Smoothed TCP round-trip time",
         "tcpi_rtt from the kernel's struct tcp_info, the same SRTT that `ss -ti` reports.", type_="DOUBLE"),

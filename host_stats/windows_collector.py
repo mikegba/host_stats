@@ -19,6 +19,7 @@ from ctypes import wintypes
 from typing import Dict, List, Optional, Tuple
 
 from .collector import HostTelemetryCollector
+from .pcp_catalog import socket_attribution
 
 SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION_CLASS = 8
 PROCESSOR_POWER_INFORMATION_LEVEL = 11
@@ -637,6 +638,8 @@ class WindowsHostTelemetryCollector(HostTelemetryCollector):
             "retrans_pct": retrans_pct,
             "interfaces": interfaces[:4],
             "state_counts": state_counts,
+            # SLI-B2 judges every live socket; the display shows the first 8.
+            "attribution": socket_attribution(sockets_list, set(pid_map)),
             "sockets": sockets_list[:8],
         }
 

@@ -41,6 +41,7 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 from .collector import HostTelemetryCollector
+from .pcp_catalog import socket_attribution
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -505,7 +506,9 @@ class LinuxHostTelemetryCollector(HostTelemetryCollector):
         self._r_await_window: deque[float] = deque(maxlen=self._AWAIT_WINDOW)
         self._w_await_window: deque[float] = deque(maxlen=self._AWAIT_WINDOW)
         self._physical_disks = self._discover_physical_disks()
-        self._has_kernel_psi = os.path.isdir("/proc/pressure")
+        # PSI is present only if its files can be read: with psi=0 (or
+        # CONFIG_PSI_DEFAULT_DISABLED) /proc/pressure exists but reading it fails.
+        self._has_kernel_psi = _read_optional("/proc/pressure/cpu") is not None
         self._has_irq_psi = _read_optional("/proc/pressure/irq") is not None
         self._sock_diag_error: Optional[str] = None
         self._uid_names: Dict[int, str] = {}
@@ -930,11 +933,12 @@ class LinuxHostTelemetryCollector(HostTelemetryCollector):
         rtts = [s.rtt_ms for s in estab if s.rtt_ms is not None]
         sendqs = [s.send_queue_bytes / 1024.0 for s in estab]
 
-        # Show the sockets most likely to be culprits: deepest send queue, then slowest RTT.
-        shown = sorted(live, key=lambda s: (s.send_queue_bytes, s.rtt_ms or 0.0), reverse=True)[:8]
-        owners, denied_uids = scan_socket_owners({s.inode for s in shown if s.inode})
+        # Attribution (SLI-B2) is judged over every live socket; the display shows the sockets
+        # most likely to be culprits: deepest send queue, then slowest RTT.
+        ranked = sorted(live, key=lambda s: (s.send_queue_bytes, s.rtt_ms or 0.0), reverse=True)
+        owners, denied_uids = scan_socket_owners({s.inode for s in ranked if s.inode})
         sockets_list = []
-        for s in shown:
+        for s in ranked:
             pid = owners.get(s.inode, -1)
             if pid >= 0:
                 proc = pid_map.get(pid, f"pid:{pid}")
@@ -966,7 +970,8 @@ class LinuxHostTelemetryCollector(HostTelemetryCollector):
             "retrans_delta": retrans_delta,
             "retrans_pct": retrans_pct,
             "state_counts": state_counts,
-            "sockets": sockets_list,
+            "attribution": socket_attribution(sockets_list, set(pid_map)),
+            "sockets": sockets_list[:8],
         }
 
     def _tcp_retrans_rate(self) -> Tuple[int, float]:
