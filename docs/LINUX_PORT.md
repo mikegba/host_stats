@@ -107,11 +107,15 @@ Band 4.2 charts as a diagnostic. Network receive softirq is often pinned to one 
 by design; under the Windows per-core DPC ceiling a 36 MB/s download made the tile CRITICAL while
 CPU PSI was 0.6%.
 
-### How the Windows rendering is proven unchanged
+### How the Windows rendering was kept unchanged by the port, and what PR #2 changes
 
-The same frozen snapshot is rendered by the HEAD-of-`main` UI and the changed UI with
-`platform.os=windows`. The page text of App 2 and App 1 must be identical, across the live view,
-every simulation preset and every App 1 popover. `tests/validate_dashboards.py` checks the reverse
+When the Linux text was introduced (PR #1), a one-off harness rendered the same frozen snapshot
+with the HEAD-of-`main` UI and the changed UI with `platform.os=windows` and required identical
+page text across the live view, every simulation preset and every App 1 popover. CI does not
+repeat that comparison. PR #2 then changes Windows text deliberately, where the old text was
+untrue: the SLO window and budget labels (24 h in memory, 7.2-minute budget, not 28 days), the
+NOT JUDGED and unknown-share states, the PSI "not measured" details where PSI is synthesized, and
+SLI-B1's name ("every measured domain"). `tests/validate_dashboards.py` checks the reverse
 on every run: on Linux no Windows-only term may appear in either app, and on Windows the original
 wording must be present. `tests/test_linux_collector.py` checks the Linux catalog, rule and SLI text
 the same way.
@@ -190,19 +194,22 @@ without changing anything:
 pminfo -f pmcd.pmie.configfile pmcd.pmie.eval.unknown   # which pmie instances, and their unknown counts
 pmie -C -c <configfile>                                # parse check only: prints nothing, exit status 0 if valid
 # A config's own "delta = 2 min;" overrides -t, and a rule is unknown until it has the samples it
-# needs (a rate needs 2; a rule over `@0..2` needs 3), so its first evaluations are unknown by
-# construction. Evaluate a copy with a short delta for several rounds, and judge each rule only
-# by its last 3 evaluations:
+# needs: a rule on a counter over `@0..N` is unknown for its first N+1 evaluations. Evaluate a
+# copy with a short delta, long enough for the config's longest window plus 3 more evaluations,
+# and judge each rule only by its last 3 evaluations:
+N=$(grep -oE '@0\.\.[0-9]+' <configfile> | sed 's/@0\.\.//' | sort -n | tail -1)
 sed -E 's/^(\s*delta\s*=).*/\1 5 sec;/' <configfile> > /path/to/short.cf
-pmie -v -c /path/to/short.cf -T 26sec > /path/to/pmie-v.log    # about 6 evaluations per rule
+pmie -v -c /path/to/short.cf -T $(( (${N:-0} + 5) * 5 ))sec > /path/to/pmie-v.log
 awk -F': *' 'NF==2 && $2 ~ /^(true|false|unknown)$/ { seq[$1] = seq[$1] substr($2,1,1) }
              END { for (r in seq) if (substr(seq[r], length(seq[r]) - 2) == "uuu") print r, seq[r] }' /path/to/pmie-v.log
 ```
 
 The last command lists the rules unknown on all of their last 3 evaluations, with each rule's whole
 sequence (`u` unknown, `t` true, `f` false). On the reference host (PCP 7.1.1, `config.default`,
-26 s, 33 rules): `memory.exhausted uuuuuu` and `per_netif.util uuuuuu`. Every other rule that was
-unknown at first (up to its third evaluation) was known on every evaluation after its warm-up.
+33 rules, longest window `@0..9`, so a 70 s run, 15 evaluations per rule): only
+`per_netif.util uuuuuuuuuuuuuuu`. `memory.exhausted` (`@0..9` on a counter) reads
+`uuuuuuuuuufffff`: unknown for its 10 warm-up evaluations, then known; a shorter run would
+have reported it as broken.
 
 Fix the rule, or install the PMDA it needs. To disable it: a rule inside the config's
 `START GENERATED SECTION` ... `END GENERATED SECTION` block is managed by pmieconf
@@ -236,13 +243,14 @@ relax SLI-A2: an unknown evaluation is a rule that cannot see what it was writte
 | ~~PR #2 review (R1): the apps showed fixed or 28-day figures for an in-memory 24 h window (Unknown Share 0.0%, "28d" budget of 201 min, Coverage tile always OK, page badge from the current minute, invented fallbacks)~~ Resolved (R1): budget is (1 - 99.5%) x 1,440 = 7.2 min, a constant over the in-memory window's capacity (not over the minutes actually held, as R1's commit message says); the Unknown Share, the Coverage tile (from SLI-A2/B1) and the page badge (fast burn >= 14.4x) are computed; burn legends say 1 h / 6 h; unjudged verdicts render as NOT JUDGED; the pill draws a lone point as a dot | — | Closed |
 | ~~R1 gate review: a wall-clock step back merged every real minute until the clock caught up into one (R1's `idx > cur` guard)~~ Resolved (R2): minutes are aligned to the wall clock once at start-up and then advance with monotonic time, so wall steps neither merge nor invent minutes; tests drive monotonic time with the wall clock stepped back 30 min and forward 3 h | — | Closed |
 | ~~R1 gate review: synthesized PSI was shown beside its limit as a passed check, and SLI-B1 counted the modelled PSI domain as coverage~~ Resolved (R2): the detail says "not measured (synthesized here, not judged)"; SLI-B1 counts the measured domains only (5/5 where PSI is synthesized), and a real missing domain is still a breach | — | Closed |
-| ~~R1 gate review: unprivileged Linux, another user's socket (pid -1, owner hidden) made SLI-B2 bad~~ Resolved (R2): B2 judges the sockets it can see and reports how many privilege hid; if every socket is hidden, B2 is not judged; a visible unattributed socket is still bad | — | Closed |
+| ~~R1 gate review: unprivileged Linux, another user's socket made SLI-B2 bad~~ Resolved (R3; R2's fix failed open): the Linux collector marks a socket `owner_hidden` only when it runs unprivileged and the socket belongs to another uid with a real inode (`socket_owner_hidden()`); B2 counts those and does not judge them, and every other socket is attributed only with a PID > 0 and a process name, so an unmatched socket as root, our own, or an orphan is bad, and so is a Windows socket with owning PID 0 ("Idle", which R2 still passed). All hidden -> not judged. Tests use records shaped as each backend emits them | — | Closed |
 | ~~R1 gate review: per-SLI `budget_28d_min` still in the API; simulations wrote 28-day-scale budget history; unmeasured lens drawn green; SLO % tile showed one lens alone~~ Resolved (R2) | — | Closed |
-| R1's verification claims were overstated: 12 (not 13) of the new engine tests fail on the old behaviour (the 13th failed only because `fold_minute` did not exist), and the UI helper and pill tests were "red" only because the new functions were missing. Two R1 tests could not catch their failure (A3 window at >= 4 CPUs; step back started from a 1970 clock) | Recorded so the claim is not repeated | R2 checks red behaviourally (old behaviour patched back in); both tests rewritten |
-| SLI-A3's CPU window cannot fill above 60 samples/s (600-point buffer) or with gaps over 60 s (paused or hidden tab), leaving A3 and Lens A not judged; the start-up priming samples count toward the SLO | Sampling is driven by requests; owner decision 2026-12-10: fixed by the fixed-timer sampler | Issue #5 |
+| R1's and R2's commit messages overstated their red-first counts (R1: "13 red"; R2: "12" for R1 and "every new R2 test"). The R2 gate's Record-integrity reviewer re-derived them with the old behaviour patched back in: 11 of R1's 17 new engine tests and 7 of R2's 8 new tests fail behaviourally; the others are fail-open guards or failed only because a new function did not exist | Recorded so the counts are not repeated (lessons log, 2026-12-10) | From R3 on, each count in a commit message is printed by a command named beside it |
+| SLI-A3's CPU window cannot fill above 60 samples/s (600-point buffer), and after a gap of more than 50 s it can fall back to not measured for up to 10 s (the window keeps no reading older than 60 s and needs one at least 10 s old); either leaves A3 and Lens A not judged. The start-up priming samples count toward the SLO | Sampling is driven by requests; owner decision 2026-12-10: fixed by the fixed-timer sampler | Issue #5 |
 | Page badge pages on few judged minutes (1 bad among 13 or fewer judged minutes is >= 14.4x; a bad first minute is 200x) | A minimum-evidence rule for paging belongs with the alerting design | Issue #3 (pmie burn alerts) |
 | App 2's OVERALL HOST verdict takes only the mem/cpu/io/net levels, not the SLIs; `rttP99 ... \|\| 0` turns an unmeasured RTT into OK | Pre-existing UI logic | Fold into issue #4 (live data only) |
-| ~~PR #2 review (R1): Windows Python SLIs judged synthesized PSI while the Windows rules skip it~~ Resolved (R1): a PSI term is skipped where `platform.provenance` marks it synthesized (owner rule "mark them, don't guess"); the SLI's other terms still decide it. Linux kernels without PSI get the same treatment | — | Closed |
+| With no local volume measured, the collector still records 0.0% volume fullness, FS-01 reports "OK (max 0.0%)", and App 2's Band 5B draws a placeholder "/ 0/100 GB" volume as if measured (SLI-A6 itself is not judged) | Pre-existing; found by the R2 gate | Issue #4 (live data only): record None, show no volume |
+| ~~PR #2 review (R1): Windows Python SLIs judged synthesized PSI while the Windows rules skip it~~ Resolved (R1): a PSI term is skipped where `platform.provenance` marks it synthesized (owner rule "mark them, don't guess"); the SLI's other terms still decide it. Linux kernels without PSI get the same treatment; R3 fixed the one gap, where the IRQ term's provenance still said "proxy" although the model had produced it, so SLI-A4 judged a modelled value | — | Closed |
 | Prometheus/VictoriaMetrics rules and the `prometheus` Grafana datasource, including the PR #2 review findings on them (Windows `optional_term` precedence makes A4/A6 good on PSI hosts; A4..A7 always unknown at scrape intervals over ~20 s; a pmproxy outage records no bad minutes; Windows verdict reads OK when commit/filesystem data are missing; Windows B2/A7 socket scope changed; Python and rules define SLI-A1..A3 differently) | Owner decision 2026-12-10: host_stats becomes PCP-native and drops Prometheus, so these rules are replaced rather than patched | PCP-native phase: SLI/SLO minutes published as PCP metrics (MMV), archived by pmlogger, burn alerts in pmie, Grafana through grafana-pcp; one SLI definition (the Python engine). Needs an ADR first |
 | History rings advance once per request, not per second: with two clients a "1m" window covers about 30 s, and an idle stretch closes up with no gap | Pre-existing; changing it means a background sampler and a new concurrency model | Sample on a fixed 1 s timer and serve the latest snapshot to every client |
 | Bridge (pre-existing): a malformed pmproxy reply raises ValueError out of `poll_once`, which kills the poller while the published status stays "connected"; the hostname fallback accepts a same-named Windows pmproxy from WSL when the remote has no machine id | Pre-existing (PR #1 code), outside PR #2 | Catch per-reply parse errors and publish "error"; require machine-id agreement when the local host has one |
