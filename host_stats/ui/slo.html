@@ -569,7 +569,7 @@
             c.slo.lens_a.bad_minutes = 5;
             c.slo.lens_a.budget_left_min = Math.max(0, c.slo.lens_a.budget_total_min - 5);
             c.slo.lens_a.compliance_history = c.slo.lens_a.compliance_history.map((v, i) => i >= tailStart ? 99.18 : v);
-            c.slo.lens_a.budget_history = c.slo.lens_a.budget_history.map((v, i) => i >= tailStart ? 148 : v);
+            c.slo.lens_a.budget_history = c.slo.lens_a.budget_history.map((v, i) => i >= tailStart ? c.slo.lens_a.budget_left_min : v);
             c.slo.burn_fast_history = c.slo.burn_fast_history.map((v, i) => i >= tailStart ? 18.2 : v);
             c.slo.burn_slow_history = c.slo.burn_slow_history.map((v, i) => i >= tailStart ? 6.8 : v);
             c.slo.slis.forEach(s => {
@@ -611,7 +611,7 @@
             c.slo.lens_a.bad_minutes = 6;
             c.slo.lens_a.budget_left_min = Math.max(0, c.slo.lens_a.budget_total_min - 6);
             c.slo.lens_a.compliance_history = c.slo.lens_a.compliance_history.map((v, i) => i >= tailStart ? 99.12 : v);
-            c.slo.lens_a.budget_history = c.slo.lens_a.budget_history.map((v, i) => i >= tailStart ? 132 : v);
+            c.slo.lens_a.budget_history = c.slo.lens_a.budget_history.map((v, i) => i >= tailStart ? c.slo.lens_a.budget_left_min : v);
             c.slo.burn_fast_history = c.slo.burn_fast_history.map((v, i) => i >= tailStart ? 19.4 : v);
             c.slo.slis.forEach(s => {
               if (s.id === "SLI-A5") { s.good = false; s.compliance_pct = 93.3; s.detail = osText("Commit 95.4% (>92%), Mem Full PSI 16.4% (>10%)", "Backing 95.4% (>92%), Mem Full PSI 16.4% (>10%)"); }
@@ -653,7 +653,7 @@
             c.slo.lens_a.bad_minutes = 4;
             c.slo.lens_a.budget_left_min = Math.max(0, c.slo.lens_a.budget_total_min - 4);
             c.slo.lens_a.compliance_history = c.slo.lens_a.compliance_history.map((v, i) => i >= tailStart ? 99.25 : v);
-            c.slo.lens_a.budget_history = c.slo.lens_a.budget_history.map((v, i) => i >= tailStart ? 160 : v);
+            c.slo.lens_a.budget_history = c.slo.lens_a.budget_history.map((v, i) => i >= tailStart ? c.slo.lens_a.budget_left_min : v);
             c.slo.burn_fast_history = c.slo.burn_fast_history.map((v, i) => i >= tailStart ? 16.5 : v);
             c.slo.slis.forEach(s => {
               if (s.id === "SLI-A4") { s.good = false; s.compliance_pct = 93.3; s.detail = osText("CPU PSI 34.5%, DPC P99=34.8% (>15% ceiling)", "CPU PSI 34.5%, IRQ PSI 26.2% (>15% ceiling)"); }

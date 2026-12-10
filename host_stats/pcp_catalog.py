@@ -712,6 +712,17 @@ def _psi_term(snapshot: Dict, key: str, ok: bool) -> Verdict:
     return ok if _source_judged(snapshot, key) else True
 
 
+def _psi_text(snapshot: Dict, key: str, label: str, value: float, limit: str) -> str:
+    """A PSI term as shown in an SLI detail: its value and limit, or that it was not measured.
+
+    Where PSI is synthesized the term is skipped (see :func:`_psi_term`), so its modelled value
+    is not shown beside a limit as if it had passed one.
+    """
+    if _source_judged(snapshot, key):
+        return f"{label} {value:.1f}% ({limit})"
+    return f"{label} not measured (synthesized here, not judged)"
+
+
 def evaluate_sli_sample(snapshot: Dict) -> List[Dict]:
     """
     Evaluates the 10 customer-centric SLIs across both lenses for the current sample:
@@ -737,16 +748,26 @@ def evaluate_sli_sample(snapshot: Dict) -> List[Dict]:
     # Check 6-domain completeness (SLI-B1)
     dom_cpu_ok = len(cpu.get("cores", [])) > 0 and cpu.get("timer_ms", 0) > 0
     dom_mem_ok = mem.get("total_gb", 0) > 0 and mem.get("commit_limit_gb", 0) > 0
+    # A synthesized PSI domain is not coverage: SLI-B1 then counts the 5 measured domains.
+    psi_measured = _source_judged(snapshot, "psi")
     dom_psi_ok = all(k in psi and len(psi[k]) == 3 for k in ("cpu.some", "memory.some", "memory.full", "io.some", "io.full", "irq.full"))
     dom_disk_ok = len(disk.get("volumes", [])) > 0
     dom_net_ok = "state_counts" in net and "sockets" in net
     dom_proc_ok = len(procs.get("top_cpu", [])) > 0 and mem.get("handles", 0) > 0
-    domains_active = sum([dom_cpu_ok, dom_mem_ok, dom_psi_ok, dom_disk_ok, dom_net_ok, dom_proc_ok])
+    measured_domains = [dom_cpu_ok, dom_mem_ok, dom_disk_ok, dom_net_ok, dom_proc_ok] + ([dom_psi_ok] if psi_measured else [])
+    domains_active = sum(measured_domains)
+    domains_total = len(measured_domains)
 
     # Check culprit attribution fidelity (SLI-B2)
-    sockets_attributed = all(
-        s.get("pid", 0) >= 0 and bool(s.get("process"))
-        for s in net.get("sockets", [])
+    # pid -1 is a socket whose owner the OS hid from an unprivileged collector (another user's
+    # socket on Linux): not measured, so it is counted and left out of the judgement. If every
+    # socket is hidden, attribution is not judged at all.
+    all_sockets = net.get("sockets", [])
+    visible_sockets = [s for s in all_sockets if s.get("pid", 0) != -1]
+    hidden_sockets = len(all_sockets) - len(visible_sockets)
+    sockets_attributed: Verdict = (
+        None if all_sockets and not visible_sockets
+        else all(s.get("pid", 0) >= 0 and bool(s.get("process")) for s in visible_sockets)
     )
     procs_attributed = (
         len(procs.get("top_cpu", [])) > 0
@@ -771,7 +792,6 @@ def evaluate_sli_sample(snapshot: Dict) -> List[Dict]:
             "name": "Telemetry Pipeline Liveness",
             "lens": "Availability",
             "objective_pct": 99.9,
-            "budget_28d_min": 40,
             "metric": "collector produced this sample",
             # A sample that exists is, by construction, a live pipeline; outages show up as
             # minutes with no sample at all, which this per-sample check cannot see.
@@ -786,7 +806,6 @@ def evaluate_sli_sample(snapshot: Dict) -> List[Dict]:
             "name": "Sample Collection Time & Rule Cadence",
             "lens": "Availability",
             "objective_pct": 99.9,
-            "budget_28d_min": 40,
             "metric": f"collect_ms <= {COLLECT_MS_LIMIT:g} && rules evaluated >= 12",
             "good": verdict(None if collect_ms is None else collect_ms <= COLLECT_MS_LIMIT, rules_evaluated),
             "detail": (
@@ -800,7 +819,6 @@ def evaluate_sli_sample(snapshot: Dict) -> List[Dict]:
             "name": "Observability Overhead (<2% CPU, <256 MB)",
             "lens": "Availability",
             "objective_pct": 99.9,
-            "budget_28d_min": 40,
             "metric": f"collector cpu_host_pct < {OVERHEAD_CPU_HOST_PCT_LIMIT:g} && rss_mb < {OVERHEAD_RSS_MB_LIMIT:g}",
             "good": verdict(
                 None if cpu_host_pct is None else cpu_host_pct < OVERHEAD_CPU_HOST_PCT_LIMIT,
@@ -817,42 +835,45 @@ def evaluate_sli_sample(snapshot: Dict) -> List[Dict]:
             "name": "Host Compute & IRQ/DPC Responsiveness",
             "lens": "Availability",
             "objective_pct": 99.5,
-            "budget_28d_min": 201,
             "metric": "pressure.cpu.some <= 25% && pressure.irq.full <= 15%",
             "good": verdict(
                 _psi_term(snapshot, "psi", psi["cpu.some"][0] <= 25.0),
                 _psi_term(snapshot, "psi.irq.full", psi["irq.full"][0] <= 15.0),
                 (cpu["dpc_pct"] + cpu["intr_pct"]) <= 15.0,
             ),
-            "detail": f"CPU PSI {psi['cpu.some'][0]:.1f}% (<=25%), DPC+ISR {cpu['dpc_pct'] + cpu['intr_pct']:.2f}% (<=15%)",
+            "detail": (
+                f"{_psi_text(snapshot, 'psi', 'CPU PSI', psi['cpu.some'][0], '<=25%')}, "
+                f"DPC+ISR {cpu['dpc_pct'] + cpu['intr_pct']:.2f}% (<=15%)"
+            ),
         },
         {
             "id": "SLI-A5",
             "name": "Memory & Commit Headroom Freedom",
             "lens": "Availability",
             "objective_pct": 99.5,
-            "budget_28d_min": 201,
             "metric": "mem.util.commit_pct < 92% && pressure.memory.full <= 10%",
             "good": verdict(
                 mem["commit_pct"] < 92.0,
                 _psi_term(snapshot, "psi", psi["memory.full"][0] <= 10.0),
                 mem["handles"] < 250000,
             ),
-            "detail": f"Commit {mem['commit_pct']:.1f}% (<92%), Mem Full PSI {psi['memory.full'][0]:.1f}% (<=10%)",
+            "detail": (
+                f"Commit {mem['commit_pct']:.1f}% (<92%), "
+                f"{_psi_text(snapshot, 'psi', 'Mem Full PSI', psi['memory.full'][0], '<=10%')}"
+            ),
         },
         {
             "id": "SLI-A6",
             "name": "Storage I/O & Volume Headroom",
             "lens": "Availability",
             "objective_pct": 99.5,
-            "budget_28d_min": 201,
             "metric": "pressure.io.some <= 40% && filesys.full < 90%",
             "good": verdict(
                 _psi_term(snapshot, "psi", psi["io.some"][0] <= 40.0 and psi["io.full"][0] <= 20.0),
                 max_vol_ok,
             ),
             "detail": (
-                f"I/O PSI {psi['io.some'][0]:.1f}% (<=40%), "
+                f"{_psi_text(snapshot, 'psi', 'I/O PSI', psi['io.some'][0], '<=40%')}, "
                 + (f"Max Vol {max_vol_pct:.1f}% (<{FS_FULL_PCT:g}%)" if disk["volumes"] else "no volumes measured")
             ),
         },
@@ -861,7 +882,6 @@ def evaluate_sli_sample(snapshot: Dict) -> List[Dict]:
             "name": "Network & Per-Socket Transport Resilience",
             "lens": "Availability",
             "objective_pct": 99.5,
-            "budget_28d_min": 201,
             "metric": "nic.up == 1 && retrans <= 5% && rtt <= 250ms && close_wait <= 50",
             "good": verdict(nics_up, close_wait <= 50),
             "detail": (
@@ -875,21 +895,25 @@ def evaluate_sli_sample(snapshot: Dict) -> List[Dict]:
             "name": "Complete 6-Domain Signal Coverage",
             "lens": "Intent",
             "objective_pct": 99.9,
-            "budget_28d_min": 40,
             "metric": "count(active_domains) == 6 (Zero Blind Spots)",
-            "good": domains_active == 6,
-            "detail": f"{domains_active}/6 domains active (CPU, Mem, PSI, Disk, Net/Skt, Proc)",
+            "good": domains_active == domains_total,
+            "detail": (
+                f"{domains_active}/{domains_total} measured domains active (CPU, Mem, "
+                + ("PSI, " if psi_measured else "")
+                + "Disk, Net/Skt, Proc)"
+                + ("" if psi_measured else "; PSI not measured (synthesized here)")
+            ),
         },
         {
             "id": "SLI-B2",
             "name": "Same-Minute Culprit PID & Socket Attribution",
             "lens": "Intent",
             "objective_pct": 99.5,
-            "budget_28d_min": 201,
             "metric": "persocket.pid > 0 && topk(1, process.psinfo.pid) > 0 && pmie.fresh",
-            "good": sockets_attributed and procs_attributed and rules_evaluated,
+            "good": verdict(sockets_attributed, procs_attributed, rules_evaluated),
             "detail": (
-                f"Sockets {'all' if sockets_attributed else 'NOT all'} attributed to a process, "
+                f"Sockets {'all visible' if sockets_attributed else ('none visible' if sockets_attributed is None else 'NOT all')} "
+                f"attributed to a process ({hidden_sockets} hidden by privilege), "
                 f"top processes {'resolved' if procs_attributed else 'NOT resolved'} to PIDs, "
                 f"{len(rules)} rules evaluated (>= 12)"
             ),
@@ -899,7 +923,6 @@ def evaluate_sli_sample(snapshot: Dict) -> List[Dict]:
             "name": "Dual-Privilege & ESTATS Contract Fidelity",
             "lens": "Intent",
             "objective_pct": 99.5,
-            "budget_28d_min": 201,
             "metric": "pmda.privilege_mode valid && zero fallback errors",
             "good": dom_net_ok and dom_cpu_ok,
             "detail": "Dual-privilege Win32/NT + IP Helper contract satisfied",
@@ -941,7 +964,7 @@ def _apply_linux_sli_semantics(slis: List[Dict], snapshot: Dict) -> None:
         metric="pressure.cpu.some <= 25% && pressure.irq.full <= 15% && steal <= 10%",
         good=verdict(by_id["SLI-A4"]["good"], steal <= STEAL_BREACH_PCT),
         detail=(
-            f"CPU PSI {psi['cpu.some'][0]:.1f}% (<=25%), softirq+hardirq {irq_total:.2f}% (<=15%), "
+            f"{_psi_text(snapshot, 'psi', 'CPU PSI', psi['cpu.some'][0], '<=25%')}, softirq+hardirq {irq_total:.2f}% (<=15%), "
             f"steal {steal:.2f}% (<={STEAL_BREACH_PCT:g}%)"
         ),
     )
@@ -949,7 +972,10 @@ def _apply_linux_sli_semantics(slis: List[Dict], snapshot: Dict) -> None:
         name="Memory & Backing-Store Headroom",
         metric="mem backing pressure < 92% && pressure.memory.full <= 10% && vfs.files < 80%",
         good=a5_good,
-        detail=f"{backing_name} {mem['commit_pct']:.1f}% (<92%), Mem Full PSI {psi['memory.full'][0]:.1f}% (<=10%)",
+        detail=(
+            f"{backing_name} {mem['commit_pct']:.1f}% (<92%), "
+            f"{_psi_text(snapshot, 'psi', 'Mem Full PSI', psi['memory.full'][0], '<=10%')}"
+        ),
     )
     by_id["SLI-B3"].update(
         name="Dual-Privilege & tcp_info Contract Fidelity",

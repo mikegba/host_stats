@@ -144,9 +144,16 @@ class HostTelemetryCollector:
 
         # Minute-based SLO state (% of minutes where expectations were met for the entire minute).
         # Minutes hold 1 (good), 0 (bad) or None (unknown: no sample at all in that minute).
-        # They start empty: no minute is good until it has been measured. _clock is a seam for
-        # tests (epoch seconds).
-        self._clock = time.time
+        # They start empty: no minute is good until it has been measured.
+        # Minutes are aligned to the wall clock once, at start-up, and then advance with
+        # monotonic time, so a wall-clock step (NTP correction, VM resume) can neither merge
+        # real minutes into one nor invent unknown ones. _wall_now / _mono_now are seams for
+        # tests; _clock (epoch seconds) may also be replaced whole.
+        self._wall_now = time.time
+        self._mono_now = time.monotonic
+        self._wall0 = self._wall_now()
+        self._mono0 = self._mono_now()
+        self._clock = self._steady_wall_clock
         self._cur_minute_idx: int = int(self._clock() // 60)
         # Current-minute state: None until a sample in this minute judges it (see fold_minute).
         self._cur_min_a_good: Optional[bool] = None
@@ -171,6 +178,14 @@ class HostTelemetryCollector:
         self.sample()
         time.sleep(0.08)
         self.sample()
+
+    def _steady_wall_clock(self) -> float:
+        """Epoch seconds as of start-up plus the monotonic time elapsed since.
+
+        It follows real elapsed time, not later wall-clock corrections; over a long run it can
+        drift from the wall clock by however much the wall clock was corrected.
+        """
+        return self._wall0 + (self._mono_now() - self._mono0)
 
     def _init_platform(self) -> None:
         """Bind this OS's data sources (DLLs, file handles, ...).
@@ -523,8 +538,8 @@ class HostTelemetryCollector:
         sample_b_good = lens_sample_state([s["good"] for s in slis if s["lens"] == "Intent"])
 
         min_idx = int(self._clock() // 60)
-        # Only a later minute starts a new one: a wall clock stepped back folds into the
-        # current minute instead of recording extra minutes.
+        # _clock is monotonic in practice; a test clock that goes back folds into the current
+        # minute rather than recording a minute out of order.
         new_minute = min_idx > self._cur_minute_idx
         # Whole minutes that passed with no sample at all are unknown, not good.
         skipped = min(1440, max(0, min_idx - self._cur_minute_idx - 1)) if new_minute else 0
@@ -550,8 +565,8 @@ class HostTelemetryCollector:
         comp_b = minute_compliance_pct(self.slo_minutes_b, self._cur_min_b_good)
         unknown_a = round(100.0 * judged_a.count(None) / len(judged_a), 2)
         unknown_b = round(100.0 * judged_b.count(None) / len(judged_b), 2)
-        # Error budget over the minutes this process holds (SLO_WINDOW_MIN), not a 28-day
-        # window it does not have: (1 - objective) x window minutes.
+        # Error budget over the in-memory window's capacity (SLO_WINDOW_MIN minutes), not a
+        # 28-day window it does not have: (1 - objective) x 1440 = 7.2 min, whatever is held.
         budget_total = round((100.0 - LENS_OBJECTIVE_PCT) / 100.0 * SLO_WINDOW_MIN, 2)
         budget_a_left = round(max(0.0, budget_total - bad_a), 2)
         budget_b_left = round(max(0.0, budget_total - bad_b), 2)

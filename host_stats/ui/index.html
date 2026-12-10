@@ -663,8 +663,10 @@
               ? { level: "impact" }
               : { level: "nominal" }
           ),
-          val: d.slo && numericValues([d.slo.lens_a.compliance_pct, d.slo.lens_b.compliance_pct]).length
-            ? `${Math.min(...numericValues([d.slo.lens_a.compliance_pct, d.slo.lens_b.compliance_pct])).toFixed(1)}%`
+          // The worse of the two lenses; "—" until both are judged, so one lens is never
+          // shown as if it were the host's figure.
+          val: d.slo && numericValues([d.slo.lens_a.compliance_pct, d.slo.lens_b.compliance_pct]).length === 2
+            ? `${Math.min(d.slo.lens_a.compliance_pct, d.slo.lens_b.compliance_pct).toFixed(1)}%`
             : "—",
           right: (() => {
             const k = !d.slo ? "unknown"
@@ -681,8 +683,9 @@
         const renderLensCard = (lens, colorHex) => {
           const minute = verdictKey(lens.cur_minute_good);
           const met = isMeasured(lens.compliance_pct) && lens.compliance_pct >= lens.objective_pct && minute !== "bad";
-          const borderCls = met || !isMeasured(lens.compliance_pct)
-            ? "border-emerald-500/30 bg-[#101823]" : "border-rose-500/60 bg-rose-500/10";
+          // Neutral until judged: an unmeasured lens is neither met (green) nor missed (red).
+          const borderCls = !isMeasured(lens.compliance_pct) ? "border-slate-600/50 bg-[#101823]"
+            : met ? "border-emerald-500/30 bg-[#101823]" : "border-rose-500/60 bg-rose-500/10";
           const badgeCls = {
             good: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
             bad: "bg-rose-500/20 text-rose-300 border-rose-500/50",
