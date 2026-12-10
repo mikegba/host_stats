@@ -220,6 +220,8 @@ class LivePmproxyTest(unittest.TestCase):
         bridge = PmproxyBridge()
         bridge.poll_once()
         snap = bridge.snapshot()
+        if snap["status"] == "disabled":
+            self.skipTest("bridge disabled (HOST_STATS_PMPROXY=off)")
         if snap["status"] == "unreachable":
             self.skipTest(f"no pmproxy reachable: {snap['error']}")
         self.assertIn(snap["status"], ("connected", "foreign", "unverified"))

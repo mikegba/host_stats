@@ -770,6 +770,8 @@ def evaluate_sli_sample(snapshot: Dict) -> List[Dict]:
     dom_psi_ok = all(k in psi and len(psi[k]) == 3 for k in ("cpu.some", "memory.some", "memory.full", "io.some", "io.full", "irq.full"))
     dom_disk_ok = len(disk.get("volumes", [])) > 0
     dom_net_ok = "state_counts" in net and "sockets" in net
+    rtt_src = str(snapshot.get("platform", {}).get("provenance", {}).get("network.rtt", ""))
+    socket_source_failed = rtt_src.startswith("unavailable")
     dom_proc_ok = len(procs.get("top_cpu", [])) > 0 and mem.get("handles", 0) > 0
     measured_domains = [dom_cpu_ok, dom_mem_ok, dom_disk_ok, dom_net_ok, dom_proc_ok] + ([dom_psi_ok] if psi_measured else [])
     domains_active = sum(measured_domains)
@@ -954,8 +956,13 @@ def evaluate_sli_sample(snapshot: Dict) -> List[Dict]:
             "lens": "Intent",
             "objective_pct": 99.5,
             "metric": "pmda.privilege_mode valid && zero fallback errors",
-            "good": dom_net_ok and dom_cpu_ok,
-            "detail": "Dual-privilege Win32/NT + IP Helper contract satisfied",
+            # A failed socket source (Linux: sock_diag refused, /proc/net/tcp fallback without
+            # tcp_info) is a fallback error, so the contract is not met.
+            "good": dom_net_ok and dom_cpu_ok and not socket_source_failed,
+            "detail": (
+                f"Socket source fell back: {rtt_src}" if socket_source_failed
+                else "Dual-privilege Win32/NT + IP Helper contract satisfied"
+            ),
         },
     ]
     if _is_linux(snapshot):
@@ -1007,10 +1014,12 @@ def _apply_linux_sli_semantics(slis: List[Dict], snapshot: Dict) -> None:
             f"{_psi_text(snapshot, 'psi', 'Mem Full PSI', psi['memory.full'][0], '<=10%')}"
         ),
     )
+    b3_failed = by_id["SLI-B3"]["good"] is False and by_id["SLI-B3"]["detail"].startswith("Socket source fell back")
     by_id["SLI-B3"].update(
         name="Dual-Privilege & tcp_info Contract Fidelity",
         detail=(
-            "Privileged mode: /proc + sock_diag with full PID attribution"
+            by_id["SLI-B3"]["detail"] if b3_failed  # keep the reason: sock_diag failed
+            else "Privileged mode: /proc + sock_diag with full PID attribution"
             if elevated
             else "Unprivileged mode: /proc + sock_diag (sockets whose owner refused the collector are counted as hidden)"
         ),

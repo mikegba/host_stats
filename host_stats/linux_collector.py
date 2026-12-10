@@ -506,9 +506,13 @@ class LinuxHostTelemetryCollector(HostTelemetryCollector):
         self._r_await_window: deque[float] = deque(maxlen=self._AWAIT_WINDOW)
         self._w_await_window: deque[float] = deque(maxlen=self._AWAIT_WINDOW)
         self._physical_disks = self._discover_physical_disks()
-        # PSI is present only if its files can be read: with psi=0 (or
-        # CONFIG_PSI_DEFAULT_DISABLED) /proc/pressure exists but reading it fails.
-        self._has_kernel_psi = _read_optional("/proc/pressure/cpu") is not None
+        # PSI is used only if the cpu, memory and io pressure files all parse with a "some" line.
+        # With psi=0 (or CONFIG_PSI_DEFAULT_DISABLED) reading them fails; a container may mask
+        # them to /dev/null (empty) or hide only some. Otherwise the model is used, marked synthesized.
+        self._has_kernel_psi = all(
+            "some" in parse_pressure(_read_optional(f"/proc/pressure/{res}") or "")
+            for res in ("cpu", "memory", "io")
+        )
         self._has_irq_psi = _read_optional("/proc/pressure/irq") is not None
         self._sock_diag_error: Optional[str] = None
         self._uid_names: Dict[int, str] = {}

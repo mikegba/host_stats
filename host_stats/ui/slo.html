@@ -409,6 +409,8 @@
     function describePcp(pcp) {
       if (!pcp || pcp.status === "disabled") return "PCP pmproxy bridge: off (HOST_STATS_PMPROXY=off)";
       if (pcp.status !== "connected") return `PCP pmproxy: ${pcp.status} — ${pcp.error || "no detail"}`;
+      // Same rule as pcp_bridge.describe(): a connected block older than 3 polls (15 s) is stale.
+      if (isMeasured(pcp.updated_s_ago) && pcp.updated_s_ago > 15) return `PCP pmproxy: stale — last poll ${pcp.updated_s_ago.toFixed(0)}s ago (the bridge stopped publishing)`;
       const pmie = pcp.pmie || [];
       const rules = pmie.reduce((n, p) => n + (p.rules || 0), 0);
       const rates = pmie.map(p => p.true_per_s).filter(v => v !== null && v !== undefined);

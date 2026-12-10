@@ -31,6 +31,7 @@ Configuration: ``HOST_STATS_PMPROXY`` = base URL (default ``http://127.0.0.1:443
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import socket
@@ -46,6 +47,8 @@ POLL_INTERVAL_S = 5.0
 REQUEST_TIMEOUT_S = 2.0
 #: Re-check pmproxy's identity this often, so a pmproxy that is replaced is noticed.
 IDENTITY_RECHECK_S = 60.0
+# A connected block older than this is reported stale: the poller stopped publishing.
+STALE_AFTER_S = 3 * POLL_INTERVAL_S
 
 PMIE_COUNTERS = ("pmcd.pmie.eval.true", "pmcd.pmie.eval.false", "pmcd.pmie.eval.unknown")
 FETCH_NAMES = (
@@ -159,11 +162,29 @@ def summarise(
 
 
 def _http_json(url: str) -> Any:
-    """GET ``url`` and decode JSON; any failure becomes BridgeError (containment boundary)."""
+    """GET ``url`` and decode JSON; any failure becomes BridgeError (containment boundary).
+
+    Uses http.client rather than urllib: urllib always sends ``Connection: close``, and
+    pmproxy (PCP 7.1.1) then truncates a chunked reply after its first chunk (about 4 KB; see
+    docs/UPSTREAM_PCP_ISSUES.md). Without that header the whole reply arrives. Each request
+    has its own connection, closed after the body is read; ``REQUEST_TIMEOUT_S`` bounds both
+    the connect and every read.
+    """
+    parts = urllib.parse.urlsplit(url)
+    conn_cls = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
+    path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
     try:
-        with urllib.request.urlopen(url, timeout=REQUEST_TIMEOUT_S) as resp:
-            return json.loads(resp.read().decode("utf-8"))
-    except (urllib.error.URLError, OSError, ValueError, TimeoutError) as exc:
+        conn = conn_cls(parts.hostname or "127.0.0.1", parts.port, timeout=REQUEST_TIMEOUT_S)
+        try:
+            conn.request("GET", path, headers={"Accept": "application/json"})
+            resp = conn.getresponse()
+            body = resp.read()
+        finally:
+            conn.close()
+        if resp.status != 200:
+            raise BridgeError(f"HTTP {resp.status} from {parts.path}")
+        return json.loads(body.decode("utf-8"))
+    except (OSError, http.client.HTTPException, ValueError, TimeoutError) as exc:
         raise BridgeError(f"{type(exc).__name__}: {exc}") from exc
 
 
@@ -231,6 +252,12 @@ class PmproxyBridge:
             self._verified_at = None
             self._previous = None
             block = {"status": "unreachable", "error": str(exc)}
+        except Exception as exc:  # noqa: BLE001 - containment: a reply we cannot interpret
+            # A malformed reply (a non-numeric instance id, a missing field) must not kill the
+            # poller thread: publish it as an error, observable in the UI, and poll again.
+            self._verified_at = None
+            self._previous = None
+            block = {"status": "error", "error": f"{type(exc).__name__}: {exc}"}
         block["url"] = self.base_url
         block.setdefault("error", None)
         with self._lock:
@@ -285,6 +312,9 @@ def describe(block: Dict[str, Any]) -> str:
         return "PCP pmproxy bridge: off (HOST_STATS_PMPROXY=off)"
     if status != "connected":
         return f"PCP pmproxy: {status} — {block.get('error') or 'no detail'}"
+    age = block.get("updated_s_ago")
+    if age is not None and age > STALE_AFTER_S:
+        return f"PCP pmproxy: stale — last poll {age:.0f}s ago (the bridge stopped publishing)"
     pmie = block.get("pmie") or []
     rules = sum(int(p.get("rules") or 0) for p in pmie)
     rates = [p.get("true_per_s") for p in pmie if p.get("true_per_s") is not None]

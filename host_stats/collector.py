@@ -16,6 +16,7 @@ import os
 import socket
 import sys
 import time
+import weakref
 from collections import deque
 from typing import Dict, List, Optional, Tuple
 from .pcp_bridge import PmproxyBridge
@@ -52,6 +53,9 @@ class HostTelemetryCollector:
         # Enrichment from a pmproxy verified to describe this host (polls on its own thread;
         # HOST_STATS_PMPROXY=off disables it). See pcp_bridge.py for the boundary policy.
         self.pcp_bridge = PmproxyBridge().start()
+        # Stop the poller when this collector is closed or garbage-collected (the finalizer holds
+        # only the bridge's stop method, never the collector).
+        self._bridge_finalizer = weakref.finalize(self, self.pcp_bridge.stop)
 
         self._prev_cpu: Optional[List[Tuple[int, int, int, int, int]]] = None
         self._prev_net_time: float = 0.0
@@ -193,6 +197,11 @@ class HostTelemetryCollector:
         disk, proc_info = self._query_disks_and_procs()
         self._query_network_and_sockets(proc_info["pid_map"])
         self._update_psi_and_load(cpu, mem, disk)
+
+    def close(self) -> None:
+        """Stop the pmproxy poller thread. Idempotent; the collector is not usable afterwards
+        for PCP enrichment (sampling still works, with the last published pcp block)."""
+        self._bridge_finalizer()
 
     def _steady_wall_clock(self) -> float:
         """Epoch seconds as of start-up plus the monotonic time elapsed since.
@@ -560,13 +569,15 @@ class HostTelemetryCollector:
         # Whole minutes that passed with no sample at all are unknown, not good.
         skipped = min(1440, max(0, min_idx - self._cur_minute_idx - 1)) if new_minute else 0
         self._update_sli_minutes(slis, new_minute=new_minute, skipped=skipped)
-        # The first sample starts the record: a minute that ended before any sample was folded
-        # into it is recorded neither here nor per SLI (see _update_sli_minutes).
-        if new_minute and self._lens_started:
-            self.slo_minutes_a.append(_minute_value(self._cur_min_a_good))
-            self.slo_minutes_b.append(_minute_value(self._cur_min_b_good))
-            self.slo_minutes_a.extend([None] * skipped)
-            self.slo_minutes_b.extend([None] * skipped)
+        # A new minute always advances the index and starts afresh; the finished minute (and any
+        # skipped ones) is recorded only once a sample has been folded into the record, so a
+        # minute that ended before the first sample is recorded neither here nor per SLI.
+        if new_minute:
+            if self._lens_started:
+                self.slo_minutes_a.append(_minute_value(self._cur_min_a_good))
+                self.slo_minutes_b.append(_minute_value(self._cur_min_b_good))
+                self.slo_minutes_a.extend([None] * skipped)
+                self.slo_minutes_b.extend([None] * skipped)
             self._cur_minute_idx = min_idx
             self._cur_min_a_good = fold_minute(None, sample_a_good)
             self._cur_min_b_good = fold_minute(None, sample_b_good)
