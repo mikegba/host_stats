@@ -134,3 +134,4 @@ the same way.
 | Pill's pmie popover shows the first 10 rules only, so Linux's `LNX-CLOCKSRC` and `CPU-STEAL` (rules 12-13) are not visible there | Pre-existing cap (Windows' `WIN-TIMER` is hidden the same way) | Paginate the list or prioritise fired rules |
 | Process names on Linux come from `comm` (15 chars, renamable by threads, e.g. `MainThread`) | Matches Windows' image name in cost | Prefer the `/proc/<pid>/exe` basename or `cmdline[0]` |
 
+| FS-01 fires at `> 90%` but SLI-A6 fails at `>= 90%`: at exactly 90.0% the SLO burns while "What Is Wrong Now" shows 0 signals (seen live on 2026-12-10) | Pre-existing boundary mismatch in the shared catalog, same on both OSes | Align the rule and SLI boundaries (one comparison, one constant) with a boundary test at exactly 90.0 |
