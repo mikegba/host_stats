@@ -17,7 +17,7 @@ import tkinter as tk
 from typing import Dict, List, Optional, Tuple
 from .collector import create_collector
 from .pcp_bridge import describe as describe_pcp
-from .pcp_catalog import PCP_METRIC_CATALOG, order_rules_for_display
+from .pcp_catalog import PCP_METRIC_CATALOG, is_modelled, order_rules_for_display
 
 BG_PILL = "#0f141d"
 BG_CARD = "#131924"
@@ -40,6 +40,14 @@ def _status_color(pct: float, warn: float = 70.0, crit: float = 88.0) -> str:
         return ACCENT_AMBER
     return ACCENT_BLUE
 
+
+
+def psi_prefix(snapshot: Dict) -> str:
+    """The prefix "Modelled " where this host's PSI is synthesized (Windows; Linux without kernel PSI), else "".
+
+    The pill prefixes every PSI label with it, so a modelled stall is never shown as kernel PSI.
+    """
+    return "Modelled " if is_modelled(snapshot, "psi") else ""
 
 
 def sparkline_runs(
@@ -304,7 +312,7 @@ class HostStatsDesktopApp:
         p_vals = [psi["cpu.some"][0], psi["memory.some"][0], psi["io.some"][0], psi["irq.full"][0]]
         max_psi = max(p_vals)
         p_col = themes["psi"]["fg"]
-        c.create_text(446, 11, text="PSI", fill=TEXT_MUTED, font=("Segoe UI", 7, "bold"), anchor="w")
+        c.create_text(446, 11, text="PSI (model)" if psi_prefix(d) else "PSI", fill=TEXT_MUTED, font=("Segoe UI", 7, "bold"), anchor="w")
         c.create_text(446, 26, text=f"{max_psi:.1f}%", fill=p_col, font=("Consolas", 8, "bold"), anchor="w")
         px = 496
         for pv in p_vals:
@@ -488,7 +496,7 @@ class HostStatsDesktopApp:
             c.create_text(
                 14,
                 168,
-                text=f"PSI Memory Stall (10s/1m/5m): some={d['psi']['memory.some'][0]:.1f}%/{d['psi']['memory.some'][1]:.1f}%  full={d['psi']['memory.full'][0]:.1f}%",
+                text=f"{psi_prefix(d)}PSI Memory Stall (10s/1m/5m): some={d['psi']['memory.some'][0]:.1f}%/{d['psi']['memory.some'][1]:.1f}%  full={d['psi']['memory.full'][0]:.1f}%",
                 fill=th["fg"],
                 font=("Consolas", 8, "bold"),
                 anchor="w",
@@ -512,7 +520,7 @@ class HostStatsDesktopApp:
             c.create_text(
                 14,
                 50,
-                text=f"read_bytes: {dk['read_mb_s']:.2f} MB/s   |   write_bytes: {dk['write_mb_s']:.2f} MB/s   |   PSI io.some: {d['psi']['io.some'][0]:.1f}%",
+                text=f"read_bytes: {dk['read_mb_s']:.2f} MB/s   |   write_bytes: {dk['write_mb_s']:.2f} MB/s   |   {psi_prefix(d)}PSI io.some: {d['psi']['io.some'][0]:.1f}%",
                 fill=TEXT_MUTED,
                 font=("Consolas", 8),
                 anchor="w",
@@ -570,7 +578,11 @@ class HostStatsDesktopApp:
 
         elif mod == "psi":
             psi = d["psi"]
-            c.create_text(14, 19, text=self._os_text("Linux PSI Parity • kernel.all.pressure.*", "Linux PSI (native) • kernel.all.pressure.*"), fill=TEXT_MAIN, font=("Segoe UI", 10, "bold"), anchor="w")
+            title = (
+                "Modelled PSI (not kernel PSI) • kernel.all.pressure.*" if psi_prefix(d)
+                else "Linux PSI (native) • kernel.all.pressure.*"
+            )
+            c.create_text(14, 19, text=title, fill=TEXT_MAIN, font=("Segoe UI", 10, "bold"), anchor="w")
             rows = [
                 ("cpu.some", "kernel.all.pressure.cpu.some.avg", self._os_text("Runnable threads delayed by CPU / DPC", "Runnable tasks delayed waiting for a CPU")),
                 ("memory.some", "kernel.all.pressure.memory.some.avg", "Threads stalled on synchronous page-ins"),

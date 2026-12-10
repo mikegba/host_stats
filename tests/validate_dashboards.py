@@ -144,6 +144,49 @@ def _hostile_data_check(browser, base_url: str) -> None:
         print(f"[hostile data {path}] payload rendered as text {shown} times across {len(rendered)} views; never executed")
 
 
+def _serve(body: str):
+    """A route handler serving ``body`` (bound now: Playwright passes a 2-argument handler the request)."""
+    return lambda route: route.fulfill(status=200, content_type="application/json", body=body)
+
+
+def _modelled_psi_check(browser, base_url: str) -> None:
+    """Both pages label modelled PSI as modelled, and only then (R8).
+
+    Serves the live snapshot twice, once with PSI provenance "synthesized" and once "measured",
+    and counts the MODELLED chips (their title is the provenance text) and the pill's PSI title.
+    """
+    with urllib.request.urlopen(f"{base_url}/api/stats?window=60", timeout=30) as resp:
+        live = json.loads(resp.read())
+    counts = {}
+    for source in ("synthesized: test model", "measured: test kernel PSI"):
+        snap = json.loads(json.dumps(live))
+        snap["platform"]["provenance"]["psi"] = source
+        snap["platform"]["provenance"]["psi.irq.full"] = source
+        body = json.dumps(snap)
+        for path in ("/", "/slo"):
+            page = browser.new_page(viewport={"width": 2880, "height": 1620})
+            page.route("**/api/stats*", _serve(body))
+            page.goto(f"{base_url}{path}", wait_until="networkidle")
+            page.wait_for_timeout(800)
+            pill = ""
+            if path == "/":
+                pill = page.inner_text("#pill-bar")
+                psi_button = page.locator("#pill-bar > button", has_text="PSI").first
+                psi_button.click()
+                page.wait_for_timeout(200)
+            chips = page.locator(f'span[title="{source}"]').count()
+            counts[(source.split(":")[0], path)] = (chips, "PSI (MODEL)" in pill)
+            page.close()
+    for path in ("/", "/slo"):
+        modelled, measured = counts[("synthesized", path)], counts[("measured", path)]
+        assert modelled[0] > 0, f"{path}: no MODELLED chip shown for synthesized PSI"
+        assert measured[0] == 0, f"{path}: a MODELLED chip shown for measured PSI"
+        print(f"[modelled PSI {path}] {modelled[0]} MODELLED chips when synthesized, {measured[0]} when measured")
+    assert counts[("synthesized", "/")][1] and not counts[("measured", "/")][1], \
+        f"pill PSI title: modelled={counts[('synthesized', '/')][1]}, measured={counts[('measured', '/')][1]}"
+    print("[modelled PSI /] pill reads 'PSI (MODEL)' only when synthesized")
+
+
 def main() -> None:
     # 1. Run Grafana Dashboard-as-Code CI Linter
     dash = build_dashboard()
@@ -314,6 +357,7 @@ def main() -> None:
             assert dim2["w"] > dim2["h"], f"App 2 (/slo) must be landscape (width > height), got {dim2}"
 
             _hostile_data_check(browser, base_url)
+            _modelled_psi_check(browser, base_url)
             browser.close()
             print("[VALIDATION PASS] All Grafana CI lint & Playwright 4K landscape assertions passed with 0 errors!")
     finally:

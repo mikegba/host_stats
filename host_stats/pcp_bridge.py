@@ -5,7 +5,8 @@ When a pmproxy for THIS host is reachable, a background poller reads a small set
 metrics over pmproxy's REST API (``/pmapi/context``, ``/pmapi/fetch``, ``/pmapi/indom``) and
 publishes them as the snapshot's ``pcp`` block:
 
-- ``status``: ``connected`` | ``unreachable`` | ``foreign`` | ``unverified`` | ``disabled``
+- ``status``: ``connected`` | ``unreachable`` | ``error`` | ``foreign`` | ``unverified`` |
+  ``disabled`` (``error``: a reply that could not be interpreted)
 - pmcd agent health (``pmcd.agent.status``): how many PMDAs are attached and which are not
 - real pmie activity per running pmie process (``pmcd.pmie.*``): rule count and the rate of
   true / false / unknown rule evaluations, so the UI can show pmie itself rather than only
@@ -20,6 +21,9 @@ Boundary policy. pmproxy is a network peer, so its answers are a trust boundary:
   pmproxy is used. Under WSL mirrored networking, 127.0.0.1 can reach a service on the Windows
   host, so a listening port is not evidence that the service belongs to this machine. A
   pmproxy that reports neither label is ``unverified`` and is likewise not used.
+- Values are checked, not only shapes: every metric value used must be a finite number, and
+  the rule count and PMDA status whole numbers in their PCP types' 32-bit ranges; anything
+  else rejects the reply.
 - Containment. Every failure (refused, timeout, malformed JSON, unexpected shape) is caught,
   recorded in ``status``/``error`` and retried on the next poll. The bridge never raises into
   the collector and never blocks ``sample()``: polling runs on its own daemon thread and
@@ -37,9 +41,8 @@ import os
 import socket
 import threading
 import time
-import urllib.error
+import math
 import urllib.parse
-import urllib.request
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 DEFAULT_URL = "http://127.0.0.1:44322"
@@ -64,6 +67,10 @@ Fetcher = Callable[[str], Any]
 
 class BridgeError(Exception):
     """A pmproxy answer that cannot be used (unreachable, malformed, or the wrong shape)."""
+
+
+class BridgeReplyError(BridgeError):
+    """pmproxy answered, but a value in its reply is unusable: published as status ``error``."""
 
 
 def local_identity() -> Tuple[Optional[str], str]:
@@ -120,6 +127,27 @@ def _instance_names(indom: Dict[str, Any]) -> Dict[int, str]:
     return {int(i["instance"]): str(i["name"]) for i in instances if isinstance(i, dict) and "instance" in i and "name" in i}
 
 
+# PCP's types for the whole-number metrics used (pminfo -d): numrules is a 32-bit unsigned int,
+# agent status a 32-bit int (bit fields; 0 = the PMDA is active).
+_U32 = (0, 2**32 - 1)
+_S32 = (-(2**31), 2**31 - 1)
+
+
+def _number(metric: str, value: Any) -> float:
+    """A metric value from pmproxy as a finite number; anything else rejects the reply."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise BridgeReplyError(f"pmproxy metric {metric} has a non-numeric value: {value!r:.40}")
+    return value
+
+
+def _whole(metric: str, value: Any, bounds: Tuple[int, int]) -> int:
+    """A whole-number metric value within its PCP type's range; anything else rejects the reply."""
+    number = _number(metric, value)
+    if number != int(number) or not bounds[0] <= number <= bounds[1]:
+        raise BridgeReplyError(f"pmproxy metric {metric} is not a whole number in its type's range: {value!r:.40}")
+    return int(number)
+
+
 def summarise(
     values: Dict[str, Dict[int, Any]],
     agent_names: Dict[int, str],
@@ -132,15 +160,15 @@ def summarise(
     pmie's instance named ``primary`` aliases the primary pmie process, so it is skipped to
     avoid counting that process twice.
     """
-    status = values.get("pmcd.agent.status", {})
-    failed = sorted(agent_names.get(i, str(i)) for i, v in status.items() if v not in (0, None))
+    status = {i: _whole("pmcd.agent.status", v, _S32) for i, v in values.get("pmcd.agent.status", {}).items()}
+    failed = sorted(agent_names.get(i, str(i)) for i, v in status.items() if v != 0)
     pmie: List[Dict[str, Any]] = []
     for inst, rules in sorted(values.get("pmcd.pmie.numrules", {}).items()):
         if pmie_names.get(inst) == "primary":
             continue
         entry: Dict[str, Any] = {
             "pid": inst,
-            "rules": rules,
+            "rules": _whole("pmcd.pmie.numrules", rules, _U32),
             "configfile": values.get("pmcd.pmie.configfile", {}).get(inst),
         }
         for counter in PMIE_COUNTERS:
@@ -150,7 +178,9 @@ def summarise(
                 dt = now - previous[0]
                 cur = values.get(counter, {}).get(inst)
                 old = previous[1].get(counter, {}).get(inst)
-                if dt > 0 and isinstance(cur, (int, float)) and isinstance(old, (int, float)) and cur >= old:
+                cur = None if cur is None else _number(counter, cur)
+                old = None if old is None else _number(counter, old)
+                if dt > 0 and cur is not None and old is not None and cur >= old:
                     entry[key] = round((cur - old) / dt, 3)
         pmie.append(entry)
     return {
@@ -227,8 +257,11 @@ class PmproxyBridge:
         return self
 
     def stop(self) -> None:
+        """Stop polling. Safe from any thread: called on the poller thread itself (the collector
+        finalizer can run there, during a garbage collection), it only sets the flag, since a
+        thread cannot join itself; the poller exits after the current poll."""
         self._stop.set()
-        if self._thread is not None:
+        if self._thread is not None and self._thread is not threading.current_thread():
             self._thread.join(timeout=REQUEST_TIMEOUT_S * 3)
 
     def _run(self) -> None:
@@ -248,6 +281,10 @@ class PmproxyBridge:
         now = self._clock()
         try:
             block = self._poll(now)
+        except BridgeReplyError as exc:
+            self._verified_at = None
+            self._previous = None
+            block = {"status": "error", "error": str(exc)}
         except BridgeError as exc:
             self._verified_at = None
             self._previous = None

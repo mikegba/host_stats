@@ -593,8 +593,10 @@ class HostTelemetryCollector:
         # Unknown minutes (None) are excluded from compliance and reported on their own.
         comp_a = minute_compliance_pct(self.slo_minutes_a, self._cur_min_a_good)
         comp_b = minute_compliance_pct(self.slo_minutes_b, self._cur_min_b_good)
-        unknown_a = round(100.0 * judged_a.count(None) / len(judged_a), 2)
-        unknown_b = round(100.0 * judged_b.count(None) / len(judged_b), 2)
+        # Unknown share of the whole SLO_WINDOW_MIN window: a minute the process has not yet held
+        # (before start-up) has no measurement either, so it counts as unknown.
+        unknown_a = unknown_share_pct(judged_a)
+        unknown_b = unknown_share_pct(judged_b)
         # Error budget over the in-memory window's capacity (SLO_WINDOW_MIN minutes), not a
         # 28-day window it does not have: (1 - objective) x 1440 = 7.2 min, whatever is held.
         budget_total = round((100.0 - LENS_OBJECTIVE_PCT) / 100.0 * SLO_WINDOW_MIN, 2)
@@ -674,6 +676,18 @@ def lens_sample_state(verdicts: List[Optional[bool]]) -> Optional[bool]:
     if any(v is None for v in verdicts):
         return None
     return True
+
+
+def unknown_share_pct(minutes: List[Optional[int]]) -> float:
+    """Percentage of the SLO_WINDOW_MIN-minute window with no judged minute.
+
+    ``minutes`` are the minutes held (oldest first, the current one last; None = unknown). The
+    minutes of the window not held, before this process started, are unknown too, so two
+    minutes after start-up the share is about 99.9%, not 0%.
+    """
+    held = minutes[-SLO_WINDOW_MIN:]
+    unknown = held.count(None) + (SLO_WINDOW_MIN - len(held))
+    return round(100.0 * unknown / SLO_WINDOW_MIN, 2)
 
 
 def _minute_value(state: Optional[bool]) -> Optional[int]:

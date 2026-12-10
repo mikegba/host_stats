@@ -14,6 +14,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import FrozenSet, Iterable, Optional
 from urllib.parse import parse_qs, urlparse
 from .collector import create_collector
 
@@ -24,9 +25,33 @@ _UI_PILL_PATH = _UI_DIR / "index.html"
 _UI_SLO_PATH = _UI_DIR / "slo.html"
 
 
+LOOPBACK_HOSTS: FrozenSet[str] = frozenset({"localhost", "127.0.0.1", "::1"})
+_WILDCARD_BINDS = frozenset({"", "0.0.0.0", "::"})
+
+
+def allowed_hosts(bind_host: str, extra: Iterable[str] = ()) -> FrozenSet[str]:
+    """Names a request's Host header may carry: loopback, the bound address unless it is a
+    wildcard, and any names given with --allow-host (needed to reach a wildcard-bound server by
+    its LAN name or address)."""
+    names = set(LOOPBACK_HOSTS) | {h.strip().lower().strip("[]") for h in extra if h.strip()}
+    if bind_host not in _WILDCARD_BINDS:
+        names.add(bind_host.lower().strip("[]"))
+    return frozenset(names)
+
+
+def host_header_name(value: str) -> str:
+    """The host name of a Host header ("name", "name:port", "[v6]" or "[v6]:port"), lower-case."""
+    value = value.strip().lower()
+    if value.startswith("["):
+        return value[1:value.find("]")] if "]" in value else value
+    return value.rsplit(":", 1)[0] if value.count(":") == 1 else value
+
+
 class ResilientThreadingHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+    # Set by main() from --host/--allow-host; None = loopback plus the bound address.
+    allowed_hosts: Optional[FrozenSet[str]] = None
 
 
 class StatsHandler(BaseHTTPRequestHandler):
@@ -45,7 +70,24 @@ class StatsHandler(BaseHTTPRequestHandler):
             # Client closed or aborted an in-flight fetch (e.g., rapid dropdown change)
             pass
 
+    def _host_allowed(self) -> bool:
+        """DNS-rebinding guard (fail closed). A page on another site can rebind its own name to
+        127.0.0.1 and then read this server as same-origin, with no CORS involved; its requests
+        still carry that foreign name in the Host header, so a Host not in the allowed names is
+        refused (403). A request without a Host header (HTTP/1.0) comes from no browser page and
+        is served."""
+        host = self.headers.get("Host")
+        if host is None:
+            return True
+        names = getattr(self.server, "allowed_hosts", None)
+        if names is None:
+            names = allowed_hosts(str(self.server.server_address[0]))
+        return host_header_name(host) in names
+
     def do_GET(self) -> None:
+        if not self._host_allowed():
+            self._safe_write(403, "text/plain; charset=utf-8", b"Host not allowed (use 127.0.0.1, localhost or --allow-host)\n")
+            return
         parsed = urlparse(self.path)
         clean_path = parsed.path
         try:
@@ -82,8 +124,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="host_stats Dual-App Web UI & JSON telemetry server")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--allow-host", action="append", default=[], metavar="NAME",
+                        help="another Host name to serve (repeatable); loopback and --host are always allowed")
     args = parser.parse_args()
     srv = ResilientThreadingHTTPServer((args.host, args.port), StatsHandler)
+    srv.allowed_hosts = allowed_hosts(args.host, args.allow_host)
     print(f"host_stats App 1 (Menu-Bar Pill & Flyouts) listening on http://{args.host}:{args.port}/")
     print(f"host_stats App 2 (9-Band Good-Minute SLO Dashboard) listening on http://{args.host}:{args.port}/slo")
     srv.serve_forever()

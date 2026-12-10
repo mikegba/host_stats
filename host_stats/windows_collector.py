@@ -16,10 +16,10 @@ import socket
 import struct
 import time
 from ctypes import wintypes
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 from .collector import HostTelemetryCollector
-from .pcp_catalog import socket_attribution
+from .pcp_catalog import resolve_late_names, socket_attribution
 
 SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION_CLASS = 8
 PROCESSOR_POWER_INFORMATION_LEVEL = 11
@@ -202,6 +202,27 @@ class WindowsHostTelemetryCollector(HostTelemetryCollector):
         if self.psapi.GetProcessMemoryInfo(ctypes.c_void_p(-1), ctypes.byref(pmc), ctypes.sizeof(pmc)):
             return int(pmc.WorkingSetSize)
         return None
+
+    def _process_names(self, pids: Set[int]) -> Dict[int, str]:
+        """Executable names of ``pids`` from a fresh process snapshot; exited processes are absent.
+
+        Used for socket owners the first snapshot missed (they started after it).
+        """
+        names: Dict[int, str] = {}
+        snap = self.kernel32.CreateToolhelp32Snapshot(0x00000002, 0)  # TH32CS_SNAPPROCESS
+        if snap == -1:
+            return names
+        try:
+            pe = PROCESSENTRY32W()
+            pe.dwSize = ctypes.sizeof(pe)
+            more = self.kernel32.Process32FirstW(snap, ctypes.byref(pe))
+            while more:
+                if int(pe.th32ProcessID) in pids:
+                    names[int(pe.th32ProcessID)] = pe.szExeFile
+                more = self.kernel32.Process32NextW(snap, ctypes.byref(pe))
+        finally:
+            self.kernel32.CloseHandle(snap)
+        return names
 
     def platform_info(self) -> Dict:
         """Describe the OS backend and the provenance of values that are not direct measurements."""
@@ -614,6 +635,8 @@ class WindowsHostTelemetryCollector(HostTelemetryCollector):
                             }
                         )
 
+        # Owners that started after the process snapshot get their names now (else "pid:N").
+        names = resolve_late_names(sockets_list, pid_map, self._process_names)
         rtts = sorted(s["rtt_ms"] for s in sockets_list) if sockets_list else [1.2]
         rtt_p50_ms = round(rtts[len(rtts) // 2], 1)
         rtt_p95_ms = round(rtts[min(len(rtts) - 1, int(len(rtts) * 0.90))], 1)
@@ -639,7 +662,7 @@ class WindowsHostTelemetryCollector(HostTelemetryCollector):
             "interfaces": interfaces[:4],
             "state_counts": state_counts,
             # SLI-B2 judges every live socket; the display shows the first 8.
-            "attribution": socket_attribution(sockets_list, set(pid_map)),
+            "attribution": socket_attribution(sockets_list, set(names)),
             "sockets": sockets_list[:8],
         }
 

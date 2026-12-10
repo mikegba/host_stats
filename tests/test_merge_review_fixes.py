@@ -32,7 +32,7 @@ class SocketAttributionSummaryTest(unittest.TestCase):
             {"pid": -1, "owner_hidden": True},    # owner hidden from this collector
         ]
         self.assertEqual(socket_attribution(sockets, known_pids={10, 0}),
-                         {"sockets": 4, "hidden": 1, "unattributed": 2})
+                         {"sockets": 4, "hidden": 1, "unowned": 0, "unattributed": 2})
 
     def test_b2_uses_the_summary_over_every_live_socket(self) -> None:
         snap = _minimal_snapshot("linux")
@@ -75,7 +75,7 @@ class LinuxCollectorFixesTest(unittest.TestCase):
                 mock.patch.object(lc, "scan_socket_owners", return_value=(owners, set())):
             net = c._query_tcp({me: "python3"})
         self.assertEqual(len(net["sockets"]), 8, "the display still shows 8")
-        self.assertEqual(net["attribution"], {"sockets": 9, "hidden": 0, "unattributed": 1})
+        self.assertEqual(net["attribution"], {"sockets": 9, "hidden": 0, "unowned": 0, "unattributed": 1})
 
     def test_first_warm_up_sample_records_nothing(self) -> None:
         from host_stats.collector import create_collector

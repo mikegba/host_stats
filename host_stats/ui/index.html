@@ -469,6 +469,17 @@
     // Tri-state verdicts from the API: true good, false bad, null not judged (an input was not
     // measured). A not-judged verdict is shown as such, never as good or bad.
     function verdictKey(v) { return v === true ? "good" : (v === false ? "bad" : "unknown"); }
+    // Whether a signal is modelled, not measured: platform.provenance[key] says "synthesized"
+    // (PSI on Windows, or on a Linux host without kernel PSI). Every PSI display labels it.
+    function isModelled(d, key) {
+      const src = ((d && d.platform && d.platform.provenance) || {})[key];
+      return typeof src === "string" && src.startsWith("synthesized");
+    }
+    // A "MODELLED" chip; its title is the provenance text (HTML-escaped on arrival).
+    function modelledChip(d, key) {
+      if (!isModelled(d, key)) return "";
+      return `<span class="ml-1 px-1 rounded text-[9px] font-bold font-mono bg-slate-700/60 text-slate-200 border border-slate-500/50" title="${d.platform.provenance[key]}">MODELLED</span>`;
+    }
     function fmtMeasured(v, digits, unit) { return isMeasured(v) ? `${v.toFixed(digits)}${unit}` : "—"; }
     function windowHours(slo) { return Math.round((slo.window_min || 1440) / 60); }
     function numericValues(arr) { return (arr || []).filter(isMeasured); }
@@ -671,7 +682,7 @@
         },
         {
           id: "psi",
-          title: "PSI",
+          title: isModelled(d, "psi") ? "PSI (MODEL)" : "PSI",
           metric: "kernel.all.pressure.io.some.avg",
           th: themeClasses(themes.psi),
           val: `${maxPsi.toFixed(1)}%`,
@@ -739,7 +750,7 @@
               </div>
               <div class="flex flex-wrap items-baseline justify-between gap-2 font-mono text-xs">
                 <span>Compliance: <strong class="text-sm ${!isMeasured(lens.compliance_pct) ? 'text-slate-400' : (met ? 'text-emerald-400' : 'text-rose-400')}">${fmtMeasured(lens.compliance_pct, 2, "%")}</strong> (≥${lens.objective_pct.toFixed(2)}%, last ${windowHours(d.slo)}h)</span>
-                <span>Budget: <strong class="text-emerald-300">${lens.budget_left_min.toFixed(1)}m</strong>/${lens.budget_total_min}m • Unknown ${fmtMeasured(lens.unknown_pct, 1, "%")}</span>
+                <span>Budget: <strong class="text-emerald-300">${lens.budget_left_min.toFixed(1)}m</strong>/${lens.budget_total_min}m • Unknown ${fmtMeasured(lens.unknown_pct, 1, "%")} of ${windowHours(d.slo)}h</span>
               </div>
               ${svgMultiTimeSeries({
                 seriesList: [{ name: "Good-Minute %", data: lens.compliance_history, color: colorHex, fillOpacity: 0.12 }],
@@ -1132,7 +1143,7 @@
         pop.innerHTML = `
           <div class="px-4 py-2.5 border-b border-slate-800 flex items-center justify-between ${th.pill}">
             <div>
-              <div class="text-sm font-bold">Linux PSI Parity — Pressure Stall Time Series (% Wall Time Stalled • 3-Across Widescreen View)</div>
+              <div class="text-sm font-bold">${isModelled(d, "psi") ? "Modelled PSI (not kernel PSI)" : "Linux PSI"} — Pressure Stall Time Series (% Wall Time Stalled • 3-Across Widescreen View)${modelledChip(d, "psi")}</div>
               <div class="text-xs font-mono text-slate-400">kernel.all.pressure.{cpu,memory,io,irq}.{some,full}.avg</div>
             </div>
             <span class="px-2.5 py-1 rounded-lg text-xs font-mono font-bold border ${th.badge}">${rawTh.label}</span>

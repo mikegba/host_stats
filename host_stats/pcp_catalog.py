@@ -6,7 +6,7 @@ full -T help text) plus the 32 production windows.pmie alerting rules.
 """
 
 from __future__ import annotations
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Optional
 
 PCP_METRIC_CATALOG: Dict[str, Dict[str, str]] = {
     # CPU & Kernel Scheduling
@@ -350,11 +350,21 @@ PCP_METRIC_CATALOG: Dict[str, Dict[str, str]] = {
     },
 }
 
+# The provenance key of each rule whose input can be modelled (see ``platform.provenance``).
+_MODELLED_RULE_INPUTS: Dict[str, str] = {
+    "PSI-01": "psi",
+    "PSI-02": "psi",
+    "PSI-03": "psi",
+    "PSI-04": "psi.irq.full",
+}
+
 
 def evaluate_pmie_rules(snapshot: Dict) -> List[Dict]:
     """
     Evaluates the production windows.pmie alerting rules against the current telemetry
-    snapshot, returning rule status, expression, PCP metrics used, and fired state.
+    snapshot, returning rule status, expression, PCP metrics used, and fired state. Every rule
+    carries ``modelled``: True when its input is synthesized here (PSI-01..04 where PSI is
+    modelled), and then its value and message say so.
     """
     cpu = snapshot["cpu"]
     mem = snapshot["memory"]
@@ -411,6 +421,8 @@ def evaluate_pmie_rules(snapshot: Dict) -> List[Dict]:
             "fired": max(psi["irq.full"]) > 15.0,
             "message": f"Hardware ISR + DPC interrupt storm stall >15% ({max(psi['irq.full']):.2f}%)",
         },
+        # PSI-01..04 above read PSI, which is modelled where provenance says synthesized: they are
+        # flagged ``modelled`` and labelled at the end, so a firing rule never reads as kernel PSI.
         {
             "id": "CPU-01",
             "name": "cpu_saturation",
@@ -492,7 +504,14 @@ def evaluate_pmie_rules(snapshot: Dict) -> List[Dict]:
     rules.extend(_platform_rules(snapshot))
     if _is_linux(snapshot):
         _apply_linux_rule_wording(rules, snapshot)
+    for rule in rules:
+        key = _MODELLED_RULE_INPUTS.get(rule["id"])
+        rule["modelled"] = key is not None and is_modelled(snapshot, key)
+        if rule["modelled"]:
+            rule["value"] += " (modelled)"
+            rule["message"] += " (modelled PSI, not kernel PSI)"
     return rules
+
 
 
 def _is_linux(snapshot: Dict) -> bool:
@@ -675,21 +694,49 @@ def compute_psi_impact_themes(snapshot: Dict) -> Dict[str, Dict[str, str]]:
 Verdict = Optional[bool]
 
 
+def resolve_late_names(
+    sockets: List[Dict], pid_map: Dict[int, str], lookup: Callable[["set[int]"], Dict[int, str]]
+) -> Dict[int, str]:
+    """Process names for every socket PID, resolving the PIDs the process scan missed.
+
+    The process map is built before the sockets are read, so a process that started in between
+    owns a socket whose PID is not in the map. ``lookup`` is called once, with exactly those
+    PIDs, and returns the names it could still resolve; a process that has exited since is
+    absent, and its socket stays unattributed. Each resolved socket's ``process`` is updated in
+    place. Returns the process map plus the names found (a new dict; ``pid_map`` is unchanged):
+    the PIDs SLI-B2 counts as attributed.
+    """
+    missing = {s["pid"] for s in sockets if s.get("pid", 0) > 0 and s["pid"] not in pid_map}
+    names = dict(pid_map)
+    if not missing:
+        return names
+    found = {pid: name for pid, name in lookup(missing).items() if pid in missing}
+    names.update(found)
+    for s in sockets:
+        if s.get("pid") in found:
+            s["process"] = found[s["pid"]]
+    return names
+
+
 def socket_attribution(sockets: List[Dict], known_pids: "set[int]") -> Dict[str, int]:
     """Summarise SLI-B2's socket attribution over every live socket, not only those displayed.
 
     A socket is ``hidden`` when the OS hid its owner from the collector (``owner_hidden``), and
-    ``unattributed`` when it is not hidden and its PID is not a real one (> 0) whose process
-    name was resolved (``known_pids``: the PIDs in the process map). Windows reports PID 0
-    ("Idle") for a socket with no owning process; a PID missing from the map (a process that
-    appeared after the process scan) has no name, only a "pid:N" placeholder.
+    ``unowned`` when no process holds it (``unowned``: on Linux a socket with inode 0, a
+    connection still waiting in a listener's accept queue or a socket the kernel itself owns).
+    Both are counted, not judged. Any other socket is ``unattributed`` when its PID is not a
+    real one (> 0) whose process name was resolved (``known_pids``). Windows reports PID 0
+    ("Idle") for a socket with no owning process; a PID whose process exited before its name
+    could be read has only a "pid:N" placeholder.
     """
     hidden = sum(1 for s in sockets if s.get("owner_hidden"))
+    unowned = sum(1 for s in sockets if not s.get("owner_hidden") and s.get("unowned"))
     unattributed = sum(
         1 for s in sockets
-        if not s.get("owner_hidden") and not (s.get("pid", 0) > 0 and s.get("pid") in known_pids)
+        if not s.get("owner_hidden") and not s.get("unowned")
+        and not (s.get("pid", 0) > 0 and s.get("pid") in known_pids)
     )
-    return {"sockets": len(sockets), "hidden": hidden, "unattributed": unattributed}
+    return {"sockets": len(sockets), "hidden": hidden, "unowned": unowned, "unattributed": unattributed}
 
 
 def _fmt(value: Optional[float], spec: str, unit: str, missing: str) -> str:
@@ -718,6 +765,15 @@ def _source_judged(snapshot: Dict, key: str) -> bool:
     """
     src = snapshot.get("platform", {}).get("provenance", {}).get(key, "measured")
     return not str(src).startswith("synthesized")
+
+
+def is_modelled(snapshot: Dict, key: str) -> bool:
+    """Whether ``platform.provenance[key]`` says the signal is synthesized (modelled, not measured).
+
+    PSI is modelled on Windows, and on a Linux host without kernel PSI. Every surface that shows a
+    modelled value labels it as such (the rules here, both web UIs, the pill).
+    """
+    return not _source_judged(snapshot, key)
 
 
 def _psi_term(snapshot: Dict, key: str, ok: bool) -> Verdict:
@@ -779,9 +835,11 @@ def evaluate_sli_sample(snapshot: Dict) -> List[Dict]:
 
     # Check culprit attribution fidelity (SLI-B2)
     # A socket whose owner the OS hid from this collector (``owner_hidden``: its owner's
-    # /proc/<pid>/fd refused the Linux collector) is not measured: counted, not judged.
-    # Every other socket is attributed only with a real PID (> 0; Windows reports 0, "Idle",
-    # for a socket with no owning process) and a process name. All hidden -> not judged.
+    # /proc/<pid>/fd refused the Linux collector) is not measured, and a socket no process
+    # holds (``unowned``: Linux inode 0, waiting in an accept queue or kernel-owned) has no
+    # owner to attribute: both are counted, not judged. Every other socket is attributed only
+    # with a real PID (> 0; Windows reports 0, "Idle", for a socket with no owning process) and
+    # a process name. All hidden or unowned -> not judged.
     # The backends summarise every live socket in ``attribution`` (the ``sockets`` list is the
     # 8 displayed); a snapshot without it is judged over the listed sockets.
     summary = net.get("attribution")
@@ -790,15 +848,17 @@ def evaluate_sli_sample(snapshot: Dict) -> List[Dict]:
         summary = {
             "sockets": len(listed),
             "hidden": sum(1 for s in listed if s.get("owner_hidden", False)),
+            "unowned": sum(1 for s in listed if not s.get("owner_hidden", False) and s.get("unowned", False)),
             "unattributed": sum(
                 1 for s in listed
-                if not s.get("owner_hidden", False)
+                if not s.get("owner_hidden", False) and not s.get("unowned", False)
                 and not (s.get("pid", 0) > 0 and s.get("process") and not str(s.get("process")).startswith("pid:"))
             ),
         }
     hidden_sockets = summary["hidden"]
+    unowned_sockets = summary.get("unowned", 0)
     sockets_attributed: Verdict = (
-        None if summary["sockets"] and summary["hidden"] == summary["sockets"]
+        None if summary["sockets"] and hidden_sockets + unowned_sockets == summary["sockets"]
         else summary["unattributed"] == 0
     )
     procs_attributed = (
@@ -945,7 +1005,7 @@ def evaluate_sli_sample(snapshot: Dict) -> List[Dict]:
             "good": verdict(sockets_attributed, procs_attributed, rules_evaluated),
             "detail": (
                 f"Sockets {'all visible' if sockets_attributed else ('none visible' if sockets_attributed is None else 'NOT all')} "
-                f"attributed to a process ({hidden_sockets} hidden by privilege), "
+                f"attributed to a process ({hidden_sockets} hidden by privilege, {unowned_sockets} held by no process), "
                 f"top processes {'resolved' if procs_attributed else 'NOT resolved'} to PIDs, "
                 f"{len(rules)} rules evaluated (>= 12)"
             ),

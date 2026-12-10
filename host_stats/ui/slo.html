@@ -508,6 +508,17 @@
     // Tri-state verdicts from the API: true good, false bad, null not judged (an input was not
     // measured). A not-judged verdict is shown as such, never as good or bad.
     function verdictKey(v) { return v === true ? "good" : (v === false ? "bad" : "unknown"); }
+    // Whether a signal is modelled, not measured: platform.provenance[key] says "synthesized"
+    // (PSI on Windows, or on a Linux host without kernel PSI). Every PSI display labels it.
+    function isModelled(d, key) {
+      const src = ((d && d.platform && d.platform.provenance) || {})[key];
+      return typeof src === "string" && src.startsWith("synthesized");
+    }
+    // A "MODELLED" chip; its title is the provenance text (HTML-escaped on arrival).
+    function modelledChip(d, key) {
+      if (!isModelled(d, key)) return "";
+      return `<span class="ml-1 px-1 rounded text-[9px] font-bold font-mono bg-slate-700/60 text-slate-200 border border-slate-500/50" title="${d.platform.provenance[key]}">MODELLED</span>`;
+    }
     function fmtMeasured(v, digits, unit) { return isMeasured(v) ? `${v.toFixed(digits)}${unit}` : "—"; }
     function windowHours(slo) { return Math.round((slo.window_min || 1440) / 60); }
     function numericValues(arr) { return (arr || []).filter(isMeasured); }
@@ -963,6 +974,9 @@
       const irqFull = d.psi["irq.full"][0];
       const ioSome = d.psi["io.some"][0];
       const ioFull = d.psi["io.full"][0];
+      const psiModelled = isModelled(d, "psi");
+      const irqModelled = isModelled(d, "psi.irq.full");
+      const psiWord = psiModelled ? "modelled PSI" : "PSI";
       const dpcP50 = d.cpu.dpc_p50_pct ?? d.cpu.dpc_pct;
       const dpcP99 = d.cpu.dpc_p99_pct ?? (d.cpu.dpc_pct + d.cpu.intr_pct);
       const rP50 = d.disk.read_p50_ms ?? d.disk.read_await_ms;
@@ -1119,7 +1133,7 @@
       }
       const unknownShare = Math.max(...numericValues([la.unknown_pct, lb.unknown_pct]), 0);
       const unkBadge = document.getElementById("unknown-share-badge");
-      unkBadge.textContent = `Unknown Share: ${unknownShare.toFixed(1)}% of minutes`;
+      unkBadge.textContent = `Unknown Share: ${unknownShare.toFixed(1)}% of the ${windowHours(slo)}h window`;
       unkBadge.className = "text-[10px] px-1.5 py-0.5 rounded border " + (unknownShare > 5
         ? "bg-amber-500/15 text-amber-300 border-amber-500/30"
         : "bg-emerald-500/15 text-emerald-300 border-emerald-500/30");
@@ -1151,10 +1165,10 @@
       const evalStamp = isStale ? "STALE (>30s)" : `eval ${d.timestamp}`;
       const tiles = [
         { title: "OVERALL HOST", rule: "SLI-A1..B3", v: overallVerdict, sub: isStale ? "Telemetry >30s old" : `${slo.slis.filter(s => s.good === true).length}/${slo.slis.length} SLIs good • ${badSlis.length} bad`, spark: la.compliance_history, col: "#34d399", band: "band-1" },
-        { title: "MEMORY SUBSYSTEM", rule: "PSI-02 / MEM-02", v: getVerdict(memLevel), sub: `full=${memFull.toFixed(1)}% • ${osText("Commit", d.memory.overcommit_mode === 2 ? "Commit" : "Backing")}=${d.memory.commit_pct.toFixed(1)}%`, spark: d.psi_history["memory.some"], col: "#a78bfa", band: "band-3" },
+        { title: "MEMORY SUBSYSTEM", rule: "PSI-02 / MEM-02", v: getVerdict(memLevel), sub: `${psiModelled ? "modelled " : ""}full=${memFull.toFixed(1)}% • ${osText("Commit", d.memory.overcommit_mode === 2 ? "Commit" : "Backing")}=${d.memory.commit_pct.toFixed(1)}%`, spark: d.psi_history["memory.some"], col: "#a78bfa", band: "band-3" },
         osText(
-          { title: "CPU & DPC/IRQ", rule: "PSI-01 / CPU-02", v: getVerdict(cpuLevel), sub: `DPC P50=${dpcP50}% P99=${dpcP99}%`, spark: d.cpu.dpc_p99_history, col: "#f59e0b", band: "band-3" },
-          { title: "CPU & IRQ PRESSURE", rule: "PSI-01 / PSI-04", v: getVerdict(cpuLevel), sub: `cpu.some=${cpuSome.toFixed(1)}% • irq=${irqFull.toFixed(1)}%`, spark: d.psi_history["cpu.some"], col: "#f59e0b", band: "band-3" }
+          { title: "CPU & DPC/IRQ", rule: "PSI-01 / CPU-02", v: getVerdict(cpuLevel), sub: `DPC P50=${dpcP50}% P99=${dpcP99}%${psiModelled ? " • modelled PSI" : ""}`, spark: d.cpu.dpc_p99_history, col: "#f59e0b", band: "band-3" },
+          { title: "CPU & IRQ PRESSURE", rule: "PSI-01 / PSI-04", v: getVerdict(cpuLevel), sub: `${psiModelled ? "modelled " : ""}cpu.some=${cpuSome.toFixed(1)}% • ${irqModelled ? "modelled " : ""}irq=${irqFull.toFixed(1)}%`, spark: d.psi_history["cpu.some"], col: "#f59e0b", band: "band-3" }
         ),
         { title: "STORAGE I/O", rule: "PSI-03 / FS-01", v: getVerdict(ioLevel), sub: `R P99=${rP99}ms • W P99=${wP99}ms`, spark: d.disk.r_p99_history, col: "#38bdf8", band: "band-3" },
         { title: "NETWORK & SOCKETS", rule: "SCK-04 / NET-01", v: getVerdict(netLevel), sub: `RTT P50=${rttP50}ms P99=${rttP99}ms`, spark: d.network.rtt_p99_history, col: "#fb7185", band: "band-4" },
@@ -1201,24 +1215,24 @@
         hypTarget = "band-0";
       } else if (ioLevel === "CRITICAL" || ioLevel === "WARNING") {
         hypTitle = "Likely Cause Hypothesis: Insufficient Storage Resource / Synchronous I/O Queue Saturation (SLI-A6)";
-        hypDetail = `Disk I/O PSI some=${ioSome.toFixed(1)}% / full=${ioFull.toFixed(1)}% with tail divergence: Read Latency P50=${rP50}ms vs P99=${rP99}ms, Write Latency P50=${wP50}ms vs P99=${wP99}ms.`;
+        hypDetail = `Disk I/O ${psiWord} some=${ioSome.toFixed(1)}% / full=${ioFull.toFixed(1)}% with tail divergence: Read Latency P50=${rP50}ms vs P99=${rP99}ms, Write Latency P50=${wP50}ms vs P99=${wP99}ms.`;
         hypConf = "94% Confidence";
         hypTarget = "band-4";
       } else if (memLevel === "CRITICAL" || memLevel === "WARNING") {
         hypTitle = `Likely Cause Hypothesis: Unsupportable Workload Memory Demand & Commit Exhaustion led by ${topMemProc.name} (PID ${topMemProc.pid})`;
-        hypDetail = `Memory PSI full=${memFull.toFixed(1)}% (>10% SLO ceiling) and ${osText("Windows Commit Charge", `memory ${memPressureName(d.memory).toLowerCase()}`)} at ${d.memory.commit_pct.toFixed(1)}% (>92% ceiling). Top consumer: ${topMemProc.name} (${topMemProc.rss_mb} MB RSS).`;
+        hypDetail = `Memory ${psiWord} full=${memFull.toFixed(1)}% (>10% SLO ceiling) and ${osText("Windows Commit Charge", `memory ${memPressureName(d.memory).toLowerCase()}`)} at ${d.memory.commit_pct.toFixed(1)}% (>92% ceiling). Top consumer: ${topMemProc.name} (${topMemProc.rss_mb} MB RSS).`;
         hypConf = "96% Confidence";
         hypTarget = "band-6";
       } else if (cpuLevel === "CRITICAL" || cpuLevel === "WARNING") {
         if (PLATFORM_OS === "linux" && irqFull >= 8) {
           hypTitle = `Likely Cause Hypothesis: Interrupt (hardirq/softirq) Pressure Stealing CPU (SLI-A4)`;
-          hypDetail = `IRQ pressure ${irqFull.toFixed(1)}% and CPU PSI some=${cpuSome.toFixed(1)}%. Hottest core spends ${dpcP99}% in softirq+hardirq (median core ${dpcP50}%): check IRQ affinity / RPS for the busiest NIC or device.`;
+          hypDetail = `${irqModelled ? "Modelled IRQ pressure" : "IRQ pressure"} ${irqFull.toFixed(1)}% and CPU ${psiWord} some=${cpuSome.toFixed(1)}%. Hottest core spends ${dpcP99}% in softirq+hardirq (median core ${dpcP50}%): check IRQ affinity / RPS for the busiest NIC or device.`;
         } else if (PLATFORM_OS === "linux") {
           hypTitle = `Likely Cause Hypothesis: CPU Run-Queue Contention (SLI-A4)`;
-          hypDetail = `CPU PSI some=${cpuSome.toFixed(1)}%: runnable tasks are waiting for a CPU. Load 1m=${d.cpu.load[0]} on ${d.ncpu} CPUs; top consumer ${topCpuProc.name} (PID ${topCpuProc.pid}, ${topCpuProc.cpu_pct}%).`;
+          hypDetail = `CPU ${psiWord} some=${cpuSome.toFixed(1)}%: runnable tasks are waiting for a CPU. Load 1m=${d.cpu.load[0]} on ${d.ncpu} CPUs; top consumer ${topCpuProc.name} (PID ${topCpuProc.pid}, ${topCpuProc.cpu_pct}%).`;
         } else {
         hypTitle = `Likely Cause Hypothesis: Kernel DPC/Interrupt Preemption Storm & Single-Core Pinning (SLI-A4)`;
-        hypDetail = `CPU PSI some=${cpuSome.toFixed(1)}% with severe tail divergence across cores: DPC+ISR P50=${dpcP50}% vs Hottest Core P99=${dpcP99}% (>15% ceiling), starving ${topCpuProc.name} (PID ${topCpuProc.pid}).`;
+        hypDetail = `CPU ${psiWord} some=${cpuSome.toFixed(1)}% with severe tail divergence across cores: DPC+ISR P50=${dpcP50}% vs Hottest Core P99=${dpcP99}% (>15% ceiling), starving ${topCpuProc.name} (PID ${topCpuProc.pid}).`;
         }
         hypConf = "93% Confidence";
         hypTarget = "band-4";
@@ -1258,7 +1272,7 @@
       // =====================================================================
       document.getElementById("chart-3a").innerHTML = `
         <div class="flex items-center justify-between">
-          <span class="text-xs font-bold text-slate-200">3A. Are tasks stalling for memory?</span>
+          <span class="text-xs font-bold text-slate-200">3A. Are tasks stalling for memory?${modelledChip(d, "psi")}</span>
           <a href="#glossary-drawer" class="text-[10px] font-mono text-sky-400 hover:underline">PSI-02 ↗</a>
         </div>
         <div class="text-[10px] font-mono text-slate-400">
@@ -1281,7 +1295,7 @@
 
       document.getElementById("chart-3b").innerHTML = `
         <div class="flex items-center justify-between">
-          <span class="text-xs font-bold text-slate-200">3B. Are threads stalling for CPU or ${osText("DPC/ISR", "IRQ handling")}?</span>
+          <span class="text-xs font-bold text-slate-200">3B. Are threads stalling for CPU or ${osText("DPC/ISR", "IRQ handling")}?${modelledChip(d, "psi") || modelledChip(d, "psi.irq.full")}</span>
           <a href="#glossary-drawer" class="text-[10px] font-mono text-sky-400 hover:underline">PSI-01 ↗</a>
         </div>
         <div class="text-[10px] font-mono text-slate-400">
@@ -1304,7 +1318,7 @@
 
       document.getElementById("chart-3c").innerHTML = `
         <div class="flex items-center justify-between">
-          <span class="text-xs font-bold text-slate-200">3C. Are threads blocked on disk I/O?</span>
+          <span class="text-xs font-bold text-slate-200">3C. Are threads blocked on disk I/O?${modelledChip(d, "psi")}</span>
           <a href="#glossary-drawer" class="text-[10px] font-mono text-sky-400 hover:underline">PSI-03 ↗</a>
         </div>
         <div class="text-[10px] font-mono text-slate-400">

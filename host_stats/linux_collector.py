@@ -41,7 +41,7 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 from .collector import HostTelemetryCollector
-from .pcp_catalog import socket_attribution
+from .pcp_catalog import resolve_late_names, socket_attribution
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -251,7 +251,9 @@ def socket_owner_hidden(pid: int, sock_uid: int, inode: int, denied_uids: Set[in
     also processes of our own uid that are non-dumpable or carry file capabilities. An
     unmatched socket is hidden when a process of its uid refused us; when nothing of that uid
     was refused (running as root or with CAP_DAC_READ_SEARCH, say), it is genuinely
-    unattributed. An inode of 0 is an orphan whose process has gone: never hidden.
+    unattributed. A socket with inode 0 is held by no process (a connection still waiting in a
+    listener's accept queue, or a socket the kernel owns): never hidden, and counted as
+    ``unowned`` by :func:`~host_stats.pcp_catalog.socket_attribution`.
 
     Limits: refusal is tracked per uid, not per process, so while any process of a uid refuses
     us, every unmatched socket of that uid counts as hidden. With /proc mounted hidepid=2 (or
@@ -259,6 +261,27 @@ def socket_owner_hidden(pid: int, sock_uid: int, inode: int, denied_uids: Set[in
     refusing, so their sockets read as unattributed.
     """
     return pid < 0 and inode != 0 and sock_uid in denied_uids
+
+
+def read_process_names(pids: Set[int]) -> Dict[int, str]:
+    """Display names of ``pids`` read from /proc now; a process that has exited is left out.
+
+    Used for socket owners the process scan missed (they started after it): the same name as
+    the scan would give, from ``stat``'s comm and the command line (:func:`process_display_name`).
+    """
+    names: Dict[int, str] = {}
+    for pid in pids:
+        try:
+            comm = parse_proc_pid_stat(_read(f"/proc/{pid}/stat"))[0]
+        except (OSError, ValueError, IndexError):
+            continue  # exited
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as fh:
+                comm = process_display_name(fh.read(4096), comm)
+        except OSError:
+            pass  # exited after stat: keep the name from stat
+        names[pid] = comm
+    return names
 
 
 def process_display_name(cmdline: bytes, comm: str) -> str:
@@ -946,6 +969,8 @@ class LinuxHostTelemetryCollector(HostTelemetryCollector):
             pid = owners.get(s.inode, -1)
             if pid >= 0:
                 proc = pid_map.get(pid, f"pid:{pid}")
+            elif s.inode == 0:
+                proc = "no process (accept queue or kernel)"
             else:
                 proc = f"user:{self._uid_names.setdefault(s.uid, _username(s.uid))}"
             sockets_list.append(
@@ -953,6 +978,7 @@ class LinuxHostTelemetryCollector(HostTelemetryCollector):
                     "pid": pid,
                     "process": proc,
                     "owner_hidden": socket_owner_hidden(pid, s.uid, s.inode, denied_uids),
+                    "unowned": s.inode == 0,
                     "local": s.local,
                     "remote": s.remote,
                     "state": s.state,
@@ -962,6 +988,8 @@ class LinuxHostTelemetryCollector(HostTelemetryCollector):
                 }
             )
 
+        # Owners that started after the process scan get their names now (else "pid:N").
+        names = resolve_late_names(sockets_list, pid_map, read_process_names)
         retrans_delta, retrans_pct = self._tcp_retrans_rate()
         sendq_p99 = round(nearest_rank_percentile(sendqs, 99), 1)
         return {
@@ -974,7 +1002,7 @@ class LinuxHostTelemetryCollector(HostTelemetryCollector):
             "retrans_delta": retrans_delta,
             "retrans_pct": retrans_pct,
             "state_counts": state_counts,
-            "attribution": socket_attribution(sockets_list, set(pid_map)),
+            "attribution": socket_attribution(sockets_list, set(names)),
             "sockets": sockets_list[:8],
         }
 
