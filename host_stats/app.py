@@ -297,18 +297,23 @@ class HostStatsDesktopApp:
         c.create_text(560, 25, text=f"{n_fired} ALERT{'S' if n_fired != 1 else ''}", fill=pmie_col, font=("Consolas", 8, "bold"), anchor="w")
 
     def _draw_sparkline(self, c: tk.Canvas, x: int, y: int, w: int, h: int, series: list, color: str, max_val: float = 100.0) -> None:
+        """Draw ``series`` as a line; None entries are gaps (no sample), drawn as breaks."""
         c.create_rectangle(x, y, x + w, y + h, fill=BG_PANEL, outline=BORDER_COLOR)
-        if not series:
+        measured = [v for v in series if v is not None]
+        if not measured:
             return
-        top = max(max_val, max(series) if series else 1.0, 1.0)
-        pts = []
+        top = max(max_val, max(measured), 1.0)
         n = len(series)
-        for i, val in enumerate(series):
+        segment: List[int] = []
+        for i, val in enumerate(list(series) + [None]):
+            if val is None:
+                if len(segment) >= 4:
+                    c.create_line(*segment, fill=color, width=2, smooth=True)
+                segment = []
+                continue
             px = x + int((i / max(1, n - 1)) * w)
             py = y + h - int(min(1.0, val / top) * (h - 4)) - 2
-            pts.extend((px, py))
-        if len(pts) >= 4:
-            c.create_line(*pts, fill=color, width=2, smooth=True)
+            segment.extend((px, py))
 
     def _draw_pcp_tooltip_footer(self, c: tk.Canvas, default_metric: str) -> None:
         """Renders the bottom PCP Metric & Help Text (-T) mouseover inspector panel."""

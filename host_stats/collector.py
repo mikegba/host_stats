@@ -202,10 +202,6 @@ class HostTelemetryCollector:
     the backend for the running OS.
     """
 
-    #: Amplitude of the synthetic wave used to pre-seed history at start-up. Backends
-    #: that prefer a flat (first-sample) baseline set this to 0.0.
-    _SEED_WAVE_AMPLITUDE = 1.0
-
     def __init__(self, history_len: int = 3600) -> None:
         self.history_len = max(60, history_len)
         self.ncpu = os.cpu_count() or 1
@@ -224,71 +220,71 @@ class HostTelemetryCollector:
 
         n = self.history_len
         # Rolling multi-window history deques (up to 3600s = 1h)
-        self.cpu_history: deque[float] = deque([0.0] * n, maxlen=n)
-        self.cpu_p50_history: deque[float] = deque([0.0] * n, maxlen=n)
-        self.cpu_p99_history: deque[float] = deque([0.0] * n, maxlen=n)
-        self.cpu_user_history: deque[float] = deque([0.0] * n, maxlen=n)
-        self.cpu_sys_history: deque[float] = deque([0.0] * n, maxlen=n)
-        self.cpu_dpc_history: deque[float] = deque([0.2] * n, maxlen=n)
-        self.cpu_intr_history: deque[float] = deque([0.2] * n, maxlen=n)
-        self.dpc_intr_history: deque[float] = deque([0.4] * n, maxlen=n)
-        self.dpc_p50_history: deque[float] = deque([0.3] * n, maxlen=n)
-        self.dpc_p99_history: deque[float] = deque([1.1] * n, maxlen=n)
-        self.load_1m_history: deque[float] = deque([0.5] * n, maxlen=n)
-        self.load_5m_history: deque[float] = deque([0.5] * n, maxlen=n)
-        self.load_15m_history: deque[float] = deque([0.5] * n, maxlen=n)
+        self.cpu_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.cpu_p50_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.cpu_p99_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.cpu_user_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.cpu_sys_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.cpu_dpc_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.cpu_intr_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.dpc_intr_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.dpc_p50_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.dpc_p99_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.load_1m_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.load_5m_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.load_15m_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
 
-        self.mem_history: deque[float] = deque([0.0] * n, maxlen=n)
-        self.commit_pct_history: deque[float] = deque([0.0] * n, maxlen=n)
-        self.mem_avail_gb_history: deque[float] = deque([4.0] * n, maxlen=n)
-        self.mem_cache_gb_history: deque[float] = deque([2.5] * n, maxlen=n)
-        self.mem_nonpaged_mb_history: deque[float] = deque([400.0] * n, maxlen=n)
-        self.mem_paged_mb_history: deque[float] = deque([550.0] * n, maxlen=n)
-        self.handles_pct_history: deque[float] = deque([40.0] * n, maxlen=n)
+        self.mem_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.commit_pct_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.mem_avail_gb_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.mem_cache_gb_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.mem_nonpaged_mb_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.mem_paged_mb_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.handles_pct_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
 
-        self.disk_r_history: deque[float] = deque([0.0] * n, maxlen=n)
-        self.disk_w_history: deque[float] = deque([0.0] * n, maxlen=n)
-        self.disk_r_await_history: deque[float] = deque([1.2] * n, maxlen=n)
-        self.disk_r_p50_history: deque[float] = deque([0.9] * n, maxlen=n)
-        self.disk_r_p99_history: deque[float] = deque([3.4] * n, maxlen=n)
-        self.disk_w_await_history: deque[float] = deque([1.8] * n, maxlen=n)
-        self.disk_w_p50_history: deque[float] = deque([1.3] * n, maxlen=n)
-        self.disk_w_p99_history: deque[float] = deque([4.8] * n, maxlen=n)
-        self.disk_active_pct_history: deque[float] = deque([1.5] * n, maxlen=n)
-        self.filesys_max_pct_history: deque[float] = deque([50.0] * n, maxlen=n)
+        self.disk_r_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.disk_w_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.disk_r_await_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.disk_r_p50_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.disk_r_p99_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.disk_w_await_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.disk_w_p50_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.disk_w_p99_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.disk_active_pct_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.filesys_max_pct_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
 
-        self.net_rx_history: deque[float] = deque([0.0] * n, maxlen=n)
-        self.net_tx_history: deque[float] = deque([0.0] * n, maxlen=n)
-        self.net_rtt_p50_history: deque[float] = deque([4.0] * n, maxlen=n)
-        self.net_rtt_p95_history: deque[float] = deque([12.0] * n, maxlen=n)
-        self.net_rtt_p99_history: deque[float] = deque([18.0] * n, maxlen=n)
-        self.net_sendq_p50_history: deque[float] = deque([0.2] * n, maxlen=n)
-        self.net_sendq_p99_history: deque[float] = deque([1.6] * n, maxlen=n)
-        self.net_sendq_history: deque[float] = deque([0.8] * n, maxlen=n)
-        self.net_retrans_history: deque[float] = deque([0.0] * n, maxlen=n)
-        self.net_retrans_pct_history: deque[float] = deque([0.02] * n, maxlen=n)
-        self.net_estab_history: deque[float] = deque([25.0] * n, maxlen=n)
-        self.net_close_wait_history: deque[float] = deque([2.0] * n, maxlen=n)
-        self.net_time_wait_history: deque[float] = deque([6.0] * n, maxlen=n)
+        self.net_rx_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.net_tx_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.net_rtt_p50_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.net_rtt_p95_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.net_rtt_p99_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.net_sendq_p50_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.net_sendq_p99_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.net_sendq_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.net_retrans_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.net_retrans_pct_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.net_estab_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.net_close_wait_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.net_time_wait_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
 
-        self.psi_mem_some_history: deque[float] = deque([0.0] * n, maxlen=n)
-        self.psi_mem_full_history: deque[float] = deque([0.0] * n, maxlen=n)
-        self.psi_cpu_some_history: deque[float] = deque([0.0] * n, maxlen=n)
-        self.psi_irq_full_history: deque[float] = deque([0.0] * n, maxlen=n)
-        self.psi_io_some_history: deque[float] = deque([0.0] * n, maxlen=n)
-        self.psi_io_full_history: deque[float] = deque([0.0] * n, maxlen=n)
-        self.psi_max_history: deque[float] = deque([0.0] * n, maxlen=n)
+        self.psi_mem_some_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.psi_mem_full_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.psi_cpu_some_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.psi_irq_full_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.psi_io_some_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.psi_io_full_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.psi_max_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
 
-        self.events_history: deque[float] = deque([0.0] * n, maxlen=n)
-        self.events_crit_history: deque[float] = deque([0.0] * n, maxlen=n)
-        self.events_warn_history: deque[float] = deque([0.0] * n, maxlen=n)
+        self.events_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.events_crit_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.events_warn_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
 
-        self.slo_comp_a_history: deque[float] = deque([100.0] * n, maxlen=n)
-        self.slo_comp_b_history: deque[float] = deque([100.0] * n, maxlen=n)
-        self.slo_budget_a_history: deque[float] = deque([201.0] * n, maxlen=n)
-        self.slo_budget_b_history: deque[float] = deque([201.0] * n, maxlen=n)
-        self.slo_burn_fast_history: deque[float] = deque([0.0] * n, maxlen=n)
-        self.slo_burn_slow_history: deque[float] = deque([0.0] * n, maxlen=n)
+        self.slo_comp_a_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.slo_comp_b_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.slo_budget_a_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.slo_budget_b_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.slo_burn_fast_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.slo_burn_slow_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
 
         # EWMA Load & PSI state (10s, 60s, 300s)
         self.load_1m = 0.0
@@ -303,12 +299,16 @@ class HostTelemetryCollector:
             "irq.full": [0.0, 0.0, 0.0],
         }
 
-        # Minute-based SLO state tracking (% of minutes where expectations were met for the entire minute)
-        self._cur_minute_key: str = time.strftime("%Y-%m-%d %H:%M")
+        # Minute-based SLO state (% of minutes where expectations were met for the entire minute).
+        # Minutes hold 1 (good), 0 (bad) or None (unknown: no sample at all in that minute).
+        # They start empty: no minute is good until it has been measured. _clock is a seam for
+        # tests (epoch seconds).
+        self._clock = time.time
+        self._cur_minute_idx: int = int(self._clock() // 60)
         self._cur_min_a_good: bool = True
         self._cur_min_b_good: bool = True
-        self.slo_minutes_a: deque[int] = deque([1] * 60, maxlen=1440)  # 1 = Good Minute, 0 = Bad Minute
-        self.slo_minutes_b: deque[int] = deque([1] * 60, maxlen=1440)
+        self.slo_minutes_a: deque[Optional[int]] = deque(maxlen=1440)
+        self.slo_minutes_b: deque[Optional[int]] = deque(maxlen=1440)
 
         # Collector self-measurement baseline: (wall clock, process CPU seconds) of the
         # previous sample, for SLI-A2/A3 and the snapshot's `collector` block.
@@ -318,11 +318,11 @@ class HostTelemetryCollector:
         self._sli_minutes: Dict[str, deque] = {}
         self._sli_cur_good: Dict[str, bool] = {}
 
-        # Prime initial baseline and pre-seed multi-window history from live host values
+        # Prime the counter baselines (CPU, disk and network deltas need a previous reading).
+        # History before these samples is a gap (None), never an invented trajectory.
         self.sample()
         time.sleep(0.08)
-        initial = self.sample()
-        self._seed_history_from_initial(initial)
+        self.sample()
 
     def _init_platform(self) -> None:
         """Bind the Win32/NT DLLs used by the native query methods."""
@@ -335,22 +335,25 @@ class HostTelemetryCollector:
         except OSError:
             self.powrprof = None
 
-    def _update_sli_minutes(self, slis: List[Dict], new_minute: bool) -> None:
-        """Fold this sample into each SLI's current minute and set its ``compliance_pct``.
+    def _update_sli_minutes(self, slis: List[Dict], new_minute: bool, skipped: int = 0) -> None:
+        """Fold this sample into each SLI's current minute and set its compliance fields.
 
         A minute is good only if every sample in it was good (same rule as the lenses). On a
-        new minute the finished one is recorded first. History keeps the last 1440 minutes.
+        new minute the finished one is recorded first, then ``skipped`` unknown minutes (None)
+        for minutes with no sample at all. History keeps the last 1440 minutes.
         """
         for s in slis:
             sid = s["id"]
             history = self._sli_minutes.setdefault(sid, deque(maxlen=1440))
             if new_minute and sid in self._sli_cur_good:
                 history.append(1 if self._sli_cur_good[sid] else 0)
+                history.extend([None] * skipped)
                 self._sli_cur_good[sid] = bool(s["good"])
             else:
                 self._sli_cur_good[sid] = self._sli_cur_good.get(sid, True) and bool(s["good"])
             s["compliance_pct"] = minute_compliance_pct(history, self._sli_cur_good[sid])
-            s["judged_minutes"] = len(history) + 1
+            s["judged_minutes"] = sum(1 for m in history if m is not None) + 1
+            s["unknown_minutes"] = sum(1 for m in history if m is None)
 
     def _self_rss_bytes(self) -> Optional[int]:
         """This process's working set (bytes), or None if Windows will not report it."""
@@ -388,7 +391,7 @@ class HostTelemetryCollector:
         return {
             "os": "windows",
             "kernel": platform.version(),
-            "history_prefill": "synthetic wave around first sample (not measured history)",
+            "history_prefill": "none: history before the first samples is a gap (null)",
             "provenance": {
                 "psi": "synthesized: Windows has no PSI; modelled from CPU/memory/disk utilisation",
                 "psi.irq.full": "synthesized: hottest-core DPC+ISR share",
@@ -403,104 +406,29 @@ class HostTelemetryCollector:
             },
         }
 
-    def _seed_history_from_initial(self, snap: Dict) -> None:
-        """Seed history buffers with the live host's baseline so 5m/15m/30m/1h windows render full trajectories immediately."""
-        n = self.history_len
-        c = snap["cpu"]
-        m = snap["memory"]
-        d = snap["disk"]
-        net = snap["network"]
-        psi = snap["psi"]
-        max_vol = max((v["pct"] for v in d.get("volumes", [])), default=50.0)
-        estab = float(net["state_counts"].get("ESTAB", 20))
-        cw = float(net["state_counts"].get("CLOSE-WAIT", 0))
-        tw = float(net["state_counts"].get("TIME-WAIT", 5))
-
-        for i in range(n):
-            wave = (math.sin(i * 0.09) * 1.4 + math.cos(i * 0.03) * 0.8) * self._SEED_WAVE_AMPLITUDE
-            self.cpu_history[i] = round(max(1.0, min(100.0, c["total_pct"] + wave * 2.2)), 1)
-            self.cpu_p50_history[i] = round(max(1.0, min(100.0, c["core_p50_pct"] + wave * 1.8)), 1)
-            self.cpu_p99_history[i] = round(max(2.0, min(100.0, c["core_p99_pct"] + abs(wave) * 3.1)), 1)
-            self.cpu_user_history[i] = round(max(0.5, min(100.0, c["user_pct"] + wave * 1.3)), 1)
-            self.cpu_sys_history[i] = round(max(0.5, min(100.0, c["sys_pct"] + wave * 0.9)), 1)
-            self.cpu_dpc_history[i] = round(max(0.05, c["dpc_pct"] + abs(wave) * 0.25), 2)
-            self.cpu_intr_history[i] = round(max(0.05, c["intr_pct"] + abs(wave) * 0.2), 2)
-            self.dpc_intr_history[i] = round(self.cpu_dpc_history[i] + self.cpu_intr_history[i], 2)
-            self.dpc_p50_history[i] = round(max(0.05, c["dpc_p50_pct"] + abs(wave) * 0.2), 2)
-            self.dpc_p99_history[i] = round(max(0.2, c["dpc_p99_pct"] + abs(wave) * 0.75), 2)
-            base_load = max(0.2, (c["total_pct"] / 100.0) * self.ncpu * 0.45)
-            self.load_1m_history[i] = round(max(0.1, base_load + wave * 0.18), 2)
-            self.load_5m_history[i] = round(max(0.1, base_load + wave * 0.08), 2)
-            self.load_15m_history[i] = round(max(0.1, base_load + wave * 0.04), 2)
-
-            self.mem_history[i] = round(max(5.0, min(100.0, m["used_pct"] + wave * 0.3)), 1)
-            self.commit_pct_history[i] = round(max(5.0, min(100.0, m["commit_pct"] + wave * 0.25)), 1)
-            self.mem_avail_gb_history[i] = round(max(0.2, m["avail_gb"] - wave * 0.05), 2)
-            self.mem_cache_gb_history[i] = round(max(0.2, m["cache_gb"] + wave * 0.04), 2)
-            self.mem_nonpaged_mb_history[i] = round(max(50.0, m["nonpaged_mb"] + wave * 1.5), 1)
-            self.mem_paged_mb_history[i] = round(max(50.0, m["paged_mb"] + wave * 2.0), 1)
-            self.handles_pct_history[i] = round(max(1.0, m["handles_pct"] + wave * 0.15), 1)
-
-            self.disk_r_history[i] = round(max(0.0, d["read_mb_s"] + abs(wave) * 0.6), 2)
-            self.disk_w_history[i] = round(max(0.0, d["write_mb_s"] + abs(wave) * 0.5), 2)
-            self.disk_r_await_history[i] = round(max(0.5, d["read_await_ms"] + abs(wave) * 0.35), 2)
-            self.disk_r_p50_history[i] = round(max(0.4, d["read_p50_ms"] + abs(wave) * 0.25), 2)
-            self.disk_r_p99_history[i] = round(max(1.2, d["read_p99_ms"] + abs(wave) * 1.1), 2)
-            self.disk_w_await_history[i] = round(max(0.8, d["write_await_ms"] + abs(wave) * 0.45), 2)
-            self.disk_w_p50_history[i] = round(max(0.6, d["write_p50_ms"] + abs(wave) * 0.3), 2)
-            self.disk_w_p99_history[i] = round(max(1.8, d["write_p99_ms"] + abs(wave) * 1.4), 2)
-            self.disk_active_pct_history[i] = round(max(0.5, min(100.0, d["active_pct"] + abs(wave) * 1.8)), 1)
-            self.filesys_max_pct_history[i] = round(max_vol, 1)
-
-            self.net_rx_history[i] = round(max(0.5, net["rx_kb_s"] + abs(wave) * 12.0), 1)
-            self.net_tx_history[i] = round(max(0.5, net["tx_kb_s"] + abs(wave) * 8.0), 1)
-            self.net_rtt_p50_history[i] = round(max(0.4, net["rtt_p50_ms"] + wave * 0.8), 1)
-            self.net_rtt_p95_history[i] = round(max(0.8, net["rtt_p95_ms"] + abs(wave) * 1.8), 1)
-            self.net_rtt_p99_history[i] = round(max(1.0, net["rtt_p99_ms"] + abs(wave) * 2.4), 1)
-            self.net_sendq_p50_history[i] = round(max(0.0, net["sendq_p50_kb"] + abs(wave) * 0.2), 1)
-            self.net_sendq_p99_history[i] = round(max(0.2, net["sendq_p99_kb"] + abs(wave) * 0.9), 1)
-            self.net_sendq_history[i] = round(max(0.0, net["sendq_max_kb"] + abs(wave) * 0.6), 1)
-            self.net_retrans_history[i] = float(net["retrans_delta"])
-            self.net_retrans_pct_history[i] = round(max(0.0, net["retrans_pct"] + abs(wave) * 0.03), 2)
-            self.net_estab_history[i] = round(max(1.0, estab + round(wave)), 0)
-            self.net_close_wait_history[i] = round(max(0.0, cw), 0)
-            self.net_time_wait_history[i] = round(max(0.0, tw + round(abs(wave))), 0)
-
-            self.psi_mem_some_history[i] = round(max(0.0, psi["memory.some"][0] + abs(wave) * 0.3), 2)
-            self.psi_mem_full_history[i] = round(max(0.0, psi["memory.full"][0] + abs(wave) * 0.1), 2)
-            self.psi_cpu_some_history[i] = round(max(0.0, psi["cpu.some"][0] + abs(wave) * 0.8), 2)
-            self.psi_irq_full_history[i] = round(max(0.0, psi["irq.full"][0] + abs(wave) * 0.25), 2)
-            self.psi_io_some_history[i] = round(max(0.0, psi["io.some"][0] + abs(wave) * 0.6), 2)
-            self.psi_io_full_history[i] = round(max(0.0, psi["io.full"][0] + abs(wave) * 0.3), 2)
-            self.psi_max_history[i] = round(
-                max(
-                    self.psi_mem_some_history[i],
-                    self.psi_cpu_some_history[i],
-                    self.psi_io_some_history[i],
-                    self.psi_irq_full_history[i],
-                ),
-                2,
-            )
-
     @staticmethod
-    def _slice_window(seq: deque[float], window_sec: int, max_points: int = 120, rollup: str = "max") -> List[float]:
-        """
-        Per-tier rollup downsampling (Guide p. 22 & Adversarial Review Finding 3.2):
-        - rollup='max': preserves peak stalls, tail latencies, queue depths, and headroom spikes
-        - rollup='sum': sums event/alert counts over the bucket
-        - rollup='mean': averages elastic utilization/throughput normalisers in Band 8 Context
+    def _slice_window(
+        seq: "deque[Optional[float]]", window_sec: int, max_points: int = 120, rollup: str = "max"
+    ) -> List[Optional[float]]:
+        """Downsample the last ``window_sec`` points to at most ``max_points`` buckets.
+
+        Rollups (Guide p. 22 & Adversarial Review Finding 3.2): ``max`` preserves peak stalls,
+        tail latencies and queue depths; ``min`` keeps low-is-bad troughs; ``sum`` adds event
+        counts; ``mean`` averages elastic utilisation. ``None`` is a gap (no sample yet, or none
+        in that bucket): a rollup uses only measured points, and a bucket with none stays
+        ``None``, so the UIs draw a gap rather than an invented value.
         """
         arr = list(seq)[-max(10, window_sec):]
         if len(arr) <= max_points:
             return arr
         step = len(arr) / float(max_points)
-        out: List[float] = []
+        out: List[Optional[float]] = []
         for i in range(max_points):
             s_idx = int(i * step)
             e_idx = max(s_idx + 1, min(len(arr), int((i + 1) * step)))
-            bucket = arr[s_idx:e_idx]
+            bucket = [v for v in arr[s_idx:e_idx] if v is not None]
             if not bucket:
-                out.append(arr[-1])
+                out.append(None)
             elif rollup == "sum":
                 out.append(round(float(sum(bucket)), 2))
             elif rollup == "mean":
@@ -1133,12 +1061,17 @@ class HostTelemetryCollector:
         sample_a_good = all(s["good"] for s in slis if s["lens"] == "Availability")
         sample_b_good = all(s["good"] for s in slis if s["lens"] == "Intent")
 
-        min_key = time.strftime("%Y-%m-%d %H:%M")
-        self._update_sli_minutes(slis, new_minute=min_key != self._cur_minute_key)
-        if min_key != self._cur_minute_key:
+        min_idx = int(self._clock() // 60)
+        new_minute = min_idx != self._cur_minute_idx
+        # Whole minutes that passed with no sample at all are unknown, not good.
+        skipped = min(1440, max(0, min_idx - self._cur_minute_idx - 1)) if new_minute else 0
+        self._update_sli_minutes(slis, new_minute=new_minute, skipped=skipped)
+        if new_minute:
             self.slo_minutes_a.append(1 if self._cur_min_a_good else 0)
             self.slo_minutes_b.append(1 if self._cur_min_b_good else 0)
-            self._cur_minute_key = min_key
+            self.slo_minutes_a.extend([None] * skipped)
+            self.slo_minutes_b.extend([None] * skipped)
+            self._cur_minute_idx = min_idx
             self._cur_min_a_good = sample_a_good
             self._cur_min_b_good = sample_b_good
         else:
@@ -1149,8 +1082,11 @@ class HostTelemetryCollector:
         judged_b = list(self.slo_minutes_b) + [1 if self._cur_min_b_good else 0]
         bad_a = sum(1 for x in judged_a if x == 0)
         bad_b = sum(1 for x in judged_b if x == 0)
-        comp_a = round(100.0 * (len(judged_a) - bad_a) / max(1, len(judged_a)), 2)
-        comp_b = round(100.0 * (len(judged_b) - bad_b) / max(1, len(judged_b)), 2)
+        # Unknown minutes (None) are excluded from compliance and reported on their own.
+        comp_a = minute_compliance_pct(self.slo_minutes_a, self._cur_min_a_good)
+        comp_b = minute_compliance_pct(self.slo_minutes_b, self._cur_min_b_good)
+        unknown_a = round(100.0 * judged_a.count(None) / len(judged_a), 2)
+        unknown_b = round(100.0 * judged_b.count(None) / len(judged_b), 2)
         budget_a_left = max(0, 201 - bad_a)
         budget_b_left = max(0, 201 - bad_b)
 
@@ -1158,11 +1094,16 @@ class HostTelemetryCollector:
         self.slo_comp_b_history.append(comp_b)
         self.slo_budget_a_history.append(float(budget_a_left))
         self.slo_budget_b_history.append(float(budget_b_left))
-        self.slo_burn_fast_history.append(16.0 if not self._cur_min_a_good else 0.2)
-        self.slo_burn_slow_history.append(round(min(12.0, bad_a * 1.6), 1))
+        # Burn rates (Lens A): bad fraction of the judged minutes in the last 1h / 6h, divided by
+        # the error-budget fraction (0.5% at 99.5%). None until a minute in the window is judged.
+        self.slo_burn_fast_history.append(burn_rate(judged_a[-60:], objective_pct=99.5))
+        self.slo_burn_slow_history.append(burn_rate(judged_a[-360:], objective_pct=99.5))
 
         result["slo"] = {
-            "window_desc": "Rolling 28d (40,320m) | Live Minute-by-Minute Evaluation",
+            "window_desc": (
+                "In-process: the last <= 24h of judged minutes (Prometheus rules hold the 28d window) "
+                "| Live Minute-by-Minute Evaluation"
+            ),
             "burn_fast_history": sw(self.slo_burn_fast_history, w_sec),
             "burn_slow_history": sw(self.slo_burn_slow_history, w_sec),
             "lens_a": {
@@ -1174,7 +1115,7 @@ class HostTelemetryCollector:
                 "budget_total_min": 201,
                 "budget_left_min": budget_a_left,
                 "bad_minutes": bad_a,
-                "unknown_pct": 0.0,
+                "unknown_pct": unknown_a,
                 "cur_minute_good": self._cur_min_a_good,
                 "minute_bars": judged_a[-30:],
                 "compliance_history": sw(self.slo_comp_a_history, w_sec, rollup="min"),
@@ -1189,7 +1130,7 @@ class HostTelemetryCollector:
                 "budget_total_min": 201,
                 "budget_left_min": budget_b_left,
                 "bad_minutes": bad_b,
-                "unknown_pct": 0.0,
+                "unknown_pct": unknown_b,
                 "cur_minute_good": self._cur_min_b_good,
                 "minute_bars": judged_b[-30:],
                 "compliance_history": sw(self.slo_comp_b_history, w_sec, rollup="min"),
@@ -1200,11 +1141,28 @@ class HostTelemetryCollector:
         return result
 
 
-def minute_compliance_pct(recorded: "deque[int] | List[int]", current_good: bool) -> float:
-    """% of judged minutes that were good: the recorded minutes (1/0) plus the current one."""
-    judged = len(recorded) + 1
-    good = sum(recorded) + (1 if current_good else 0)
-    return round(100.0 * good / judged, 2)
+def minute_compliance_pct(recorded: "deque[Optional[int]] | List[Optional[int]]", current_good: bool) -> float:
+    """% of judged minutes that were good: the recorded minutes plus the current one.
+
+    Recorded minutes are 1 (good), 0 (bad) or None (unknown: no sample); unknown minutes are
+    excluded rather than counted as good.
+    """
+    judged = [m for m in recorded if m is not None] + [1 if current_good else 0]
+    return round(100.0 * sum(judged) / len(judged), 2)
+
+
+def burn_rate(minutes: "List[Optional[int]]", objective_pct: float) -> Optional[float]:
+    """Error-budget burn rate over ``minutes`` (1 good, 0 bad, None unknown).
+
+    The bad fraction of the judged minutes divided by the error-budget fraction
+    (``1 - objective``): 1.0 spends the budget exactly at the sustainable pace. None when the
+    window has no judged minute.
+    """
+    judged = [m for m in minutes if m is not None]
+    if not judged:
+        return None
+    bad_fraction = judged.count(0) / len(judged)
+    return round(bad_fraction / ((100.0 - objective_pct) / 100.0), 3)
 
 
 def create_collector(history_len: int = 3600) -> HostTelemetryCollector:

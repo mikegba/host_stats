@@ -481,16 +481,40 @@
       }
     }
 
+    // History arrays use null for a gap (no sample yet, or none in that bucket). A gap must
+    // never be drawn as a zero: these helpers give the measured values and measured runs.
+    function isMeasured(v) { return typeof v === "number" && !Number.isNaN(v); }
+    function numericValues(arr) { return (arr || []).filter(isMeasured); }
+    function lastNumeric(arr) {
+      for (let i = (arr || []).length - 1; i >= 0; i--) if (isMeasured(arr[i])) return arr[i];
+      return null;
+    }
+    function seriesSegments(arr) {
+      const segs = [];
+      let cur = [];
+      (arr || []).forEach((v, i) => {
+        if (isMeasured(v)) cur.push([i, v]);
+        else if (cur.length) { segs.push(cur); cur = []; }
+      });
+      if (cur.length) segs.push(cur);
+      return segs;
+    }
+
     function buildMiniSparklineSVG(series, color = "#38bdf8", width = 88, height = 20) {
-      const arr = (series && series.length) ? series.slice(-30) : [0, 0];
-      const minV = Math.min(...arr, 0);
-      const maxV = Math.max(...arr, 1);
-      const pts = arr.map((v, i) => {
-        const x = 2 + (i / Math.max(1, arr.length - 1)) * (width - 4);
-        const y = height - 2 - ((v - minV) / Math.max(1e-6, maxV - minV)) * (height - 4);
-        return `${x.toFixed(1)},${y.toFixed(1)}`;
-      }).join(" ");
-      return `<svg viewBox="0 0 ${width} ${height}" class="w-20 h-5 inline-block align-middle rounded bg-slate-950/80 border border-slate-800/80"><polyline fill="none" stroke="${color}" stroke-width="1.6" points="${pts}" /></svg>`;
+      const arr = (series && series.length) ? series.slice(-30) : [];
+      const nums = numericValues(arr);
+      const minV = Math.min(...nums, 0);
+      const maxV = Math.max(...nums, 1);
+      // One polyline per measured run: gaps (null) stay gaps.
+      const lines = seriesSegments(arr).map(seg => {
+        const pts = seg.map(([i, v]) => {
+          const x = 2 + (i / Math.max(1, arr.length - 1)) * (width - 4);
+          const y = height - 2 - ((v - minV) / Math.max(1e-6, maxV - minV)) * (height - 4);
+          return `${x.toFixed(1)},${y.toFixed(1)}`;
+        }).join(" ");
+        return `<polyline fill="none" stroke="${color}" stroke-width="1.6" points="${pts}" />`;
+      }).join("");
+      return `<svg viewBox="0 0 ${width} ${height}" class="w-20 h-5 inline-block align-middle rounded bg-slate-950/80 border border-slate-800/80">${lines}</svg>`;
     }
 
     const WINDOW_LABELS = {
@@ -750,8 +774,9 @@
 
       let peakVal = yMin;
       seriesList.forEach(s => {
-        if (s.data && s.data.length) {
-          const m = Math.max(...s.data);
+        const nums = numericValues(s.data);
+        if (nums.length) {
+          const m = Math.max(...nums);
           if (m > peakVal) peakVal = m;
         }
       });
@@ -810,16 +835,23 @@
       seriesList.forEach(s => {
         const arr = s.data || [];
         if (!arr.length) return;
-        const pts = arr.map((v, idx) => {
-          const px = padL + (idx / Math.max(1, arr.length - 1)) * plotW;
-          const py = yToPx(v);
-          return `${px.toFixed(1)},${py.toFixed(1)}`;
+        const xOf = idx => padL + (idx / Math.max(1, arr.length - 1)) * plotW;
+        // One line (and fill) per measured run; a lone point gets a dot so it stays visible.
+        seriesSegments(arr).forEach(seg => {
+          const pts = seg.map(([idx, v]) => `${xOf(idx).toFixed(1)},${yToPx(v).toFixed(1)}`);
+          if (seg.length === 1) {
+            const [px, py] = pts[0].split(",");
+            svg += `<circle cx="${px}" cy="${py}" r="1.6" fill="${s.color}" />`;
+            return;
+          }
+          if (s.fillOpacity) {
+            const x0 = xOf(seg[0][0]).toFixed(1);
+            const x1 = xOf(seg[seg.length - 1][0]).toFixed(1);
+            const areaPts = `${x0},${padT + plotH} ` + pts.join(" ") + ` ${x1},${padT + plotH}`;
+            svg += `<polygon points="${areaPts}" fill="${s.color}" fill-opacity="${s.fillOpacity}" />`;
+          }
+          svg += `<polyline fill="none" stroke="${s.color}" stroke-width="1.8" points="${pts.join(" ")}" />`;
         });
-        if (s.fillOpacity) {
-          const areaPts = `${padL},${padT + plotH} ` + pts.join(" ") + ` ${padL + plotW},${padT + plotH}`;
-          svg += `<polygon points="${areaPts}" fill="${s.color}" fill-opacity="${s.fillOpacity}" />`;
-        }
-        svg += `<polyline fill="none" stroke="${s.color}" stroke-width="1.8" points="${pts.join(" ")}" />`;
       });
 
       // Event Onset vertical annotation marker if an alert transitioned 0 -> >=1 in window (Finding 2.5)
@@ -854,9 +886,9 @@
         ? `<div class="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-slate-300 pt-1">
             <div class="flex flex-wrap items-center gap-3">
               ${seriesList.filter(s => s.name).map(s => {
-                const lastVal = (s.data && s.data.length) ? s.data[s.data.length - 1] : 0;
+                const lastVal = lastNumeric(s.data);
                 const fmtVal = typeof lastVal === "number" ? (lastVal % 1 === 0 ? lastVal : lastVal.toFixed(1)) : lastVal;
-                return `<span class="flex items-center gap-1"><span class="w-2.5 h-1.5 rounded-xs inline-block" style="background:${s.color}"></span><span>${s.name}: <strong>${fmtVal}${unit}</strong></span></span>`;
+                return `<span class="flex items-center gap-1"><span class="w-2.5 h-1.5 rounded-xs inline-block" style="background:${s.color}"></span><span>${s.name}: <strong>${lastVal === null ? "—" : `${fmtVal}${unit}`}</strong></span></span>`;
               }).join("")}
             </div>
           </div>`

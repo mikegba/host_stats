@@ -461,10 +461,6 @@ class LinuxHostTelemetryCollector(HostTelemetryCollector):
     from :class:`HostTelemetryCollector` and overrides only the raw kernel queries.
     """
 
-    #: Seed the pre-history flat at the first real sample instead of with a synthetic
-    #: wave; see the Deferred Work Register in docs/LINUX_PORT.md.
-    _SEED_WAVE_AMPLITUDE = 0.0
-
     #: Number of 1-second await samples the temporal disk-latency percentiles span.
     _AWAIT_WINDOW = 60
 
@@ -519,7 +515,7 @@ class LinuxHostTelemetryCollector(HostTelemetryCollector):
             "elevated": os.geteuid() == 0,
             "overcommit_mode": self._overcommit_mode(),
             "clocksource": _read_optional("/sys/devices/system/clocksource/clocksource0/current_clocksource"),
-            "history_prefill": "flat baseline from first sample (not measured history)",
+            "history_prefill": "none: history before the first samples is a gap (null)",
             "provenance": {
                 "cpu.dpc_pct": "equivalent: softirq share (/proc/stat), Linux analogue of DPC time",
                 "cpu.intr_pct": "equivalent: hardirq share (/proc/stat)",

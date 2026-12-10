@@ -429,6 +429,25 @@
     }
 
     // Multi-Series Time-Series SVG Chart Builder for App 1 (Fixed Y-Axes + Overflow Marker + Legend Below Plot)
+    // History arrays use null for a gap (no sample yet, or none in that bucket). A gap must
+    // never be drawn as a zero: these helpers give the measured values and measured runs.
+    function isMeasured(v) { return typeof v === "number" && !Number.isNaN(v); }
+    function numericValues(arr) { return (arr || []).filter(isMeasured); }
+    function lastNumeric(arr) {
+      for (let i = (arr || []).length - 1; i >= 0; i--) if (isMeasured(arr[i])) return arr[i];
+      return null;
+    }
+    function seriesSegments(arr) {
+      const segs = [];
+      let cur = [];
+      (arr || []).forEach((v, i) => {
+        if (isMeasured(v)) cur.push([i, v]);
+        else if (cur.length) { segs.push(cur); cur = []; }
+      });
+      if (cur.length) segs.push(cur);
+      return segs;
+    }
+
     function svgMultiTimeSeries({
       seriesList,
       yMin = 0,
@@ -450,8 +469,9 @@
 
       let peakVal = yMin;
       seriesList.forEach(s => {
-        if (s.data && s.data.length) {
-          const m = Math.max(...s.data);
+        const nums = numericValues(s.data);
+        if (nums.length) {
+          const m = Math.max(...nums);
           if (m > peakVal) peakVal = m;
         }
       });
@@ -493,16 +513,23 @@
       seriesList.forEach(s => {
         const arr = s.data || [];
         if (!arr.length) return;
-        const pts = arr.map((v, idx) => {
-          const px = padL + (idx / Math.max(1, arr.length - 1)) * plotW;
-          const py = yToPx(v);
-          return `${px.toFixed(1)},${py.toFixed(1)}`;
+        const xOf = idx => padL + (idx / Math.max(1, arr.length - 1)) * plotW;
+        // One line (and fill) per measured run; a lone point gets a dot so it stays visible.
+        seriesSegments(arr).forEach(seg => {
+          const pts = seg.map(([idx, v]) => `${xOf(idx).toFixed(1)},${yToPx(v).toFixed(1)}`);
+          if (seg.length === 1) {
+            const [px, py] = pts[0].split(",");
+            svg += `<circle cx="${px}" cy="${py}" r="1.6" fill="${s.color}" />`;
+            return;
+          }
+          if (s.fillOpacity) {
+            const x0 = xOf(seg[0][0]).toFixed(1);
+            const x1 = xOf(seg[seg.length - 1][0]).toFixed(1);
+            const areaPts = `${x0},${padT + plotH} ` + pts.join(" ") + ` ${x1},${padT + plotH}`;
+            svg += `<polygon points="${areaPts}" fill="${s.color}" fill-opacity="${s.fillOpacity}" />`;
+          }
+          svg += `<polyline fill="none" stroke="${s.color}" stroke-width="1.9" points="${pts.join(" ")}" />`;
         });
-        if (s.fillOpacity) {
-          const areaPts = `${padL},${padT + plotH} ` + pts.join(" ") + ` ${padL + plotW},${padT + plotH}`;
-          svg += `<polygon points="${areaPts}" fill="${s.color}" fill-opacity="${s.fillOpacity}" />`;
-        }
-        svg += `<polyline fill="none" stroke="${s.color}" stroke-width="1.9" points="${pts.join(" ")}" />`;
       });
 
       if (hasOverflow) {
@@ -518,9 +545,9 @@
       const legendHtml = seriesList.some(s => s.name)
         ? `<div class="flex flex-wrap items-center gap-3 text-[11px] font-mono text-slate-300 pt-1">
             ${seriesList.filter(s => s.name).map(s => {
-              const lastVal = (s.data && s.data.length) ? s.data[s.data.length - 1] : 0;
+              const lastVal = lastNumeric(s.data);
               const fmtVal = typeof lastVal === "number" ? (lastVal % 1 === 0 ? lastVal : lastVal.toFixed(1)) : lastVal;
-              return `<span class="flex items-center gap-1"><span class="w-2.5 h-1.5 rounded-xs inline-block" style="background:${s.color}"></span><span>${s.name}: <strong>${fmtVal}${unit}</strong></span></span>`;
+              return `<span class="flex items-center gap-1"><span class="w-2.5 h-1.5 rounded-xs inline-block" style="background:${s.color}"></span><span>${s.name}: <strong>${lastVal === null ? "—" : `${fmtVal}${unit}`}</strong></span></span>`;
             }).join("")}
           </div>`
         : "";
