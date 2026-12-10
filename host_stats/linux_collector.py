@@ -241,6 +241,18 @@ _INTERPRETERS = re.compile(r"^(python[0-9.]*|pypy[0-9.]*|node|perl|ruby|java|bas
 _NAME_MAX = 40
 
 
+def socket_owner_hidden(pid: int, sock_uid: int, inode: int, euid: int) -> bool:
+    """Whether the OS hid a socket's owning process from this collector.
+
+    A socket's owner is found by matching its inode in ``/proc/<pid>/fd``. An unprivileged
+    collector cannot read another user's ``fd`` directory, so an unmatched socket owned by
+    another uid is hidden, not unattributed. Root (``euid`` 0) reads every ``fd``, our own
+    sockets are always readable, and an inode of 0 (an orphan, whose process has gone) has no
+    owner to find: in those cases an unmatched socket is genuinely unattributed.
+    """
+    return pid < 0 and inode != 0 and euid != 0 and sock_uid != euid
+
+
 def process_display_name(cmdline: bytes, comm: str) -> str:
     """Readable process name from /proc/<pid>/cmdline (NUL-separated), falling back to comm.
 
@@ -501,9 +513,13 @@ class LinuxHostTelemetryCollector(HostTelemetryCollector):
         psi_src = "measured: /proc/pressure/*" if self._has_kernel_psi else (
             "synthesized: kernel PSI unavailable (CONFIG_PSI=n or psi=0), Windows-style model used"
         )
-        irq_src = "measured: /proc/pressure/irq full" if self._has_irq_psi else (
-            "proxy: irq+softirq share of CPU time (/proc/pressure/irq absent on this kernel)"
-        )
+        if not self._has_kernel_psi:
+            # Without kernel PSI every PSI value, irq.full included, comes from the model.
+            irq_src = "synthesized: kernel PSI unavailable; hottest-core softirq+hardirq share (model)"
+        elif self._has_irq_psi:
+            irq_src = "measured: /proc/pressure/irq full"
+        else:
+            irq_src = "proxy: irq+softirq share of CPU time (/proc/pressure/irq absent on this kernel)"
         sock_src = (
             "measured: sock_diag tcp_info"
             if self._sock_diag_error is None
@@ -898,6 +914,7 @@ class LinuxHostTelemetryCollector(HostTelemetryCollector):
         shown = sorted(live, key=lambda s: (s.send_queue_bytes, s.rtt_ms or 0.0), reverse=True)[:8]
         owners = map_socket_inodes_to_pids({s.inode for s in shown if s.inode})
         sockets_list = []
+        euid = os.geteuid()
         for s in shown:
             pid = owners.get(s.inode, -1)
             if pid >= 0:
@@ -908,6 +925,7 @@ class LinuxHostTelemetryCollector(HostTelemetryCollector):
                 {
                     "pid": pid,
                     "process": proc,
+                    "owner_hidden": socket_owner_hidden(pid, s.uid, s.inode, euid),
                     "local": s.local,
                     "remote": s.remote,
                     "state": s.state,

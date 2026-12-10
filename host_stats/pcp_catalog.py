@@ -759,15 +759,16 @@ def evaluate_sli_sample(snapshot: Dict) -> List[Dict]:
     domains_total = len(measured_domains)
 
     # Check culprit attribution fidelity (SLI-B2)
-    # pid -1 is a socket whose owner the OS hid from an unprivileged collector (another user's
-    # socket on Linux): not measured, so it is counted and left out of the judgement. If every
-    # socket is hidden, attribution is not judged at all.
+    # A socket whose owner the OS hid from this collector (``owner_hidden``: another user's
+    # socket seen by an unprivileged Linux collector) is not measured: counted, not judged.
+    # Every other socket is attributed only with a real PID (> 0; Windows reports 0, "Idle",
+    # for a socket with no owning process) and a process name. All hidden -> not judged.
     all_sockets = net.get("sockets", [])
-    visible_sockets = [s for s in all_sockets if s.get("pid", 0) != -1]
+    visible_sockets = [s for s in all_sockets if not s.get("owner_hidden", False)]
     hidden_sockets = len(all_sockets) - len(visible_sockets)
     sockets_attributed: Verdict = (
         None if all_sockets and not visible_sockets
-        else all(s.get("pid", 0) >= 0 and bool(s.get("process")) for s in visible_sockets)
+        else all(s.get("pid", 0) > 0 and bool(s.get("process")) for s in visible_sockets)
     )
     procs_attributed = (
         len(procs.get("top_cpu", [])) > 0
@@ -892,10 +893,10 @@ def evaluate_sli_sample(snapshot: Dict) -> List[Dict]:
         # Lens B — Functional / Intent / Value SLIs ("Intent Lens")
         {
             "id": "SLI-B1",
-            "name": "Complete 6-Domain Signal Coverage",
+            "name": "Complete Signal Coverage (every measured domain)",
             "lens": "Intent",
             "objective_pct": 99.9,
-            "metric": "count(active_domains) == 6 (Zero Blind Spots)",
+            "metric": "count(active_domains) == count(measured_domains) (6, or 5 where PSI is synthesized)",
             "good": domains_active == domains_total,
             "detail": (
                 f"{domains_active}/{domains_total} measured domains active (CPU, Mem, "

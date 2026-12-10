@@ -142,7 +142,7 @@
         <div class="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 mt-2 border-t border-slate-800 text-[11px] text-slate-300 leading-relaxed">
           <div><strong class="text-sky-300 font-mono">1. Unified Severity Scale:</strong> <span class="text-rose-400 font-bold">CRITICAL</span> (active stall/breach), <span class="text-amber-400 font-bold">WARNING</span> (degraded/approaching limit), <span class="text-sky-400 font-bold">WATCH</span> (minor queue), <span class="text-emerald-400 font-bold">OK</span> (nominal), <span class="text-slate-400 font-bold">UNKNOWN</span> (&gt;30s stale).</div>
           <div><strong class="text-emerald-300 font-mono">2. Percentiles (P50 + P99) &amp; Mode Split:</strong> P50 (Median) and P99 (Tail) plotted together across Disk Read, Disk Write, TCP RTT, Send-Q, and CPU/<span data-linux-text="softirq">DPC</span> cores. Separate graphs for Reads vs Writes.</div>
-          <div><strong class="text-purple-300 font-mono">3. Good-Minute SLOs &amp; Fixed Axes:</strong> 99.50% of the minutes held in memory (last 24h = 1,440m, so a 7.2m budget); unknown minutes are excluded, not counted good. Fixed impact y-axes with <code class="text-rose-300">▲ OVERFLOW</code> markers and <code class="text-sky-300">▼ONSET</code> vertical annotations.</div>
+          <div><strong class="text-purple-300 font-mono">3. Good-Minute SLOs &amp; Fixed Axes:</strong> Objective 99.50%: the budget is 0.5% of the 24h (1,440m) in-memory window = 7.2m, however many minutes are held so far; unknown minutes are excluded, not counted good. Fixed impact y-axes with <code class="text-rose-300">▲ OVERFLOW</code> markers and <code class="text-sky-300">▼ONSET</code> vertical annotations.</div>
         </div>
       </details>
     </header>
@@ -195,7 +195,7 @@
                   <th class="py-1 px-2">PCP METRIC</th>
                   <th class="py-1 px-2">LIVE EVIDENCE</th>
                   <th class="py-1 px-2 text-right">GOOD %</th>
-                  <th class="py-1 pl-2 text-right">MINUTE</th>
+                  <th class="py-1 pl-2 text-right">THIS SAMPLE</th>
                 </tr>
               </thead>
               <tbody id="sli-table-body" class="divide-y divide-slate-800/60"></tbody>
@@ -1137,7 +1137,7 @@
           const level = (a2 === "bad" || b1 === "bad") ? "CRITICAL"
             : (a2 === "unknown" || b1 === "unknown" || unknownShare > 5) ? "WATCH" : "OK";
           return { title: "COVERAGE & FRESHNESS", rule: "SLI-A2 / SLI-B1", v: getVerdict(level),
-                   sub: `A2 ${a2} • B1 ${b1} • ${unknownShare.toFixed(1)}% Unk`, spark: d.events_history, col: "#34d399", band: "band-0" };
+                   sub: `A2 ${a2 === "unknown" ? "not judged" : a2} • B1 ${b1 === "unknown" ? "not judged" : b1} • ${unknownShare.toFixed(1)}% Unk`, spark: d.events_history, col: "#34d399", band: "band-0" };
         })()
       ];
       document.getElementById("verdict-tiles").innerHTML = tiles.map(t => `

@@ -62,8 +62,9 @@ class CollectorSelfMeasurementSliTest(unittest.TestCase):
 
     def test_missing_measurements_are_not_assumed_good(self) -> None:
         snap = _snapshot(None)
-        self.assertFalse(_sli(snap, "SLI-A2")["good"])
-        self.assertFalse(_sli(snap, "SLI-A3")["good"])
+        # Not judged (None), not bad (False): an unmeasured input never decides a verdict.
+        self.assertIsNone(_sli(snap, "SLI-A2")["good"])
+        self.assertIsNone(_sli(snap, "SLI-A3")["good"])
         self.assertIn("not measured", _sli(snap, "SLI-A3")["detail"])
 
     def test_a1_detail_does_not_claim_more_than_it_checks(self) -> None:

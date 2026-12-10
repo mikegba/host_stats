@@ -70,7 +70,7 @@ class CollectorHistoryTest(unittest.TestCase):
     def test_slo_starts_with_no_invented_good_minutes(self) -> None:
         lens = self.snap["slo"]["lens_a"]
         self.assertLessEqual(len(lens["minute_bars"]), 2)
-        # The budget is over the minutes held in memory (99.5% of 1440 min), never a 28d figure.
+        # The budget is 0.5% (1 - 99.5%) of the 1440-minute window's capacity, never a 28d figure.
         self.assertAlmostEqual(lens["budget_total_min"], 7.2, places=3)
         self.assertAlmostEqual(lens["budget_left_min"], max(0.0, 7.2 - lens["bad_minutes"]), places=3)
 

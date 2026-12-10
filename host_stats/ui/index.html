@@ -274,6 +274,10 @@
             c.slo.lens_a.bad_minutes = 4;
             c.slo.lens_a.budget_left_min = Math.max(0, c.slo.lens_a.budget_total_min - 4);
             c.slo.lens_a.compliance_history = c.slo.lens_a.compliance_history.map((v, i) => i >= tailStart ? 98.36 : v);
+            // Same scenario values as App 2's: the budget and burn charts follow the scenario.
+            c.slo.lens_a.budget_history = c.slo.lens_a.budget_history.map((v, i) => i >= tailStart ? c.slo.lens_a.budget_left_min : v);
+            c.slo.burn_fast_history = c.slo.burn_fast_history.map((v, i) => i >= tailStart ? 18.2 : v);
+            c.slo.burn_slow_history = c.slo.burn_slow_history.map((v, i) => i >= tailStart ? 6.8 : v);
             c.slo.slis.forEach(s => { if (s.id === "SLI-A6") { s.good = false; s.detail = "I/O PSI 46.2% (>40% threshold breached)"; } });
           }
           return c;
@@ -306,6 +310,9 @@
             c.slo.lens_a.bad_minutes = 6;
             c.slo.lens_a.budget_left_min = Math.max(0, c.slo.lens_a.budget_total_min - 6);
             c.slo.lens_a.compliance_history = c.slo.lens_a.compliance_history.map((v, i) => i >= tailStart ? 96.72 : v);
+            // Same scenario values as App 2's: the budget and burn charts follow the scenario.
+            c.slo.lens_a.budget_history = c.slo.lens_a.budget_history.map((v, i) => i >= tailStart ? c.slo.lens_a.budget_left_min : v);
+            c.slo.burn_fast_history = c.slo.burn_fast_history.map((v, i) => i >= tailStart ? 19.4 : v);
             c.slo.slis.forEach(s => { if (s.id === "SLI-A5") { s.good = false; s.detail = osText("Commit 95.2% (>=92%), Mem Full PSI 24.6% (>10%)", "Backing 95.2% (>=92%), Mem Full PSI 24.6% (>10%)"); } });
           }
           return c;
@@ -338,6 +345,9 @@
             c.slo.lens_a.bad_minutes = 3;
             c.slo.lens_a.budget_left_min = Math.max(0, c.slo.lens_a.budget_total_min - 3);
             c.slo.lens_a.compliance_history = c.slo.lens_a.compliance_history.map((v, i) => i >= tailStart ? 98.36 : v);
+            // Same scenario values as App 2's: the budget and burn charts follow the scenario.
+            c.slo.lens_a.budget_history = c.slo.lens_a.budget_history.map((v, i) => i >= tailStart ? c.slo.lens_a.budget_left_min : v);
+            c.slo.burn_fast_history = c.slo.burn_fast_history.map((v, i) => i >= tailStart ? 16.5 : v);
             c.slo.slis.forEach(s => { if (s.id === "SLI-A4") { s.good = false; s.detail = "CPU PSI 42.0% (>25%), IRQ Full PSI 26.2% (>15%)"; } });
           }
           return c;
@@ -703,7 +713,7 @@
                 </span>
               </div>
               <div class="flex flex-wrap items-baseline justify-between gap-2 font-mono text-xs">
-                <span>Compliance: <strong class="text-sm ${met ? 'text-emerald-400' : 'text-rose-400'}">${fmtMeasured(lens.compliance_pct, 2, "%")}</strong> (≥${lens.objective_pct.toFixed(2)}%, last ${windowHours(d.slo)}h)</span>
+                <span>Compliance: <strong class="text-sm ${!isMeasured(lens.compliance_pct) ? 'text-slate-400' : (met ? 'text-emerald-400' : 'text-rose-400')}">${fmtMeasured(lens.compliance_pct, 2, "%")}</strong> (≥${lens.objective_pct.toFixed(2)}%, last ${windowHours(d.slo)}h)</span>
                 <span>Budget: <strong class="text-emerald-300">${lens.budget_left_min.toFixed(1)}m</strong>/${lens.budget_total_min}m • Unknown ${fmtMeasured(lens.unknown_pct, 1, "%")}</span>
               </div>
               ${svgMultiTimeSeries({

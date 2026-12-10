@@ -68,26 +68,63 @@ class UnmeasuredInputsTest(unittest.TestCase):
         self.assertIs(_good(snap)["SLI-A7"], False)
 
 
-class PrivilegeHiddenSocketsTest(unittest.TestCase):
-    """Linux without root: other users' sockets have pid -1 (owner hidden), not unattributed."""
+class SocketAttributionTest(unittest.TestCase):
+    """SLI-B2 over socket records shaped as each backend emits them (see linux_collector and
+    windows_collector): a socket is excused only when the OS hid its owner from this collector."""
 
-    def _b2(self, sockets: list) -> dict:
-        snap = _minimal_snapshot("linux")
+    def _b2(self, os_name: str, sockets: list) -> dict:
+        snap = _minimal_snapshot(os_name)
         snap["network"]["sockets"] = sockets
         snap["pmie_rules"] = [{}] * 12
         return next(s for s in evaluate_sli_sample(snap) if s["id"] == "SLI-B2")
 
-    def test_visible_sockets_are_judged_and_hidden_ones_counted(self) -> None:
-        b2 = self._b2([{"pid": -1, "process": "user:pcp"}, {"pid": 10, "process": "python3"}])
+    def _linux(self, pid: int, process: str, owner_hidden: bool) -> dict:
+        return {"pid": pid, "process": process, "owner_hidden": owner_hidden, "local": "10.0.0.1:22",
+                "remote": "10.0.0.2:5000", "state": "ESTAB"}
+
+    def test_hidden_sockets_are_counted_not_judged(self) -> None:
+        b2 = self._b2("linux", [self._linux(-1, "user:pcp", True), self._linux(10, "python3", False)])
         self.assertIs(b2["good"], True)
         self.assertIn("1 hidden", b2["detail"])
 
     def test_all_sockets_hidden_is_not_judged(self) -> None:
-        self.assertIsNone(self._b2([{"pid": -1, "process": "user:root"}])["good"])
+        self.assertIsNone(self._b2("linux", [self._linux(-1, "user:root", True)])["good"])
 
-    def test_a_visible_unattributed_socket_is_still_bad(self) -> None:
-        b2 = self._b2([{"pid": -1, "process": "user:pcp"}, {"pid": 0, "process": ""}])
+    def test_an_unmatched_socket_the_os_did_not_hide_is_bad(self) -> None:
+        # pid -1 without owner_hidden: running as root, our own uid, or an orphan (inode 0).
+        b2 = self._b2("linux", [self._linux(-1, "user:mg", False), self._linux(10, "python3", False)])
         self.assertIs(b2["good"], False)
+
+    def test_windows_pid_zero_is_unattributed(self) -> None:
+        idle = {"pid": 0, "process": "Idle", "local": "10.0.0.1:445", "remote": "10.0.0.2:5000", "state": "ESTAB"}
+        system = {"pid": 4, "process": "System", "local": "10.0.0.1:445", "remote": "10.0.0.3:5000", "state": "ESTAB"}
+        self.assertIs(self._b2("windows", [idle, system])["good"], False)
+        self.assertIs(self._b2("windows", [system])["good"], True)
+
+
+@unittest.skipUnless(sys.platform.startswith("linux"), "linux_collector imports pwd")
+class LinuxOwnerHiddenTest(unittest.TestCase):
+    def test_owner_is_hidden_only_from_an_unprivileged_collector_for_another_users_socket(self) -> None:
+        from host_stats.linux_collector import socket_owner_hidden
+
+        self.assertTrue(socket_owner_hidden(pid=-1, sock_uid=113, inode=4242, euid=1000))
+        self.assertFalse(socket_owner_hidden(pid=-1, sock_uid=113, inode=4242, euid=0), "root sees every fd")
+        self.assertFalse(socket_owner_hidden(pid=-1, sock_uid=1000, inode=4242, euid=1000), "our own socket")
+        self.assertFalse(socket_owner_hidden(pid=-1, sock_uid=113, inode=0, euid=1000), "orphan: no owner")
+        self.assertFalse(socket_owner_hidden(pid=77, sock_uid=113, inode=4242, euid=1000), "owner found")
+
+    def test_live_socket_records_carry_owner_hidden(self) -> None:
+        from host_stats.collector import create_collector
+
+        for s in create_collector(history_len=60).sample(60)["network"]["sockets"]:
+            self.assertIn("owner_hidden", s)
+
+    def test_without_kernel_psi_the_irq_term_is_marked_synthesized(self) -> None:
+        from host_stats.collector import create_collector
+
+        c = create_collector(history_len=60)
+        c._has_kernel_psi = False
+        self.assertTrue(c.platform_info()["provenance"]["psi.irq.full"].startswith("synthesized"))
 
 
 class SynthesizedPsiTest(unittest.TestCase):
@@ -186,14 +223,27 @@ class CollectorWindowTest(unittest.TestCase):
         """Advance real (monotonic) time one minute per sample while the wall clock does
         whatever ``wall_offsets`` says; return how many minutes were recorded."""
         mono = [self.c._mono_now()]
+        perf = [self.c._perf_clock()]
+        cpu = [self.c._cpu_clock()]
         self.c._mono_now = lambda: mono[0]
+        # The collector's own clocks advance too, so SLI-A3 is measured and minutes are judged.
+        self.c._perf_clock = lambda: perf[0]
+        self.c._cpu_clock = lambda: cpu[0]
         start_wall = self.c._wall_now()
         before = len(self.c.slo_minutes_a)
         for off in wall_offsets:
             mono[0] += 60.0
+            perf[0] += 60.0
+            cpu[0] += 0.01
             self.c._wall_now = lambda o=off: start_wall + o
             self.c.sample(60)
-        return len(self.c.slo_minutes_a) - before
+        recorded = list(self.c.slo_minutes_a)[before:]
+        # The first two are unknown by construction: the start-up minute (warm-up samples), and
+        # the first driven minute, whose A3 window cannot span 10 s yet (a 60 s step drops every
+        # older reading). Every minute after that must be judged.
+        self.assertTrue(len(recorded) > 2 and all(m is not None for m in recorded[2:]),
+                        f"minutes after the first two must be judged, got {recorded}")
+        return len(recorded)
 
     def test_wall_clock_step_back_does_not_merge_real_minutes(self) -> None:
         # 5 normal minutes, then the wall clock is stepped back 30 min for the next 30 real minutes.
@@ -207,6 +257,10 @@ class CollectorWindowTest(unittest.TestCase):
     def test_no_sli_claims_a_28_day_budget(self) -> None:
         for s in self.c.sample(60)["slo"]["slis"]:
             self.assertNotIn("budget_28d_min", s, s["id"])
+
+    def test_collection_time_uses_the_collectors_own_clock(self) -> None:
+        self.c._perf_clock = lambda: 1000.0  # frozen: a sample takes no time on this clock
+        self.assertEqual(self.c.sample(60)["collector"]["collect_ms"], 0.0)
 
     def test_budget_follows_the_in_memory_window(self) -> None:
         lens = self.c.sample(60)["slo"]["lens_a"]

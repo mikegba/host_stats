@@ -143,7 +143,8 @@ class HostTelemetryCollector:
         }
 
         # Minute-based SLO state (% of minutes where expectations were met for the entire minute).
-        # Minutes hold 1 (good), 0 (bad) or None (unknown: no sample at all in that minute).
+        # Minutes hold 1 (good), 0 (bad) or None (unknown: no sample in that minute could be
+        # judged, or there was no sample at all; see fold_minute).
         # They start empty: no minute is good until it has been measured.
         # Minutes are aligned to the wall clock once, at start-up, and then advance with
         # monotonic time, so a wall-clock step (NTP correction, VM resume) can neither merge
@@ -364,7 +365,7 @@ class HostTelemetryCollector:
         return samples
 
     def sample(self, window_sec: int = 60) -> Dict:
-        wall_start = time.perf_counter()
+        wall_start = self._perf_clock()
         w_sec = max(10, min(self.history_len, int(window_sec)))
         cpu = self._query_cpu()
         mem = self._query_memory()
@@ -605,7 +606,7 @@ class HostTelemetryCollector:
             },
             "lens_b": {
                 "name": "Lens B — Functional Intent & Value",
-                "subtitle": "Did it deliver all 6 domains, attribute culprits in the same minute, and honor ESTATS?",
+                "subtitle": "Did it deliver every measured domain, attribute culprits in the same minute, and honor ESTATS?",
                 "compliance_pct": comp_b,
                 "objective_pct": LENS_OBJECTIVE_PCT,
                 "window_min": SLO_WINDOW_MIN,
