@@ -538,6 +538,10 @@ def _apply_linux_rule_wording(rules: List[Dict], snapshot: Dict) -> None:
         rule.update(wording.get(rule["id"], {}))
 
 
+#: Hypervisor CPU steal (% of CPU time) above which CPU-STEAL fires and, on Linux, SLI-A4
+#: counts the minute as bad. One constant so the alert and the SLO can never disagree.
+STEAL_BREACH_PCT = 10.0
+
 #: Clocksources that make clock_gettime() a cheap, vDSO-served read on Linux. Anything
 #: else (hpet, acpi_pm, jiffies) is the timekeeping degradation worth surfacing.
 FAST_CLOCKSOURCES = frozenset(
@@ -589,9 +593,9 @@ def _platform_rules(snapshot: Dict) -> List[Dict]:
             "severity": "WARN",
             "Subsystem": "cpu",
             "metric": "kernel.all.cpu.steal",
-            "expr": "100 * rate(kernel.all.cpu.steal) / (hinv.ncpu * 1000) > 10",
+            "expr": f"100 * rate(kernel.all.cpu.steal) / (hinv.ncpu * 1000) > {STEAL_BREACH_PCT:g}",
             "value": f"{steal:.2f}%",
-            "fired": steal > 10.0,
+            "fired": steal > STEAL_BREACH_PCT,
             "message": f"Hypervisor CPU steal {steal:.2f}% (vCPUs runnable but not scheduled)",
         },
     ]
@@ -816,6 +820,8 @@ def _apply_linux_sli_semantics(slis: List[Dict], snapshot: Dict) -> None:
 
     SLI-A5's Windows handle ceiling (250k executive handles) has no Linux meaning; on Linux
     the system-wide limit is ``fs.file-max``, so the check becomes ``handles_pct < 80``.
+    SLI-A4 additionally fails when hypervisor steal exceeds :data:`STEAL_BREACH_PCT`: on a VM
+    that is CPU capacity the host was promised and did not get (Windows guests cannot see it).
     Every other SLI keeps its Windows pass/fail logic and only changes its text.
     """
     cpu = snapshot["cpu"]
@@ -827,9 +833,15 @@ def _apply_linux_sli_semantics(slis: List[Dict], snapshot: Dict) -> None:
     a5_good = mem["commit_pct"] < 92.0 and psi["memory.full"][0] <= 10.0 and mem.get("handles_pct", 0.0) < 80.0
     by_id = {s["id"]: s for s in slis}
     by_id["SLI-A1"].update(detail="Linux /proc + sock_diag collector online")
+    steal = float(cpu.get("steal_pct", 0.0))
     by_id["SLI-A4"].update(
         name="Host Compute & IRQ Responsiveness",
-        detail=f"CPU PSI {psi['cpu.some'][0]:.1f}% (<=25%), softirq+hardirq {irq_total:.2f}% (<=15%)",
+        metric="pressure.cpu.some <= 25% && pressure.irq.full <= 15% && steal <= 10%",
+        good=bool(by_id["SLI-A4"]["good"]) and steal <= STEAL_BREACH_PCT,
+        detail=(
+            f"CPU PSI {psi['cpu.some'][0]:.1f}% (<=25%), softirq+hardirq {irq_total:.2f}% (<=15%), "
+            f"steal {steal:.2f}% (<={STEAL_BREACH_PCT:g}%)"
+        ),
     )
     by_id["SLI-A5"].update(
         name="Memory & Backing-Store Headroom",

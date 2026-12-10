@@ -57,6 +57,9 @@ PSI = {
     for res, kind in (("cpu", "some"), ("memory", "full"), ("io", "some"), ("io", "full"), ("irq", "full"))
 }
 CPU_INTR_PCT = f"{_h('rate(kernel_all_cpu_intr[1m])')} / 10 / on(host) {REPORTING}"
+CPU_STEAL_PCT = f"{_h('rate(kernel_all_cpu_steal[1m])')} / 10 / on(host) {REPORTING}"
+#: Same threshold as host_stats' CPU-STEAL rule and Linux SLI-A4 (pcp_catalog.STEAL_BREACH_PCT).
+STEAL_BREACH_PCT = 10.0
 OBS_PROCS = 'instname=~".*(pmcd|pmie|pmlogger|pmproxy|host_stats).*"'
 
 # Each SLI: (name, sli_id, lens, service, good_cond, unknown_cond_or_alias)
@@ -106,6 +109,7 @@ and on(host) (
   ({PSI[('irq', 'full')]} <= 15.0)
   or on(host) (({CPU_INTR_PCT}) <= 15.0 unless on(host) {_h('kernel_all_pressure_irq_full_total')})
 )
+and on(host) ({CPU_STEAL_PCT} <= {STEAL_BREACH_PCT:g})
 """,
         ("cond", f"{_h('count_over_time(kernel_all_pressure_cpu_some_total[1m])')} < 3"),
     ),
@@ -399,7 +403,7 @@ PMPROXY_SCRAPE_JOBS: Dict[str, str] = {
         [
             "kernel.all.uptime", "kernel.all.load", "kernel.all.runnable", "kernel.all.nprocs", "kernel.all.pid_max",
             "kernel.all.cpu.user", "kernel.all.cpu.nice", "kernel.all.cpu.sys", "kernel.all.cpu.intr",
-            "kernel.all.cpu.irq.soft", "kernel.all.cpu.irq.hard",
+            "kernel.all.cpu.irq.soft", "kernel.all.cpu.irq.hard", "kernel.all.cpu.steal",
             "kernel.all.pressure.cpu.some.total", "kernel.all.pressure.memory.some.total",
             "kernel.all.pressure.memory.full.total", "kernel.all.pressure.io.some.total",
             "kernel.all.pressure.io.full.total", "kernel.all.pressure.irq.full.total",

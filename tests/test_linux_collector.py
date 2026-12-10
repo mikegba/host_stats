@@ -161,6 +161,35 @@ class LinuxCatalogTest(unittest.TestCase):
             self.assertIs(a5["good"], good, pct)
 
 
+class StealInComputeSliTest(unittest.TestCase):
+    """SLI-A4 on Linux counts hypervisor steal; the boundary matches the CPU-STEAL rule (> 10%)."""
+
+    def _a4(self, platform_os: str | None, steal: float) -> dict:
+        snap = _minimal_snapshot(platform_os)
+        snap["cpu"]["steal_pct"] = steal
+        snap["memory"]["handles_pct"] = 1.0
+        snap["pmie_rules"] = evaluate_pmie_rules(snap)
+        return next(s for s in evaluate_sli_sample(snap) if s["id"] == "SLI-A4")
+
+    def test_steal_at_the_rule_threshold_is_still_good(self) -> None:
+        self.assertTrue(self._a4("linux", 10.0)["good"])
+
+    def test_steal_above_the_rule_threshold_breaches_a4(self) -> None:
+        a4 = self._a4("linux", 10.01)
+        self.assertFalse(a4["good"])
+        self.assertIn("steal 10.01%", a4["detail"])
+
+    def test_a4_breach_and_cpu_steal_rule_agree_at_every_boundary_value(self) -> None:
+        for steal in (0.0, 9.99, 10.0, 10.01, 50.0):
+            snap = _minimal_snapshot("linux")
+            snap["cpu"]["steal_pct"] = steal
+            rule = next(r for r in evaluate_pmie_rules(snap) if r["id"] == "CPU-STEAL")
+            self.assertEqual(rule["fired"], not self._a4("linux", steal)["good"], steal)
+
+    def test_windows_a4_ignores_steal(self) -> None:
+        self.assertTrue(self._a4(None, 99.0)["good"])
+
+
 class FactoryTest(unittest.TestCase):
     def test_unsupported_platform_fails_fast(self) -> None:
         with mock.patch.object(collector_mod.sys, "platform", "darwin"):

@@ -24,7 +24,9 @@ from linux_dashboard import (  # noqa: E402
     iter_exprs,
     lint_linux_dashboard,
 )
-from linux_rules import PMPROXY_SCRAPE_JOBS, SLIS, build_rules_yaml  # noqa: E402
+from linux_rules import PMPROXY_SCRAPE_JOBS, SLIS, STEAL_BREACH_PCT, build_rules_yaml  # noqa: E402
+
+from host_stats import pcp_catalog  # noqa: E402
 
 PROMQL_WORDS = {
     "by", "on", "without", "ignoring", "group_left", "group_right", "bool", "and", "or", "unless", "offset",
@@ -101,6 +103,17 @@ class LinuxDashboardTest(unittest.TestCase):
         with self.assertRaisesRegex(KeyError, "refId 'B'"):
             build_linux_dashboard(windows)
 
+    def test_adding_an_existing_refid_fails_fast(self) -> None:
+        import linux_dashboard
+
+        saved = linux_dashboard.PANEL_OVERRIDES[18]["add_targets"]
+        try:
+            linux_dashboard.PANEL_OVERRIDES[18]["add_targets"] = {"A": ("x", "y")}
+            with self.assertRaisesRegex(KeyError, "already has target refId 'A'"):
+                build_linux_dashboard(build_dashboard())
+        finally:
+            linux_dashboard.PANEL_OVERRIDES[18]["add_targets"] = saved
+
     def test_every_queried_metric_exists_on_linux(self) -> None:
         known = _fixture_names()
         exprs = [(loc, e) for loc, e in iter_exprs(self.dash) if not e.startswith("label_values(")]
@@ -164,6 +177,12 @@ class LinuxRulesTest(unittest.TestCase):
         used = {n for e in exprs for n in metric_names(e)} - {"up", "pcp_host_planned_maintenance"}
         uncovered = {n for n in used if not n.startswith(prefixes)}
         self.assertEqual(uncovered, set())
+
+    def test_steal_threshold_matches_host_stats(self) -> None:
+        self.assertEqual(STEAL_BREACH_PCT, pcp_catalog.STEAL_BREACH_PCT)
+        a4 = self.yaml[self.yaml.index("record: sli:pcp_linux_avail_compute:good_min"):]
+        a4 = a4[: a4.index("- record:", 1)]
+        self.assertIn(f"rate(kernel_all_cpu_steal[1m])) / 10 / on(host) max by(host) (hinv_ncpu) <= {STEAL_BREACH_PCT:g})", a4)
 
     def test_core_scrape_job_requests_no_optional_pmda(self) -> None:
         core = PMPROXY_SCRAPE_JOBS["pcp-pmproxy"]

@@ -1849,7 +1849,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Subtitle: Host-wide softirq (deferred interrupt work) and hardirq % of total CPU capacity | Bad direction: higher (Warning >=8%, Critical >=15%, Rule CPU-02).\nPCP Metrics: kernel.all.cpu.irq.soft, kernel.all.cpu.irq.hard (millisecond counters)\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4b-cpu-impact",
+      "description": "Subtitle: Host-wide softirq (deferred interrupt work), hardirq and hypervisor steal (vCPU runnable but not scheduled) as % of total CPU capacity | Bad direction: higher (interrupts: Warning >=8%, Critical >=15%, Rule CPU-02; steal: >10% breaches SLI-A4, Rule CPU-STEAL).\nPCP Metrics: kernel.all.cpu.irq.soft, kernel.all.cpu.irq.hard, kernel.all.cpu.steal (millisecond counters)\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4b-cpu-impact",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1950,9 +1950,18 @@
           "expr": "max by(host) (rate(kernel_all_cpu_irq_hard{host=~\"$host\"}[$__rate_interval])) / 10 / on(host) max by(host) (hinv_ncpu{host=~\"$host\"})",
           "legendFormat": "Hardirq Time % (kernel.all.cpu.irq.hard)",
           "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by(host) (rate(kernel_all_cpu_steal{host=~\"$host\"}[$__rate_interval])) / 10 / on(host) max by(host) (hinv_ncpu{host=~\"$host\"})",
+          "legendFormat": "Hypervisor Steal % (kernel.all.cpu.steal, SLI-A4 >10%)",
+          "refId": "C"
         }
       ],
-      "title": "4B.1 Are interrupts stealing CPU time? (Host softirq + hardirq %)",
+      "title": "4B.1 Are interrupts or the hypervisor stealing CPU time? (softirq, hardirq & steal %)",
       "type": "timeseries"
     },
     {

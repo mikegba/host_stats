@@ -94,8 +94,12 @@ Each OS-specific string is written `osText("<Windows literal>", "<Linux text>")`
 | `WINDOWS:x:y` PMIDs and Win32 help text | pmdalinux PMIDs and help text (`pcp_catalog.LINUX_CATALOG_OVERRIDES`) |
 
 The rule messages and SLI names and details come from `pcp_catalog.py` in Linux wording. Rule IDs,
-thresholds and pass/fail logic are shared. The one exception is SLI-A5's handle ceiling, which uses
-`handles_pct < 80` (of `fs.file-max`) on Linux instead of the Windows 250k executive-handle limit.
+thresholds and pass/fail logic are shared, with two Linux exceptions:
+- SLI-A5's handle ceiling uses `handles_pct < 80` (of `fs.file-max`) instead of the Windows 250k
+  executive-handle limit.
+- SLI-A4 also fails when hypervisor steal exceeds `pcp_catalog.STEAL_BREACH_PCT` (10%), the same
+  constant the `CPU-STEAL` rule fires on, so the alert and the SLO cannot disagree at the boundary.
+  Windows guests cannot see steal.
 
 **CPU verdict (App 2, Band 2).** On Linux the verdict is PSI-led: CRITICAL at `cpu.some >= 25%` or
 `irq.full >= 15%`, WARNING at 10% / 8%, WATCH at `cpu.some >= 5%`. Per-core softirq share stays on the
@@ -114,8 +118,7 @@ the same way.
 
 ### Approved, not yet done
 
-1. **Steal in SLI-A4:** count hypervisor steal above 10% as a CPU availability breach on VMs.
-2. **PCP `pmproxy` bridge:** implement the source the README already claims, and read Linux values
+1. **PCP `pmproxy` bridge:** implement the source the README already claims, and read Linux values
    from `pmcd` where it runs. This is its own slice.
 
 ## Grafana on Linux
@@ -166,7 +169,7 @@ rules. All were also rendered in Grafana 13.1.3.
 | :--- | :--- | :--- |
 | PSI | `rate(kernel_all_pressure_*_total) / 1e4` | The counters are microseconds (checked against `/proc/pressure/cpu`) |
 | CPU shares | `rate(kernel_all_cpu_*) / 10 / ncpu` | The counters are milliseconds |
-| SLI-A4 | `cpu.some` and `irq.full` PSI only. Where irq PSI is absent, the irq+softirq share stands in, applied with `unless` so it can never rescue a failing irq PSI | Per-core softirq pinning is a diagnostic (panel 4B.2), as in the host_stats verdict |
+| SLI-A4 | `cpu.some` and `irq.full` PSI, plus hypervisor steal `<= 10%`. Where irq PSI is absent, the irq+softirq share stands in, applied with `unless` so it can never rescue a failing irq PSI | Per-core softirq pinning is a diagnostic (panel 4B.2), as in the host_stats verdict. Steal is CPU capacity a VM was promised and did not get; panel 4B.1 charts it |
 | SLI-A5 | RAM + swap backing pressure. `vfs.files.max <= 0` means no ceiling | CommitLimit is unenforced in heuristic overcommit. `vfs.files.max` is 32-bit and wraps to -1 at the LONG_MAX default |
 | SLI-A1 | No `pmcd.pdu_out.error` term | pmcd answers every no-value request with an error PDU, about 700 a minute on a healthy host |
 | SLI-A7 | Fails only on NICs that are admin-up but not running | `network.interface.up` is the admin flag. Disabled NICs (WSL mirrors them from Windows) would fail every minute |

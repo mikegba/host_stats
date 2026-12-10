@@ -78,7 +78,8 @@ Target = Tuple[str, str]  # (expr, legendFormat)
 
 # ---------------------------------------------------------------------------
 # Per-panel overrides. Keys: title, desc (replaces the text before "\n\nRunbook:"),
-# targets {refId: (expr, legend) | None to drop}, axis (unit, y_max, warn, crit),
+# targets {refId: (expr, legend) | None to drop}, add_targets {new refId: (expr, legend)},
+# axis (unit, y_max, warn, crit),
 # mappings_text {value: text}, content_replace [(old, new)].
 # ---------------------------------------------------------------------------
 PANEL_OVERRIDES: Dict[int, Dict[str, Any]] = {
@@ -277,15 +278,17 @@ PANEL_OVERRIDES: Dict[int, Dict[str, Any]] = {
         },
     },
     18: {
-        "title": "4B.1 Are interrupts stealing CPU time? (Host softirq + hardirq %)",
+        "title": "4B.1 Are interrupts or the hypervisor stealing CPU time? (softirq, hardirq & steal %)",
         "desc": (
-            "Subtitle: Host-wide softirq (deferred interrupt work) and hardirq % of total CPU capacity | Bad direction: higher (Warning >=8%, Critical >=15%, Rule CPU-02).\n"
-            "PCP Metrics: kernel.all.cpu.irq.soft, kernel.all.cpu.irq.hard (millisecond counters)"
+            "Subtitle: Host-wide softirq (deferred interrupt work), hardirq and hypervisor steal (vCPU runnable but not scheduled) as % of total CPU capacity | "
+            "Bad direction: higher (interrupts: Warning >=8%, Critical >=15%, Rule CPU-02; steal: >10% breaches SLI-A4, Rule CPU-STEAL).\n"
+            "PCP Metrics: kernel.all.cpu.irq.soft, kernel.all.cpu.irq.hard, kernel.all.cpu.steal (millisecond counters)"
         ),
         "targets": {
             "A": (_cpu_pct("kernel_all_cpu_irq_soft"), "Softirq Time % (kernel.all.cpu.irq.soft)"),
             "B": (_cpu_pct("kernel_all_cpu_irq_hard"), "Hardirq Time % (kernel.all.cpu.irq.hard)"),
         },
+        "add_targets": {"C": (_cpu_pct("kernel_all_cpu_steal"), "Hypervisor Steal % (kernel.all.cpu.steal, SLI-A4 >10%)")},
     },
     19: {
         "title": "4B.2 Is a single CPU pinned by softirq or hardirq handling? (Top CPUs + Median %)",
@@ -619,6 +622,16 @@ def _set_targets(panel: Dict[str, Any], targets: Dict[str, Optional[Target]]) ->
             by_ref[ref]["legendFormat"] = legend
 
 
+def _add_targets(panel: Dict[str, Any], targets: Dict[str, Target]) -> None:
+    """Append Linux-only series; a refId that already exists is a layout drift, so fail fast."""
+    existing = {t["refId"] for t in panel["targets"]}
+    template = panel["targets"][0]
+    for ref, (expr, legend) in targets.items():
+        if ref in existing:
+            raise KeyError(f"panel {panel['id']} already has target refId {ref!r}")
+        panel["targets"].append({"datasource": template["datasource"], "expr": expr, "legendFormat": legend, "refId": ref})
+
+
 def _set_axis(panel: Dict[str, Any], unit: str, y_max: Optional[float], warn: float, crit: float) -> None:
     defaults = panel["fieldConfig"]["defaults"]
     defaults["unit"] = unit
@@ -664,6 +677,8 @@ def build_linux_dashboard(windows_dashboard: Dict[str, Any]) -> Dict[str, Any]:
             _set_description(panel, override["desc"])
         if "targets" in override:
             _set_targets(panel, override["targets"])
+        if "add_targets" in override:
+            _add_targets(panel, override["add_targets"])
         if "axis" in override:
             _set_axis(panel, *override["axis"])
         if "mappings_text" in override:

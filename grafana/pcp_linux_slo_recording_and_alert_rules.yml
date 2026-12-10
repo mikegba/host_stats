@@ -165,6 +165,7 @@ groups:
                 (max by(host) (rate(kernel_all_pressure_irq_full_total[1m])) / 1e4 <= 15.0)
                 or on(host) ((max by(host) (rate(kernel_all_cpu_intr[1m])) / 10 / on(host) max by(host) (hinv_ncpu)) <= 15.0 unless on(host) max by(host) (kernel_all_pressure_irq_full_total))
               )
+              and on(host) (max by(host) (rate(kernel_all_cpu_steal[1m])) / 10 / on(host) max by(host) (hinv_ncpu) <= 10)
             )) + 1)
             or on(host) (0 * max by(host) (hinv_ncpu))
           )
