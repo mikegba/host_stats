@@ -57,5 +57,13 @@ jobs:
       - name: Run unit + Linux kernel integration tests
         run: python -m unittest discover -s tests -p "test_*.py" -v
 
+      - name: Run unit tests under a non-UTF-8 default encoding (catches unencoded file I/O before Windows does)
+        env:
+          LANG: C
+          LC_ALL: C
+          PYTHONUTF8: "0"
+          PYTHONCOERCECLOCALE: "0"
+        run: python -m unittest discover -s tests -p "test_*.py"
+
       - name: Run Collector & Playwright 4K Landscape Validation Suite
         run: python tests/validate_dashboards.py

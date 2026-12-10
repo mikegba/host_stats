@@ -54,13 +54,13 @@ def metric_names(expr: str) -> set:
 
 
 def _fixture_names() -> set:
-    lines = (REPO_ROOT / "tests" / "fixtures" / "linux_pcp_metric_names.txt").read_text().splitlines()
+    lines = (REPO_ROOT / "tests" / "fixtures" / "linux_pcp_metric_names.txt").read_text(encoding="utf-8").splitlines()
     return {line for line in lines if line and not line.startswith("#")}
 
 
 class WindowsDashboardUnchangedTest(unittest.TestCase):
     def test_generator_reproduces_committed_windows_json_byte_for_byte(self) -> None:
-        committed = (GRAFANA / "pcp_windows_host_and_socket_health_dashboard.json").read_text()
+        committed = (GRAFANA / "pcp_windows_host_and_socket_health_dashboard.json").read_text(encoding="utf-8")
         self.assertEqual(_dump(build_dashboard()), committed)
 
     def test_building_linux_does_not_mutate_the_windows_dashboard(self) -> None:
@@ -76,7 +76,7 @@ class LinuxDashboardTest(unittest.TestCase):
         cls.dash = build_linux_dashboard(build_dashboard())
 
     def test_committed_linux_json_matches_generator(self) -> None:
-        committed = (GRAFANA / "pcp_linux_host_and_socket_health_dashboard.json").read_text()
+        committed = (GRAFANA / "pcp_linux_host_and_socket_health_dashboard.json").read_text(encoding="utf-8")
         self.assertEqual(_dump(self.dash), committed, "regenerate with: python grafana/generate_dashboard.py")
 
     def test_passes_the_shared_design_lint_and_the_linux_lint(self) -> None:
@@ -149,7 +149,7 @@ class LinuxRulesTest(unittest.TestCase):
         cls.yaml = build_rules_yaml()
 
     def test_committed_rules_match_generator(self) -> None:
-        committed = (GRAFANA / "pcp_linux_slo_recording_and_alert_rules.yml").read_text()
+        committed = (GRAFANA / "pcp_linux_slo_recording_and_alert_rules.yml").read_text(encoding="utf-8")
         self.assertEqual(self.yaml, committed, "regenerate with: python grafana/generate_dashboard.py")
 
     def test_no_label_less_zero_fill(self) -> None:
