@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import tkinter as tk
 from typing import Dict, List, Optional, Tuple
-from .collector import HostTelemetryCollector
+from .collector import create_collector
 from .pcp_catalog import PCP_METRIC_CATALOG
 
 BG_PILL = "#0f141d"
@@ -46,7 +46,7 @@ class HostStatsDesktopApp:
     POP_H = 510
 
     def __init__(self) -> None:
-        self.collector = HostTelemetryCollector(history_len=60)
+        self.collector = create_collector(history_len=60)
         self.latest: Dict = self.collector.sample()
         self.active_module: Optional[str] = None
         self.hovered_metric: Optional[str] = None

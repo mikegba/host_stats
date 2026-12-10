@@ -488,19 +488,68 @@ def evaluate_pmie_rules(snapshot: Dict) -> List[Dict]:
             "fired": False,
             "message": "Network interface packet discard rate nominal",
         },
+    ]
+    rules.extend(_platform_rules(snapshot))
+    return rules
+
+
+#: Clocksources that make clock_gettime() a cheap, vDSO-served read on Linux. Anything
+#: else (hpet, acpi_pm, jiffies) is the timekeeping degradation worth surfacing.
+FAST_CLOCKSOURCES = frozenset(
+    {"tsc", "kvm-clock", "hyperv_clocksource_tsc_page", "arch_sys_counter", "xen", "riscv_clocksource"}
+)
+
+
+def _platform_rules(snapshot: Dict) -> List[Dict]:
+    """OS-specific rules appended after the shared ones.
+
+    Windows keeps its kernel timer-resolution rule. Linux has no per-process timer
+    resolution knob (hrtimers give ~1ns resolution everywhere), so a literal port would
+    fire permanently; it gets the two kernel timekeeping/scheduling signals that do
+    matter on Linux hosts instead: a degraded clocksource and hypervisor CPU steal.
+    A snapshot without a ``platform`` block is treated as Windows (historic behaviour).
+    """
+    cpu = snapshot["cpu"]
+    if snapshot.get("platform", {}).get("os") != "linux":
+        return [
+            {
+                "id": "WIN-TIMER",
+                "name": "win_timer_resolution_tight",
+                "severity": "INFO",
+                "Subsystem": "cpu",
+                "metric": "kernel.windows.timer.current_ms",
+                "expr": "kernel.windows.timer.current_100ns <= 20000",
+                "value": f"{cpu['timer_ms']} ms",
+                "fired": cpu["timer_ms"] <= 2.0,
+                "message": f"High-frequency Windows kernel timer tick active ({cpu['timer_ms']} ms)",
+            }
+        ]
+    clk = cpu.get("clocksource", "unknown")
+    steal = float(cpu.get("steal_pct", 0.0))
+    return [
         {
-            "id": "WIN-TIMER",
-            "name": "win_timer_resolution_tight",
+            "id": "LNX-CLOCKSRC",
+            "name": "linux_clocksource_degraded",
             "severity": "INFO",
             "Subsystem": "cpu",
-            "metric": "kernel.windows.timer.current_ms",
-            "expr": "kernel.windows.timer.current_100ns <= 20000",
-            "value": f"{cpu['timer_ms']} ms",
-            "fired": cpu["timer_ms"] <= 2.0,
-            "message": f"High-frequency Windows kernel timer tick active ({cpu['timer_ms']} ms)",
+            "metric": "kernel.clocksource.current",
+            "expr": "current_clocksource not in {tsc, kvm-clock, hyperv_clocksource_tsc_page, arch_sys_counter}",
+            "value": clk,
+            "fired": clk not in FAST_CLOCKSOURCES and clk != "unknown",
+            "message": f"Kernel clocksource is '{clk}' (slow timekeeping reads if not TSC-class)",
+        },
+        {
+            "id": "CPU-STEAL",
+            "name": "cpu_hypervisor_steal",
+            "severity": "WARN",
+            "Subsystem": "cpu",
+            "metric": "kernel.all.cpu.steal",
+            "expr": "100 * rate(kernel.all.cpu.steal) / (hinv.ncpu * 1000) > 10",
+            "value": f"{steal:.2f}%",
+            "fired": steal > 10.0,
+            "message": f"Hypervisor CPU steal {steal:.2f}% (vCPUs runnable but not scheduled)",
         },
     ]
-    return rules
 
 
 def compute_psi_impact_themes(snapshot: Dict) -> Dict[str, Dict[str, str]]:

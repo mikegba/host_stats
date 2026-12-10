@@ -36,6 +36,23 @@ Windows 11 lacks a native equivalent to macOS menu-bar micro-widgets because cla
 
 ---
 
+## Running on Linux
+
+`host_stats` also runs natively on Linux, with no root and no extra dependencies, from the same code
+base. A Linux backend reads `/proc`, `/sys` and `NETLINK_SOCK_DIAG`, and emits the same `/api/stats` schema,
+so both apps work unchanged:
+
+```bash
+python3 -m host_stats.web_server --port 8765
+```
+
+On Linux, PSI, load average, disk await/%util, per-socket RTT, send-queue and TCP retransmissions are
+read from the kernel rather than modelled. Each snapshot's `platform.provenance` states the fidelity of every
+signal. The Windows→Linux mapping, its reasoning and the open decisions are in
+[`docs/LINUX_PORT.md`](docs/LINUX_PORT.md).
+
+---
+
 ## Quick Start — Two Companion Apps in One Repository
 
 `host_stats` provides **two complementary operational UIs** sharing a single unified Windows + PCP telemetry collector (`host_stats/collector.py`), canonical PCP metric catalog (`host_stats/pcp_catalog.py`), and Good-Minute SLI/SLO engine:
