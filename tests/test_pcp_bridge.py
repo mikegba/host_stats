@@ -1,0 +1,207 @@
+"""Tests for the pmproxy enrichment bridge (pure: an injected fetcher, no network)."""
+
+from __future__ import annotations
+
+import sys
+import threading
+import time
+import unittest
+from pathlib import Path
+from typing import Any, Dict, List
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT))
+
+from host_stats import pcp_bridge  # noqa: E402
+from host_stats.pcp_bridge import BridgeError, PmproxyBridge, classify_identity  # noqa: E402
+
+MID = "0123456789abcdef0123456789abcdef"
+LABELS = {"hostname": "testhost", "machineid": MID}
+
+
+class FakePmproxy:
+    """Serves canned pmproxy REST answers; counters advance by the given step per fetch."""
+
+    def __init__(self, labels: Dict[str, Any] = LABELS, step: int = 10) -> None:
+        self.labels = labels
+        self.step = step
+        self.fetches = 0
+        self.urls: List[str] = []
+        self.fail_with: Any = None
+
+    def __call__(self, url: str) -> Any:
+        self.urls.append(url)
+        if self.fail_with is not None:
+            if isinstance(self.fail_with, Exception):
+                raise self.fail_with
+            return self.fail_with
+        if "/pmapi/context" in url:
+            return {"context": 1, "labels": self.labels}
+        if "/pmapi/indom" in url and "agent.status" in url:
+            return {"instances": [{"instance": 60, "name": "linux"}, {"instance": 3, "name": "proc"}, {"instance": 154, "name": "sockets"}]}
+        if "/pmapi/indom" in url:
+            return {"instances": [{"instance": 0, "name": "primary"}, {"instance": 4242, "name": "4242"}]}
+        self.fetches += 1
+        n = self.fetches * self.step
+        return {
+            "values": [
+                {"name": "pmcd.agent.status", "instances": [{"instance": 60, "value": 0}, {"instance": 3, "value": 0}, {"instance": 154, "value": 2}]},
+                {"name": "pmcd.pmie.numrules", "instances": [{"instance": 0, "value": 33}, {"instance": 4242, "value": 33}]},
+                {"name": "pmcd.pmie.eval.true", "instances": [{"instance": 0, "value": n}, {"instance": 4242, "value": n}]},
+                {"name": "pmcd.pmie.eval.false", "instances": [{"instance": 4242, "value": 2 * n}]},
+                {"name": "pmcd.pmie.eval.unknown", "instances": [{"instance": 4242, "value": 0}]},
+                {"name": "pmcd.pmie.configfile", "instances": [{"instance": 4242, "value": "/etc/pcp/pmie/config.default"}]},
+            ]
+        }
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.t = 1000.0
+
+    def __call__(self) -> float:
+        return self.t
+
+
+def _bridge(fake: FakePmproxy, identity=(MID, "testhost"), clock=None) -> PmproxyBridge:
+    return PmproxyBridge(base_url="http://pmproxy.test:44322", fetcher=fake, identity=identity, clock=clock or Clock())
+
+
+class IdentityTest(unittest.TestCase):
+    def test_machine_id_is_decisive_when_both_sides_have_one(self) -> None:
+        self.assertEqual(classify_identity({"machineid": MID, "hostname": "other"}, MID, "testhost"), "connected")
+        self.assertEqual(classify_identity({"machineid": "f" * 32, "hostname": "testhost"}, MID, "testhost"), "foreign")
+
+    def test_hostname_fallback_ignores_case_and_domain(self) -> None:
+        self.assertEqual(classify_identity({"hostname": "TESTHOST.corp.example"}, None, "testhost"), "connected")
+        self.assertEqual(classify_identity({"hostname": "otherhost"}, None, "testhost"), "foreign")
+
+    def test_no_identity_labels_is_unverified(self) -> None:
+        self.assertEqual(classify_identity({}, MID, "testhost"), "unverified")
+        self.assertEqual(classify_identity({"machineid": "", "hostname": ""}, MID, "testhost"), "unverified")
+
+
+class PollTest(unittest.TestCase):
+    def test_connected_summary(self) -> None:
+        fake, clock = FakePmproxy(), Clock()
+        bridge = _bridge(fake, clock=clock)
+        bridge.poll_once()
+        snap = bridge.snapshot()
+        self.assertEqual(snap["status"], "connected")
+        self.assertEqual((snap["agents_total"], snap["agents_failed"]), (3, ["sockets"]))
+        self.assertEqual([p["pid"] for p in snap["pmie"]], [4242], "the 'primary' alias must not be counted twice")
+        self.assertEqual(snap["pmie"][0]["rules"], 33)
+        self.assertIsNone(snap["pmie"][0]["true_per_s"], "no rate from a single sample")
+        self.assertFalse(snap["pmdasockets"])
+
+    def test_rates_from_two_polls(self) -> None:
+        fake, clock = FakePmproxy(step=10), Clock()
+        bridge = _bridge(fake, clock=clock)
+        bridge.poll_once()
+        clock.t += 5.0
+        bridge.poll_once()
+        pmie = bridge.snapshot()["pmie"][0]
+        self.assertEqual((pmie["true_per_s"], pmie["false_per_s"], pmie["unknown_per_s"]), (2.0, 4.0, 0.0))
+
+    def test_counter_reset_gives_no_rate_rather_than_a_negative_one(self) -> None:
+        fake, clock = FakePmproxy(step=10), Clock()
+        bridge = _bridge(fake, clock=clock)
+        bridge.poll_once()
+        clock.t += 5.0
+        fake.fetches = -5  # pmie restarted: counters went backwards
+        bridge.poll_once()
+        self.assertIsNone(bridge.snapshot()["pmie"][0]["true_per_s"])
+
+    def test_foreign_pmproxy_is_not_used(self) -> None:
+        fake = FakePmproxy(labels={"hostname": "windows-host", "machineid": "f" * 32})
+        bridge = _bridge(fake)
+        bridge.poll_once()
+        snap = bridge.snapshot()
+        self.assertEqual(snap["status"], "foreign")
+        self.assertIn("windows-host", snap["error"])
+        self.assertNotIn("pmie", snap)
+        self.assertEqual(fake.fetches, 0, "no metric fetch from a pmproxy for another host")
+
+    def test_unverified_pmproxy_is_not_used(self) -> None:
+        fake = FakePmproxy(labels={})
+        bridge = _bridge(fake)
+        bridge.poll_once()
+        self.assertEqual(bridge.snapshot()["status"], "unverified")
+        self.assertEqual(fake.fetches, 0)
+
+    def test_failures_are_contained_and_reported(self) -> None:
+        # (failure served by pmproxy, text the published error must contain)
+        cases = [
+            (BridgeError("ConnectionRefusedError: refused"), "refused"),
+            (["not", "an", "object"], "not an object"),
+            ({"labels": LABELS, "values": "not a list"}, "no 'values' list"),
+        ]
+        for failure, expected in cases:
+            fake, clock = FakePmproxy(), Clock()
+            bridge = _bridge(fake, clock=clock)
+            bridge.poll_once()  # connected first
+            self.assertEqual(bridge.snapshot()["status"], "connected")
+            fake.fail_with = failure
+            clock.t += 5.0
+            bridge.poll_once()  # must not raise
+            snap = bridge.snapshot()
+            self.assertEqual(snap["status"], "unreachable", failure)
+            self.assertIn(expected, snap["error"], failure)
+            self.assertEqual(snap["updated_s_ago"], 0.0, "the failure must be published by this poll")
+
+    def test_identity_is_rechecked_periodically(self) -> None:
+        fake, clock = FakePmproxy(), Clock()
+        bridge = _bridge(fake, clock=clock)
+        bridge.poll_once()
+        fake.labels = {"hostname": "replaced", "machineid": "e" * 32}
+        clock.t += pcp_bridge.IDENTITY_RECHECK_S - 1
+        bridge.poll_once()
+        self.assertEqual(bridge.snapshot()["status"], "connected")
+        clock.t += 2
+        bridge.poll_once()
+        self.assertEqual(bridge.snapshot()["status"], "foreign")
+
+    def test_off_disables_the_bridge(self) -> None:
+        fake = FakePmproxy()
+        bridge = PmproxyBridge(base_url="off", fetcher=fake, identity=(MID, "testhost"))
+        bridge.start()
+        bridge.poll_once()
+        self.assertEqual(bridge.snapshot()["status"], "disabled")
+        self.assertEqual(fake.urls, [])
+        self.assertIsNone(bridge._thread)
+
+
+class NonBlockingTest(unittest.TestCase):
+    def test_snapshot_does_not_wait_for_a_slow_pmproxy(self) -> None:
+        release = threading.Event()
+
+        def slow(url: str) -> Any:
+            release.wait(5)
+            raise BridgeError("timed out")
+
+        bridge = PmproxyBridge(base_url="http://pmproxy.test:44322", fetcher=slow, identity=(MID, "testhost")).start()
+        try:
+            t0 = time.monotonic()
+            snap = bridge.snapshot()
+            self.assertLess(time.monotonic() - t0, 0.05)
+            self.assertEqual(snap["status"], "unreachable")
+        finally:
+            release.set()
+            bridge.stop()
+
+
+@unittest.skipUnless(sys.platform.startswith("linux"), "live check against this host's pmproxy")
+class LivePmproxyTest(unittest.TestCase):
+    def test_bridge_against_the_local_pmproxy(self) -> None:
+        bridge = PmproxyBridge()
+        bridge.poll_once()
+        snap = bridge.snapshot()
+        if snap["status"] == "unreachable":
+            self.skipTest(f"no pmproxy reachable: {snap['error']}")
+        self.assertIn(snap["status"], ("connected", "foreign", "unverified"))
+        if snap["status"] == "connected":
+            self.assertGreater(snap["agents_total"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

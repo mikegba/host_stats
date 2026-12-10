@@ -21,6 +21,7 @@ import json
 from collections import deque
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
+from .pcp_bridge import PmproxyBridge
 from .pcp_catalog import (
     compute_psi_impact_themes,
     evaluate_pmie_rules,
@@ -209,6 +210,9 @@ class HostTelemetryCollector:
         self.history_len = max(60, history_len)
         self.ncpu = os.cpu_count() or 1
         self._init_platform()
+        # Enrichment from a pmproxy verified to describe this host (polls on its own thread;
+        # HOST_STATS_PMPROXY=off disables it). See pcp_bridge.py for the boundary policy.
+        self.pcp_bridge = PmproxyBridge().start()
 
         self._prev_cpu: Optional[List[Tuple[int, int, int, int, int]]] = None
         self._prev_net_time: float = 0.0
@@ -1051,6 +1055,7 @@ class HostTelemetryCollector:
             },
         }
         result["platform"] = self.platform_info()
+        result["pcp"] = self.pcp_bridge.snapshot()
         result["pmie_rules"] = evaluate_pmie_rules(result)
         fired_crit = sum(1 for r in result["pmie_rules"] if r["fired"] and r["severity"] == "CRIT")
         fired_warn = sum(1 for r in result["pmie_rules"] if r["fired"] and r["severity"] != "CRIT")

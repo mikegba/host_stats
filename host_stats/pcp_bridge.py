@@ -1,0 +1,274 @@
+"""
+PCP pmproxy enrichment bridge.
+
+When a pmproxy for THIS host is reachable, a background poller reads a small set of PCP
+metrics over pmproxy's REST API (``/pmapi/context``, ``/pmapi/fetch``, ``/pmapi/indom``) and
+publishes them as the snapshot's ``pcp`` block:
+
+- ``status``: ``connected`` | ``unreachable`` | ``foreign`` | ``unverified`` | ``disabled``
+- pmcd agent health (``pmcd.agent.status``): how many PMDAs are attached and which are not
+- real pmie activity per running pmie process (``pmcd.pmie.*``): rule count and the rate of
+  true / false / unknown rule evaluations, so the UI can show pmie itself rather than only
+  host_stats' own pmie-style rules
+- whether pmdasockets is installed (``network.persocket.*`` present)
+
+Boundary policy. pmproxy is a network peer, so its answers are a trust boundary:
+
+- Identity first. Before any value is used, the bridge checks that pmproxy describes this host:
+  its ``machineid`` label against ``/etc/machine-id`` where one exists, otherwise its
+  ``hostname`` label against this host's name. A mismatch is ``foreign`` and nothing from that
+  pmproxy is used. Under WSL mirrored networking, 127.0.0.1 can reach a service on the Windows
+  host, so a listening port is not evidence that the service belongs to this machine. A
+  pmproxy that reports neither label is ``unverified`` and is likewise not used.
+- Containment. Every failure (refused, timeout, malformed JSON, unexpected shape) is caught,
+  recorded in ``status``/``error`` and retried on the next poll. The bridge never raises into
+  the collector and never blocks ``sample()``: polling runs on its own daemon thread and
+  ``snapshot()`` returns the last published result.
+
+Configuration: ``HOST_STATS_PMPROXY`` = base URL (default ``http://127.0.0.1:44322``), or
+``off`` to disable the bridge.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import socket
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+DEFAULT_URL = "http://127.0.0.1:44322"
+POLL_INTERVAL_S = 5.0
+REQUEST_TIMEOUT_S = 2.0
+#: Re-check pmproxy's identity this often, so a pmproxy that is replaced is noticed.
+IDENTITY_RECHECK_S = 60.0
+
+PMIE_COUNTERS = ("pmcd.pmie.eval.true", "pmcd.pmie.eval.false", "pmcd.pmie.eval.unknown")
+FETCH_NAMES = (
+    "pmcd.agent.status",
+    "pmcd.pmie.numrules",
+    *PMIE_COUNTERS,
+    "pmcd.pmie.configfile",
+    "network.persocket.state",
+)
+
+Fetcher = Callable[[str], Any]
+
+
+class BridgeError(Exception):
+    """A pmproxy answer that cannot be used (unreachable, malformed, or the wrong shape)."""
+
+
+def local_identity() -> Tuple[Optional[str], str]:
+    """This host's (machine-id or None, hostname)."""
+    machine_id: Optional[str] = None
+    for path in ("/etc/machine-id", "/var/lib/dbus/machine-id"):
+        try:
+            with open(path, "r", encoding="ascii") as fh:
+                machine_id = fh.read().strip() or None
+            break
+        except OSError:
+            continue
+    return machine_id, socket.gethostname()
+
+
+def classify_identity(labels: Dict[str, Any], machine_id: Optional[str], hostname: str) -> str:
+    """``connected`` if pmproxy's labels describe this host, else ``foreign`` or ``unverified``.
+
+    The machine id is decisive when both sides have one. Otherwise the hostname is compared,
+    case-insensitively and without domain suffix (Windows reports names in upper case).
+    """
+    remote_id = labels.get("machineid")
+    if machine_id and isinstance(remote_id, str) and remote_id:
+        return "connected" if remote_id == machine_id else "foreign"
+    remote_host = labels.get("hostname")
+    if isinstance(remote_host, str) and remote_host:
+        short = lambda h: h.split(".")[0].lower()  # noqa: E731
+        return "connected" if short(remote_host) == short(hostname) else "foreign"
+    return "unverified"
+
+
+def _values_by_name(fetch: Dict[str, Any]) -> Dict[str, Dict[int, Any]]:
+    """Map metric name -> {instance id: value} from a /pmapi/fetch answer (validated shape)."""
+    values = fetch.get("values")
+    if not isinstance(values, list):
+        raise BridgeError("pmproxy fetch answer has no 'values' list")
+    out: Dict[str, Dict[int, Any]] = {}
+    for metric in values:
+        if not isinstance(metric, dict) or not isinstance(metric.get("name"), str):
+            raise BridgeError("pmproxy fetch answer has a malformed metric entry")
+        instances = metric.get("instances")
+        if not isinstance(instances, list):
+            raise BridgeError(f"pmproxy metric {metric['name']} has no instance list")
+        out[metric["name"]] = {
+            int(i.get("instance", -1)): i.get("value") for i in instances if isinstance(i, dict)
+        }
+    return out
+
+
+def _instance_names(indom: Dict[str, Any]) -> Dict[int, str]:
+    instances = indom.get("instances")
+    if not isinstance(instances, list):
+        raise BridgeError("pmproxy indom answer has no 'instances' list")
+    return {int(i["instance"]): str(i["name"]) for i in instances if isinstance(i, dict) and "instance" in i and "name" in i}
+
+
+def summarise(
+    values: Dict[str, Dict[int, Any]],
+    agent_names: Dict[int, str],
+    pmie_names: Dict[int, str],
+    previous: Optional[Tuple[float, Dict[str, Dict[int, Any]]]],
+    now: float,
+) -> Dict[str, Any]:
+    """Build the ``pcp`` block from one fetch (and the previous one, for counter rates).
+
+    pmie's instance named ``primary`` aliases the primary pmie process, so it is skipped to
+    avoid counting that process twice.
+    """
+    status = values.get("pmcd.agent.status", {})
+    failed = sorted(agent_names.get(i, str(i)) for i, v in status.items() if v not in (0, None))
+    pmie: List[Dict[str, Any]] = []
+    for inst, rules in sorted(values.get("pmcd.pmie.numrules", {}).items()):
+        if pmie_names.get(inst) == "primary":
+            continue
+        entry: Dict[str, Any] = {
+            "pid": inst,
+            "rules": rules,
+            "configfile": values.get("pmcd.pmie.configfile", {}).get(inst),
+        }
+        for counter in PMIE_COUNTERS:
+            key = counter.rsplit(".", 1)[1] + "_per_s"
+            entry[key] = None
+            if previous is not None:
+                dt = now - previous[0]
+                cur = values.get(counter, {}).get(inst)
+                old = previous[1].get(counter, {}).get(inst)
+                if dt > 0 and isinstance(cur, (int, float)) and isinstance(old, (int, float)) and cur >= old:
+                    entry[key] = round((cur - old) / dt, 3)
+        pmie.append(entry)
+    return {
+        "agents_total": len(status),
+        "agents_failed": failed,
+        "pmie": pmie,
+        "pmdasockets": "network.persocket.state" in values,
+    }
+
+
+def _http_json(url: str) -> Any:
+    """GET ``url`` and decode JSON; any failure becomes BridgeError (containment boundary)."""
+    try:
+        with urllib.request.urlopen(url, timeout=REQUEST_TIMEOUT_S) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except (urllib.error.URLError, OSError, ValueError, TimeoutError) as exc:
+        raise BridgeError(f"{type(exc).__name__}: {exc}") from exc
+
+
+class PmproxyBridge:
+    """Background poller publishing a host-verified ``pcp`` snapshot block."""
+
+    def __init__(
+        self,
+        base_url: Optional[str] = None,
+        fetcher: Fetcher = _http_json,
+        identity: Optional[Tuple[Optional[str], str]] = None,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        configured = base_url if base_url is not None else os.environ.get("HOST_STATS_PMPROXY", DEFAULT_URL)
+        self.base_url = configured.rstrip("/")
+        self.enabled = self.base_url.lower() != "off"
+        self._fetch = fetcher
+        self._identity = identity if identity is not None else local_identity()
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+        self._verified_at: Optional[float] = None
+        self._previous: Optional[Tuple[float, Dict[str, Dict[int, Any]]]] = None
+        self._names: Tuple[Dict[int, str], Dict[int, str]] = ({}, {})
+        self._published: Dict[str, Any] = {
+            "status": "disabled" if not self.enabled else "unreachable",
+            "url": self.base_url if self.enabled else None,
+            "error": None if not self.enabled else "not polled yet",
+            "updated_s_ago": None,
+        }
+        self._published_at: Optional[float] = None
+
+    # -- lifecycle ----------------------------------------------------------
+
+    def start(self) -> "PmproxyBridge":
+        if self.enabled and self._thread is None:
+            self._thread = threading.Thread(target=self._run, name="pmproxy-bridge", daemon=True)
+            self._thread.start()
+        return self
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=REQUEST_TIMEOUT_S * 3)
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            self.poll_once()
+            self._stop.wait(POLL_INTERVAL_S)
+
+    # -- polling ------------------------------------------------------------
+
+    def _url(self, path: str, **params: str) -> str:
+        return f"{self.base_url}{path}" + (f"?{urllib.parse.urlencode(params)}" if params else "")
+
+    def poll_once(self) -> None:
+        """One poll; publishes a new block. Never raises (containment)."""
+        if not self.enabled:
+            return
+        now = self._clock()
+        try:
+            block = self._poll(now)
+        except BridgeError as exc:
+            self._verified_at = None
+            self._previous = None
+            block = {"status": "unreachable", "error": str(exc)}
+        block["url"] = self.base_url
+        block.setdefault("error", None)
+        with self._lock:
+            self._published = block
+            self._published_at = now
+
+    def _poll(self, now: float) -> Dict[str, Any]:
+        if self._verified_at is None or now - self._verified_at >= IDENTITY_RECHECK_S:
+            context = self._fetch(self._url("/pmapi/context"))
+            if not isinstance(context, dict):
+                raise BridgeError("pmproxy context answer is not an object")
+            labels = context.get("labels") if isinstance(context.get("labels"), dict) else {}
+            verdict = classify_identity(labels, *self._identity)
+            if verdict != "connected":
+                self._verified_at = None
+                self._previous = None
+                remote = labels.get("hostname") or "unknown host"
+                return {"status": verdict, "error": f"pmproxy reports {remote}, not this host"}
+            self._names = (
+                _instance_names(self._fetch(self._url("/pmapi/indom", name="pmcd.agent.status"))),
+                _instance_names(self._fetch(self._url("/pmapi/indom", name="pmcd.pmie.numrules"))),
+            )
+            self._verified_at = now
+        fetch = self._fetch(self._url("/pmapi/fetch", names=",".join(FETCH_NAMES)))
+        if not isinstance(fetch, dict):
+            raise BridgeError("pmproxy fetch answer is not an object")
+        values = _values_by_name(fetch)
+        block = summarise(values, self._names[0], self._names[1], self._previous, now)
+        self._previous = (now, values)
+        block["status"] = "connected"
+        return block
+
+    # -- consumer side ------------------------------------------------------
+
+    def snapshot(self) -> Dict[str, Any]:
+        """The last published block (a copy), with its age; never blocks on the network."""
+        with self._lock:
+            block = dict(self._published)
+            at = self._published_at
+        block["updated_s_ago"] = None if at is None else round(self._clock() - at, 1)
+        return block
