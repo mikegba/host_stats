@@ -191,6 +191,8 @@
     function describePcp(pcp) {
       if (!pcp || pcp.status === "disabled") return "PCP pmproxy bridge: off (HOST_STATS_PMPROXY=off)";
       if (pcp.status !== "connected") return `PCP pmproxy: ${pcp.status} — ${pcp.error || "no detail"}`;
+      // Same rule as pcp_bridge.describe(): a connected block older than 3 polls (15 s) is stale.
+      if (isMeasured(pcp.updated_s_ago) && pcp.updated_s_ago > 15) return `PCP pmproxy: stale — last poll ${pcp.updated_s_ago.toFixed(0)}s ago (the bridge stopped publishing)`;
       const pmie = pcp.pmie || [];
       const rules = pmie.reduce((n, p) => n + (p.rules || 0), 0);
       const rates = pmie.map(p => p.true_per_s).filter(v => v !== null && v !== undefined);
@@ -271,10 +273,14 @@
           if (c.slo) {
             c.slo.lens_a.cur_minute_good = false;
             c.slo.lens_a.compliance_pct = 98.36;
-            c.slo.lens_a.budget_left_min = 197;
             c.slo.lens_a.bad_minutes = 4;
+            c.slo.lens_a.budget_left_min = Math.max(0, c.slo.lens_a.budget_total_min - 4);
             c.slo.lens_a.compliance_history = c.slo.lens_a.compliance_history.map((v, i) => i >= tailStart ? 98.36 : v);
-            c.slo.slis.forEach(s => { if (s.id === "SLI-A6") { s.good = false; s.detail = "I/O PSI 46.2% (>40% threshold breached)"; } });
+            // The budget and burn charts follow the scenario's own figures (sims only; issue #4 removes them).
+            c.slo.lens_a.budget_history = c.slo.lens_a.budget_history.map((v, i) => i >= tailStart ? c.slo.lens_a.budget_left_min : v);
+            c.slo.burn_fast_history = c.slo.burn_fast_history.map((v, i) => i >= tailStart ? 18.2 : v);
+            c.slo.burn_slow_history = c.slo.burn_slow_history.map((v, i) => i >= tailStart ? 6.8 : v);
+            c.slo.slis.forEach(s => { if (s.id === "SLI-A6") { s.good = false; s.compliance_pct = 91.7; s.detail = "I/O PSI 46.2% (>40% threshold breached)"; } });
           }
           return c;
         }
@@ -303,10 +309,13 @@
           if (c.slo) {
             c.slo.lens_a.cur_minute_good = false;
             c.slo.lens_a.compliance_pct = 96.72;
-            c.slo.lens_a.budget_left_min = 195;
             c.slo.lens_a.bad_minutes = 6;
+            c.slo.lens_a.budget_left_min = Math.max(0, c.slo.lens_a.budget_total_min - 6);
             c.slo.lens_a.compliance_history = c.slo.lens_a.compliance_history.map((v, i) => i >= tailStart ? 96.72 : v);
-            c.slo.slis.forEach(s => { if (s.id === "SLI-A5") { s.good = false; s.detail = osText("Commit 95.2% (>=92%), Mem Full PSI 24.6% (>10%)", "Backing 95.2% (>=92%), Mem Full PSI 24.6% (>10%)"); } });
+            // The budget and burn charts follow the scenario's own figures (sims only; issue #4 removes them).
+            c.slo.lens_a.budget_history = c.slo.lens_a.budget_history.map((v, i) => i >= tailStart ? c.slo.lens_a.budget_left_min : v);
+            c.slo.burn_fast_history = c.slo.burn_fast_history.map((v, i) => i >= tailStart ? 19.4 : v);
+            c.slo.slis.forEach(s => { if (s.id === "SLI-A5") { s.good = false; s.compliance_pct = 93.3; s.detail = osText("Commit 95.2% (>=92%), Mem Full PSI 24.6% (>10%)", "Backing 95.2% (>=92%), Mem Full PSI 24.6% (>10%)"); } });
           }
           return c;
         }
@@ -335,10 +344,13 @@
           if (c.slo) {
             c.slo.lens_a.cur_minute_good = false;
             c.slo.lens_a.compliance_pct = 98.36;
-            c.slo.lens_a.budget_left_min = 198;
             c.slo.lens_a.bad_minutes = 3;
+            c.slo.lens_a.budget_left_min = Math.max(0, c.slo.lens_a.budget_total_min - 3);
             c.slo.lens_a.compliance_history = c.slo.lens_a.compliance_history.map((v, i) => i >= tailStart ? 98.36 : v);
-            c.slo.slis.forEach(s => { if (s.id === "SLI-A4") { s.good = false; s.detail = "CPU PSI 42.0% (>25%), IRQ Full PSI 26.2% (>15%)"; } });
+            // The budget and burn charts follow the scenario's own figures (sims only; issue #4 removes them).
+            c.slo.lens_a.budget_history = c.slo.lens_a.budget_history.map((v, i) => i >= tailStart ? c.slo.lens_a.budget_left_min : v);
+            c.slo.burn_fast_history = c.slo.burn_fast_history.map((v, i) => i >= tailStart ? 16.5 : v);
+            c.slo.slis.forEach(s => { if (s.id === "SLI-A4") { s.good = false; s.compliance_pct = 93.3; s.detail = "CPU PSI 42.0% (>25%), IRQ Full PSI 26.2% (>15%)"; } });
           }
           return c;
         }
@@ -397,15 +409,18 @@
     }
 
     function showTooltip(metricKey) {
+      // metricKey comes from a data-* attribute (decoded): escape it again before any lookup
+      // or display. Catalog strings are already escaped, so they go in as innerHTML.
+      metricKey = escapeHtml(metricKey);
       const m = catalog[metricKey];
       if (!m) return;
-      document.getElementById("tt-name").textContent = m.display_name || metricKey;
-      document.getElementById("tt-pmid").textContent = m.pmid || "";
-      document.getElementById("tt-type").textContent = m.type || "";
-      document.getElementById("tt-sem").textContent = m.sem || "";
-      document.getElementById("tt-units").textContent = m.units || "";
-      document.getElementById("tt-oneline").textContent = m.oneline || "";
-      document.getElementById("tt-help").textContent = m.helptext || "";
+      document.getElementById("tt-name").innerHTML = m.display_name || metricKey;
+      document.getElementById("tt-pmid").innerHTML = m.pmid || "";
+      document.getElementById("tt-type").innerHTML = m.type || "";
+      document.getElementById("tt-sem").innerHTML = m.sem || "";
+      document.getElementById("tt-units").innerHTML = m.units || "";
+      document.getElementById("tt-oneline").innerHTML = m.oneline || "";
+      document.getElementById("tt-help").innerHTML = m.helptext || "";
     }
 
     function setSource(src) {
@@ -429,6 +444,60 @@
     }
 
     // Multi-Series Time-Series SVG Chart Builder for App 1 (Fixed Y-Axes + Overflow Marker + Legend Below Plot)
+    // History arrays use null for a gap (no sample yet, or none in that bucket). A gap must
+    // never be drawn as a zero: these helpers give the measured values and measured runs.
+    function isMeasured(v) { return typeof v === "number" && !Number.isNaN(v); }
+    // Every string in /api/stats is untrusted: process command lines, mount points, interface
+    // names, pmproxy replies. escapeApiStrings() HTML-escapes all of them (and the keys) once, on
+    // arrival, so a template that places one in innerHTML or in an attribute renders it as text.
+    // Inline event handlers never take API values directly: they read a data-* attribute, because
+    // the browser decodes an attribute's entities before it runs the handler.
+    function escapeHtml(s) {
+      return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+    }
+    function escapeApiStrings(v) {
+      if (typeof v === "string") return escapeHtml(v);
+      if (Array.isArray(v)) return v.map(escapeApiStrings);
+      if (v && typeof v === "object") {
+        const out = {};
+        for (const k of Object.keys(v)) out[escapeHtml(k)] = escapeApiStrings(v[k]);
+        return out;
+      }
+      return v;
+    }
+    // Tri-state verdicts from the API: true good, false bad, null not judged (an input was not
+    // measured). A not-judged verdict is shown as such, never as good or bad.
+    function verdictKey(v) { return v === true ? "good" : (v === false ? "bad" : "unknown"); }
+    // Whether a signal is modelled, not measured: platform.provenance[key] says "synthesized"
+    // (PSI on Windows, or on a Linux host without kernel PSI). Every PSI display labels it.
+    function isModelled(d, key) {
+      const src = ((d && d.platform && d.platform.provenance) || {})[key];
+      return typeof src === "string" && src.startsWith("synthesized");
+    }
+    // A "MODELLED" chip; its title is the provenance text (HTML-escaped on arrival).
+    function modelledChip(d, key) {
+      if (!isModelled(d, key)) return "";
+      return `<span class="ml-1 px-1 rounded text-[9px] font-bold font-mono bg-slate-700/60 text-slate-200 border border-slate-500/50" title="${d.platform.provenance[key]}">MODELLED</span>`;
+    }
+    function fmtMeasured(v, digits, unit) { return isMeasured(v) ? `${v.toFixed(digits)}${unit}` : "—"; }
+    function windowHours(slo) { return Math.round((slo.window_min || 1440) / 60); }
+    function numericValues(arr) { return (arr || []).filter(isMeasured); }
+    function lastNumeric(arr) {
+      for (let i = (arr || []).length - 1; i >= 0; i--) if (isMeasured(arr[i])) return arr[i];
+      return null;
+    }
+    function seriesSegments(arr) {
+      const segs = [];
+      let cur = [];
+      (arr || []).forEach((v, i) => {
+        if (isMeasured(v)) cur.push([i, v]);
+        else if (cur.length) { segs.push(cur); cur = []; }
+      });
+      if (cur.length) segs.push(cur);
+      return segs;
+    }
+
     function svgMultiTimeSeries({
       seriesList,
       yMin = 0,
@@ -450,8 +519,9 @@
 
       let peakVal = yMin;
       seriesList.forEach(s => {
-        if (s.data && s.data.length) {
-          const m = Math.max(...s.data);
+        const nums = numericValues(s.data);
+        if (nums.length) {
+          const m = Math.max(...nums);
           if (m > peakVal) peakVal = m;
         }
       });
@@ -493,16 +563,23 @@
       seriesList.forEach(s => {
         const arr = s.data || [];
         if (!arr.length) return;
-        const pts = arr.map((v, idx) => {
-          const px = padL + (idx / Math.max(1, arr.length - 1)) * plotW;
-          const py = yToPx(v);
-          return `${px.toFixed(1)},${py.toFixed(1)}`;
+        const xOf = idx => padL + (idx / Math.max(1, arr.length - 1)) * plotW;
+        // One line (and fill) per measured run; a lone point gets a dot so it stays visible.
+        seriesSegments(arr).forEach(seg => {
+          const pts = seg.map(([idx, v]) => `${xOf(idx).toFixed(1)},${yToPx(v).toFixed(1)}`);
+          if (seg.length === 1) {
+            const [px, py] = pts[0].split(",");
+            svg += `<circle cx="${px}" cy="${py}" r="1.6" fill="${s.color}" />`;
+            return;
+          }
+          if (s.fillOpacity) {
+            const x0 = xOf(seg[0][0]).toFixed(1);
+            const x1 = xOf(seg[seg.length - 1][0]).toFixed(1);
+            const areaPts = `${x0},${padT + plotH} ` + pts.join(" ") + ` ${x1},${padT + plotH}`;
+            svg += `<polygon points="${areaPts}" fill="${s.color}" fill-opacity="${s.fillOpacity}" />`;
+          }
+          svg += `<polyline fill="none" stroke="${s.color}" stroke-width="1.9" points="${pts.join(" ")}" />`;
         });
-        if (s.fillOpacity) {
-          const areaPts = `${padL},${padT + plotH} ` + pts.join(" ") + ` ${padL + plotW},${padT + plotH}`;
-          svg += `<polygon points="${areaPts}" fill="${s.color}" fill-opacity="${s.fillOpacity}" />`;
-        }
-        svg += `<polyline fill="none" stroke="${s.color}" stroke-width="1.9" points="${pts.join(" ")}" />`;
       });
 
       if (hasOverflow) {
@@ -518,9 +595,9 @@
       const legendHtml = seriesList.some(s => s.name)
         ? `<div class="flex flex-wrap items-center gap-3 text-[11px] font-mono text-slate-300 pt-1">
             ${seriesList.filter(s => s.name).map(s => {
-              const lastVal = (s.data && s.data.length) ? s.data[s.data.length - 1] : 0;
+              const lastVal = lastNumeric(s.data);
               const fmtVal = typeof lastVal === "number" ? (lastVal % 1 === 0 ? lastVal : lastVal.toFixed(1)) : lastVal;
-              return `<span class="flex items-center gap-1"><span class="w-2.5 h-1.5 rounded-xs inline-block" style="background:${s.color}"></span><span>${s.name}: <strong>${fmtVal}${unit}</strong></span></span>`;
+              return `<span class="flex items-center gap-1"><span class="w-2.5 h-1.5 rounded-xs inline-block" style="background:${s.color}"></span><span>${s.name}: <strong>${lastVal === null ? "—" : `${fmtVal}${unit}`}</strong></span></span>`;
             }).join("")}
           </div>`
         : "";
@@ -534,8 +611,9 @@
       PLATFORM_OS = (d.platform && d.platform.os) || "windows";
       applyStaticOsText();
 
-      document.getElementById("host-title").textContent = `host_stats — ${d.hostname} (${d.ncpu} Logical Cores)`;
-      document.getElementById("host-clock").textContent = `Updated ${d.timestamp} (${d.utc_timestamp || ''})`;
+      // API strings arrive escaped (escapeApiStrings), so they are set as HTML, not text.
+      document.getElementById("host-title").innerHTML = `host_stats — ${d.hostname} (${d.ncpu} Logical Cores)`;
+      document.getElementById("host-clock").innerHTML = `Updated ${d.timestamp} (${d.utc_timestamp || ''})`;
 
       const srcs = [
         ["live", "LIVE (Native + PCP)"],
@@ -604,7 +682,7 @@
         },
         {
           id: "psi",
-          title: "PSI",
+          title: isModelled(d, "psi") ? "PSI (MODEL)" : "PSI",
           metric: "kernel.all.pressure.io.some.avg",
           th: themeClasses(themes.psi),
           val: `${maxPsi.toFixed(1)}%`,
@@ -627,23 +705,38 @@
           title: "SLO %",
           metric: "kernel.all.pressure.cpu.some.avg",
           th: themeClasses(
-            d.slo && (!d.slo.lens_a.cur_minute_good || !d.slo.lens_b.cur_minute_good)
+            d.slo && (d.slo.lens_a.cur_minute_good === false || d.slo.lens_b.cur_minute_good === false)
               ? { level: "impact" }
               : { level: "nominal" }
           ),
-          val: d.slo ? `${Math.min(d.slo.lens_a.compliance_pct, d.slo.lens_b.compliance_pct).toFixed(1)}%` : "100%",
-          right: `<span class="text-xs font-mono ${d.slo && d.slo.lens_a.cur_minute_good && d.slo.lens_b.cur_minute_good ? "text-emerald-400" : "text-rose-400"}">${d.slo && d.slo.lens_a.cur_minute_good && d.slo.lens_b.cur_minute_good ? "GOOD" : "BURN"}</span>`
+          // The worse of the two lenses; "—" until both are judged, so one lens is never
+          // shown as if it were the host's figure.
+          val: d.slo && numericValues([d.slo.lens_a.compliance_pct, d.slo.lens_b.compliance_pct]).length === 2
+            ? `${Math.min(d.slo.lens_a.compliance_pct, d.slo.lens_b.compliance_pct).toFixed(1)}%`
+            : "—",
+          right: (() => {
+            const k = !d.slo ? "unknown"
+              : (d.slo.lens_a.cur_minute_good === false || d.slo.lens_b.cur_minute_good === false) ? "bad"
+              : (d.slo.lens_a.cur_minute_good === true && d.slo.lens_b.cur_minute_good === true) ? "good" : "unknown";
+            const cls = { good: "text-emerald-400", bad: "text-rose-400", unknown: "text-slate-400" }[k];
+            return `<span class="text-xs font-mono ${cls}">${{ good: "GOOD", bad: "BURN", unknown: "NOT JUDGED" }[k]}</span>`;
+          })()
         }
       ];
 
       // Band 1: SLO Compliance Time-Series Cards (Lens A & Lens B)
       if (d.slo) {
         const renderLensCard = (lens, colorHex) => {
-          const met = lens.compliance_pct >= lens.objective_pct && lens.cur_minute_good;
-          const borderCls = met ? "border-emerald-500/30 bg-[#101823]" : "border-rose-500/60 bg-rose-500/10";
-          const badgeCls = lens.cur_minute_good
-            ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
-            : "bg-rose-500/20 text-rose-300 border-rose-500/50";
+          const minute = verdictKey(lens.cur_minute_good);
+          const met = isMeasured(lens.compliance_pct) && lens.compliance_pct >= lens.objective_pct && minute !== "bad";
+          // Neutral until judged: an unmeasured lens is neither met (green) nor missed (red).
+          const borderCls = !isMeasured(lens.compliance_pct) ? "border-slate-600/50 bg-[#101823]"
+            : met ? "border-emerald-500/30 bg-[#101823]" : "border-rose-500/60 bg-rose-500/10";
+          const badgeCls = {
+            good: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
+            bad: "bg-rose-500/20 text-rose-300 border-rose-500/50",
+            unknown: "bg-slate-500/15 text-slate-300 border-slate-500/40"
+          }[minute];
           return `
             <div onclick="selectModule('slo')" class="glass-card border ${borderCls} rounded-xl p-2.5 cursor-pointer hover:border-sky-400/60 transition space-y-1.5 shadow-lg">
               <div class="flex items-center justify-between gap-2">
@@ -652,15 +745,15 @@
                   <div class="text-[11px] text-slate-400">${lens.subtitle}</div>
                 </div>
                 <span class="px-2 py-0.5 rounded text-[11px] font-mono font-bold border ${badgeCls}">
-                  ${lens.cur_minute_good ? "MINUTE: GOOD" : "MINUTE: BAD (BURNING)"}
+                  ${{ good: "MINUTE: GOOD", bad: "MINUTE: BAD (BURNING)", unknown: "MINUTE: NOT JUDGED" }[minute]}
                 </span>
               </div>
               <div class="flex flex-wrap items-baseline justify-between gap-2 font-mono text-xs">
-                <span>Compliance: <strong class="text-sm ${met ? 'text-emerald-400' : 'text-rose-400'}">${lens.compliance_pct.toFixed(2)}%</strong> (≥${lens.objective_pct.toFixed(2)}%)</span>
-                <span>Budget: <strong class="text-emerald-300">${lens.budget_left_min}m</strong>/${lens.budget_28d_min}m</span>
+                <span>Compliance: <strong class="text-sm ${!isMeasured(lens.compliance_pct) ? 'text-slate-400' : (met ? 'text-emerald-400' : 'text-rose-400')}">${fmtMeasured(lens.compliance_pct, 2, "%")}</strong> (≥${lens.objective_pct.toFixed(2)}%, last ${windowHours(d.slo)}h)</span>
+                <span>Budget: <strong class="text-emerald-300">${lens.budget_left_min.toFixed(1)}m</strong>/${lens.budget_total_min}m • Unknown ${fmtMeasured(lens.unknown_pct, 1, "%")} of ${windowHours(d.slo)}h</span>
               </div>
               ${svgMultiTimeSeries({
-                seriesList: [{ name: "Good-Minute %", data: lens.compliance_history || Array(60).fill(lens.compliance_pct), color: colorHex, fillOpacity: 0.12 }],
+                seriesList: [{ name: "Good-Minute %", data: lens.compliance_history, color: colorHex, fillOpacity: 0.12 }],
                 yMin: 96.0,
                 yMax: 100.0,
                 thresholds: [{ value: lens.objective_pct, label: `${lens.objective_pct}% SLO`, shadeBelow: true }],
@@ -679,7 +772,7 @@
         return `
           <button
             onclick="selectModule('${m.id}')"
-            onmouseenter="showTooltip('${m.metric}')"
+            data-metric="${m.metric}" onmouseenter="showTooltip(this.dataset.metric)"
             class="flex items-center justify-between px-3 py-2 rounded-xl border ${m.th.pill} ${ring} transition text-left hover:border-sky-500/50">
             <div>
               <div class="text-xs font-bold tracking-wider text-slate-400">${m.title}</div>
@@ -691,7 +784,7 @@
       }).join("");
 
       // Right Column: host_stats Rule Alert Time Series + Rule List + real PCP pmie status
-      document.getElementById("pcp-pmie-status").textContent = describePcp(d.pcp);
+      document.getElementById("pcp-pmie-status").innerHTML = describePcp(d.pcp);
       const badge = document.getElementById("pmie-summary-badge");
       if (firedRules.length === 0) {
         badge.textContent = "0 ALERTS (HEALTHY)";
@@ -703,7 +796,7 @@
 
       document.getElementById("pmie-chart-box").innerHTML = svgMultiTimeSeries({
         seriesList: [
-          { name: "Active Alerts", data: d.events_history || Array(60).fill(0), color: "#f43f5e", fillOpacity: 0.16 }
+          { name: "Active Alerts", data: d.events_history, color: "#f43f5e", fillOpacity: 0.16 }
         ],
         yMin: 0,
         yMax: 4,
@@ -717,7 +810,7 @@
           ? (r.severity === "CRIT" ? "border-rose-500/50 bg-rose-500/15 text-rose-200" : "border-amber-500/50 bg-amber-500/15 text-amber-200")
           : "border-slate-800 glass-panel text-slate-400";
         return `
-          <div onmouseenter="showTooltip('${r.metric}')" class="p-2 rounded-xl border ${cls} flex items-center justify-between text-xs font-mono cursor-pointer">
+          <div data-metric="${r.metric}" onmouseenter="showTooltip(this.dataset.metric)" class="p-2 rounded-xl border ${cls} flex items-center justify-between text-xs font-mono cursor-pointer">
             <span class="font-bold truncate">${r.id} • ${r.name}</span>
             <span class="font-bold shrink-0 ml-2">${r.fired ? `[${r.severity}] ${r.value}` : `OK (${r.value})`}</span>
           </div>
@@ -922,7 +1015,7 @@
                 ${n.sockets.slice(0, 6).map(sk => `
                   <div onmouseenter="showTooltip('network.persocket.process_name')" class="px-3 py-1.5 rounded-lg glass-panel border flex items-center justify-between font-mono cursor-pointer hover:border-sky-500/40">
                     <span class="font-bold text-sky-400 truncate">${sk.process} <span class="text-slate-500">(${sk.pid})</span></span>
-                    <span class="text-emerald-400 font-bold shrink-0 ml-2">${sk.rtt_ms}ms • ${sk.state}</span>
+                    <span class="text-emerald-400 font-bold shrink-0 ml-2">${sk.rtt_ms == null ? "RTT n/a" : `${sk.rtt_ms}ms`} • ${sk.state}</span>
                   </div>
                 `).join("")}
               </div>
@@ -990,20 +1083,20 @@
               <div class="text-sm font-bold">Customer-Centric Good-Minute SLO &amp; Burn-Rate Time Series</div>
               <div class="text-xs font-mono text-slate-400">Measure: % of judged minutes where expectations were met for the entire 60s minute</div>
             </div>
-            <span class="px-2.5 py-1 rounded-lg text-xs font-mono font-bold border ${th.badge}">28d = 40,320m</span>
+            <span class="px-2.5 py-1 rounded-lg text-xs font-mono font-bold border ${th.badge}">In memory: last ${windowHours(d.slo)}h = ${d.slo.window_min}m</span>
           </div>
           <div class="p-3.5 space-y-3 text-xs">
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <div class="font-bold text-slate-200 mb-1">1. 28d Error Budget Remaining (Minutes)</div>
+                <div class="font-bold text-slate-200 mb-1">1. Error Budget Remaining, last ${windowHours(d.slo)}h (Minutes of ${d.slo.lens_a.budget_total_min})</div>
                 ${svgMultiTimeSeries({
                   seriesList: [
                     { name: "Lens A Rem", data: d.slo.lens_a.budget_history, color: "#34d399", fillOpacity: 0.12 },
                     { name: "Lens B Rem", data: d.slo.lens_b.budget_history, color: "#38bdf8", fillOpacity: 0.06 }
                   ],
                   yMin: 0,
-                  yMax: 205,
-                  thresholds: [{ value: 40, label: "40m Reserve", shadeBelow: true }],
+                  yMax: d.slo.lens_a.budget_total_min * 1.1,
+                  thresholds: [{ value: d.slo.lens_a.budget_total_min * 0.2, label: "20% Reserve", shadeBelow: true }],
                   unit: "m"
                 })}
               </div>
@@ -1011,8 +1104,8 @@
                 <div class="font-bold text-slate-200 mb-1">2. Multi-Window Burn Rate (x)</div>
                 ${svgMultiTimeSeries({
                   seriesList: [
-                    { name: "Fast (1h/5m)", data: d.slo.burn_fast_history, color: "#fb7185", fillOpacity: 0.15 },
-                    { name: "Slow (6h/30m)", data: d.slo.burn_slow_history, color: "#fbbf24", fillOpacity: 0.08 }
+                    { name: "Fast (last 1h)", data: d.slo.burn_fast_history, color: "#fb7185", fillOpacity: 0.15 },
+                    { name: "Slow (last 6h)", data: d.slo.burn_slow_history, color: "#fbbf24", fillOpacity: 0.08 }
                   ],
                   yMin: 0,
                   yMax: 20,
@@ -1023,9 +1116,12 @@
             </div>
             <div class="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-48 overflow-y-auto pr-1">
               ${slis.map(s => {
-                const cls = s.good
-                  ? "border-slate-800 glass-panel text-slate-200"
-                  : "border-rose-500/60 bg-rose-500/15 text-rose-200";
+                const k = verdictKey(s.good);
+                const cls = {
+                  good: "border-slate-800 glass-panel text-slate-200",
+                  bad: "border-rose-500/60 bg-rose-500/15 text-rose-200",
+                  unknown: "border-slate-600 bg-slate-500/10 text-slate-300"
+                }[k];
                 return `
                   <div class="p-2 rounded-xl border ${cls} flex items-center justify-between font-mono">
                     <div class="truncate">
@@ -1033,8 +1129,8 @@
                       <span class="font-semibold ml-1">${s.name}</span>
                       <div class="text-[10px] text-slate-400 truncate">${s.detail}</div>
                     </div>
-                    <span class="font-bold shrink-0 ml-2 ${s.good ? 'text-emerald-400' : 'text-rose-400'}">
-                      ${s.good ? 'GOOD' : 'BREACH'} (${s.objective_pct}%)
+                    <span class="font-bold shrink-0 ml-2 ${{ good: 'text-emerald-400', bad: 'text-rose-400', unknown: 'text-slate-400' }[k]}">
+                      ${{ good: 'GOOD', bad: 'BREACH', unknown: 'NOT JUDGED' }[k]} ${fmtMeasured(s.compliance_pct, 1, "%")} / ${s.objective_pct}%
                     </span>
                   </div>
                 `;
@@ -1047,7 +1143,7 @@
         pop.innerHTML = `
           <div class="px-4 py-2.5 border-b border-slate-800 flex items-center justify-between ${th.pill}">
             <div>
-              <div class="text-sm font-bold">Linux PSI Parity — Pressure Stall Time Series (% Wall Time Stalled • 3-Across Widescreen View)</div>
+              <div class="text-sm font-bold">${isModelled(d, "psi") ? "Modelled PSI (not kernel PSI)" : "Linux PSI"} — Pressure Stall Time Series (% Wall Time Stalled • 3-Across Widescreen View)${modelledChip(d, "psi")}</div>
               <div class="text-xs font-mono text-slate-400">kernel.all.pressure.{cpu,memory,io,irq}.{some,full}.avg</div>
             </div>
             <span class="px-2.5 py-1 rounded-lg text-xs font-mono font-bold border ${th.badge}">${rawTh.label}</span>
@@ -1100,10 +1196,13 @@
       try {
         const res = await fetch(`/api/stats?window=${selectedWindowSec}`, { cache: "no-store" });
         if (res.ok) {
-          liveData = await res.json();
+          liveData = escapeApiStrings(await res.json());
           renderDashboard(getEffectiveData());
         }
-      } catch (e) {}
+      } catch (err) {
+        // Logged, not swallowed: a render that throws must be visible (tests/validate_dashboards.py).
+        console.error("Failed to fetch or render /api/stats:", err);
+      }
     }
 
     updateWindowBadge();

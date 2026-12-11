@@ -11,8 +11,7 @@ import socket
 import threading
 import time
 import webbrowser
-from http.server import HTTPServer
-from .web_server import StatsHandler
+from .web_server import ResilientThreadingHTTPServer, StatsHandler, allowed_hosts
 
 
 def _port_is_open(host: str, port: int) -> bool:
@@ -28,6 +27,8 @@ def main() -> None:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--no-browser", action="store_true", help="Do not automatically open the browser")
+    parser.add_argument("--allow-host", action="append", default=[], metavar="NAME",
+                        help="another Host name to serve (repeatable); loopback and --host are always allowed")
     args = parser.parse_args()
 
     url = f"http://{args.host}:{args.port}/slo"
@@ -39,7 +40,9 @@ def main() -> None:
             webbrowser.open(url)
         return
 
-    srv = HTTPServer((args.host, args.port), StatsHandler)
+    # The same server class as web_server, so both entry points share the Host-header guard.
+    srv = ResilientThreadingHTTPServer((args.host, args.port), StatsHandler)
+    srv.allowed_hosts = allowed_hosts(args.host, args.allow_host)
     print(f"Starting host_stats App 2 (9-Band Good-Minute SLO & Impact Dashboard) at {url}")
     if not args.no_browser:
         threading.Timer(0.6, lambda: webbrowser.open(url)).start()

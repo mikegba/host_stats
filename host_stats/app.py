@@ -17,7 +17,7 @@ import tkinter as tk
 from typing import Dict, List, Optional, Tuple
 from .collector import create_collector
 from .pcp_bridge import describe as describe_pcp
-from .pcp_catalog import PCP_METRIC_CATALOG
+from .pcp_catalog import PCP_METRIC_CATALOG, is_modelled, order_rules_for_display
 
 BG_PILL = "#0f141d"
 BG_CARD = "#131924"
@@ -40,6 +40,54 @@ def _status_color(pct: float, warn: float = 70.0, crit: float = 88.0) -> str:
         return ACCENT_AMBER
     return ACCENT_BLUE
 
+
+
+def psi_prefix(snapshot: Dict) -> str:
+    """The prefix "Modelled " where this host's PSI is synthesized (Windows; Linux without kernel PSI), else "".
+
+    The pill prefixes every PSI label with it, so a modelled stall is never shown as kernel PSI.
+    """
+    return "Modelled " if is_modelled(snapshot, "psi") else ""
+
+
+def sparkline_runs(
+    series: list, x: int, y: int, w: int, h: int, max_val: float = 100.0
+) -> List[List[Tuple[int, int]]]:
+    """Canvas points for ``series``, split into runs at gaps.
+
+    ``None`` entries are gaps (no sample) and break the line. Each run is a list of (x, y)
+    pixel points inside the box (x, y, w, h); a run of one point is a lone measurement. The
+    y scale tops out at ``max_val`` or the largest measured value, whichever is larger.
+    """
+    measured = [v for v in series if v is not None]
+    if not measured:
+        return []
+    top = max(max_val, max(measured), 1.0)
+    n = len(series)
+    runs: List[List[Tuple[int, int]]] = []
+    run: List[Tuple[int, int]] = []
+    for i, val in enumerate(list(series) + [None]):
+        if val is None:
+            if run:
+                runs.append(run)
+            run = []
+            continue
+        px = x + int((i / max(1, n - 1)) * w)
+        py = y + h - int(min(1.0, val / top) * (h - 4)) - 2
+        run.append((px, py))
+    return runs
+
+
+POPOVER_BADGE_FONT = ("Consolas", 7, "bold")
+
+
+def popover_badge_width(label: str) -> int:
+    """Width in pixels of a popover's PSI badge box: 104, or wider for a longer label.
+
+    It grows by 6 px a character plus 12 px of padding, so the longer labels used where PSI is
+    modelled ("MODEL PSI CONTENTION") fit; tests/test_r10_fixes.py measures them in the badge font.
+    """
+    return max(104, 6 * len(label) + 12)
 
 class HostStatsDesktopApp:
     """Frameless menu-bar micro-widget pill + PCP-aware popover flyouts."""
@@ -276,7 +324,7 @@ class HostStatsDesktopApp:
         p_vals = [psi["cpu.some"][0], psi["memory.some"][0], psi["io.some"][0], psi["irq.full"][0]]
         max_psi = max(p_vals)
         p_col = themes["psi"]["fg"]
-        c.create_text(446, 11, text="PSI", fill=TEXT_MUTED, font=("Segoe UI", 7, "bold"), anchor="w")
+        c.create_text(446, 11, text="PSI (model)" if psi_prefix(d) else "PSI", fill=TEXT_MUTED, font=("Segoe UI", 7, "bold"), anchor="w")
         c.create_text(446, 26, text=f"{max_psi:.1f}%", fill=p_col, font=("Consolas", 8, "bold"), anchor="w")
         px = 496
         for pv in p_vals:
@@ -297,18 +345,15 @@ class HostStatsDesktopApp:
         c.create_text(560, 25, text=f"{n_fired} ALERT{'S' if n_fired != 1 else ''}", fill=pmie_col, font=("Consolas", 8, "bold"), anchor="w")
 
     def _draw_sparkline(self, c: tk.Canvas, x: int, y: int, w: int, h: int, series: list, color: str, max_val: float = 100.0) -> None:
+        """Draw ``series`` as a line; None entries are gaps (no sample), drawn as breaks."""
         c.create_rectangle(x, y, x + w, y + h, fill=BG_PANEL, outline=BORDER_COLOR)
-        if not series:
-            return
-        top = max(max_val, max(series) if series else 1.0, 1.0)
-        pts = []
-        n = len(series)
-        for i, val in enumerate(series):
-            px = x + int((i / max(1, n - 1)) * w)
-            py = y + h - int(min(1.0, val / top) * (h - 4)) - 2
-            pts.extend((px, py))
-        if len(pts) >= 4:
-            c.create_line(*pts, fill=color, width=2, smooth=True)
+        for run in sparkline_runs(series, x, y, w, h, max_val):
+            if len(run) == 1:
+                # A lone measured point between gaps: a dot, so it is not silently dropped.
+                px, py = run[0]
+                c.create_oval(px - 2, py - 2, px + 2, py + 2, fill=color, outline=color)
+            else:
+                c.create_line(*[v for pt in run for v in pt], fill=color, width=2, smooth=True)
 
     def _draw_pcp_tooltip_footer(self, c: tk.Canvas, default_metric: str) -> None:
         """Renders the bottom PCP Metric & Help Text (-T) mouseover inspector panel."""
@@ -360,8 +405,9 @@ class HostStatsDesktopApp:
 
         # Top PSI-aware header strip
         c.create_rectangle(0, 0, self.POP_W, 38, fill=th["bg"], outline="")
-        c.create_rectangle(self.POP_W - 118, 9, self.POP_W - 14, 29, fill=BG_PANEL, outline=th["border"])
-        c.create_text(self.POP_W - 66, 19, text=th["label"], fill=th["fg"], font=("Consolas", 7, "bold"))
+        badge_w = popover_badge_width(th["label"])
+        c.create_rectangle(self.POP_W - 14 - badge_w, 9, self.POP_W - 14, 29, fill=BG_PANEL, outline=th["border"])
+        c.create_text(self.POP_W - 14 - badge_w // 2, 19, text=th["label"], fill=th["fg"], font=POPOVER_BADGE_FONT)
 
         if mod == "cpu":
             cpu = d["cpu"]
@@ -463,7 +509,7 @@ class HostStatsDesktopApp:
             c.create_text(
                 14,
                 168,
-                text=f"PSI Memory Stall (10s/1m/5m): some={d['psi']['memory.some'][0]:.1f}%/{d['psi']['memory.some'][1]:.1f}%  full={d['psi']['memory.full'][0]:.1f}%",
+                text=f"{psi_prefix(d)}PSI Memory Stall (10s/1m/5m): some={d['psi']['memory.some'][0]:.1f}%/{d['psi']['memory.some'][1]:.1f}%  full={d['psi']['memory.full'][0]:.1f}%",
                 fill=th["fg"],
                 font=("Consolas", 8, "bold"),
                 anchor="w",
@@ -487,7 +533,7 @@ class HostStatsDesktopApp:
             c.create_text(
                 14,
                 50,
-                text=f"read_bytes: {dk['read_mb_s']:.2f} MB/s   |   write_bytes: {dk['write_mb_s']:.2f} MB/s   |   PSI io.some: {d['psi']['io.some'][0]:.1f}%",
+                text=f"read_bytes: {dk['read_mb_s']:.2f} MB/s   |   write_bytes: {dk['write_mb_s']:.2f} MB/s   |   {psi_prefix(d)}PSI io.some: {d['psi']['io.some'][0]:.1f}%",
                 fill=TEXT_MUTED,
                 font=("Consolas", 8),
                 anchor="w",
@@ -545,7 +591,11 @@ class HostStatsDesktopApp:
 
         elif mod == "psi":
             psi = d["psi"]
-            c.create_text(14, 19, text=self._os_text("Linux PSI Parity • kernel.all.pressure.*", "Linux PSI (native) • kernel.all.pressure.*"), fill=TEXT_MAIN, font=("Segoe UI", 10, "bold"), anchor="w")
+            title = (
+                "Modelled PSI (not kernel PSI) • kernel.all.pressure.*" if psi_prefix(d)
+                else "Linux PSI (native) • kernel.all.pressure.*"
+            )
+            c.create_text(14, 19, text=title, fill=TEXT_MAIN, font=("Segoe UI", 10, "bold"), anchor="w")
             rows = [
                 ("cpu.some", "kernel.all.pressure.cpu.some.avg", self._os_text("Runnable threads delayed by CPU / DPC", "Runnable tasks delayed waiting for a CPU")),
                 ("memory.some", "kernel.all.pressure.memory.some.avg", "Threads stalled on synchronous page-ins"),
@@ -580,7 +630,9 @@ class HostStatsDesktopApp:
             fired_count = sum(1 for r in rules if r["fired"])
             c.create_text(14, 19, text=f"host_stats rules ({fired_count} Active)", fill=TEXT_MAIN, font=("Segoe UI", 10, "bold"), anchor="w")
             c.create_text(14, 37, text=describe_pcp(d.get("pcp", {"status": "disabled"}))[:78], fill=TEXT_MUTED, font=("Consolas", 7), anchor="w")
-            for idx, r in enumerate(rules[:10]):
+            # Fired rules first, so a fired rule is never hidden behind a quiet one (if more than
+            # 10 fire, the lowest-severity fired rules are cut).
+            for idx, r in enumerate(order_rules_for_display(rules, limit=10)):
                 ry = 54 + idx * 35
                 self._register_hover(10, ry - 6, self.POP_W - 10, ry + 26, r["metric"])
                 badge_col = (ACCENT_RED if r["severity"] == "CRIT" else ACCENT_AMBER) if r["fired"] else ACCENT_GREEN

@@ -32,6 +32,7 @@ from __future__ import annotations
 import os
 import platform
 import pwd
+import re
 import socket
 import struct
 import time
@@ -40,6 +41,7 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 from .collector import HostTelemetryCollector
+from .pcp_catalog import resolve_late_names, socket_attribution
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -236,6 +238,125 @@ def parse_proc_pid_stat(text: str) -> Tuple[str, int, int, int]:
     return comm, utime + stime, minflt + majflt, threads
 
 
+_INTERPRETERS = re.compile(r"^(python[0-9.]*|pypy[0-9.]*|node|perl|ruby|java|bash|sh|php[0-9.]*)$")
+_NAME_MAX = 40
+
+
+def socket_owner_hidden(pid: int, sock_uid: int, inode: int, denied_uids: Set[int]) -> bool:
+    """Whether the OS hid a socket's owning process from this collector.
+
+    A socket's owner is found by matching its inode in ``/proc/<pid>/fd``. ``denied_uids`` are
+    the uids of processes whose ``fd`` directory this collector was refused (PermissionError,
+    as measured by :func:`scan_socket_owners`): other users' processes when unprivileged, and
+    also processes of our own uid that are non-dumpable or carry file capabilities. An
+    unmatched socket is hidden when a process of its uid refused us; when nothing of that uid
+    was refused (running as root or with CAP_DAC_READ_SEARCH, say), it is genuinely
+    unattributed. A socket with inode 0 is held by no process (a connection still waiting in a
+    listener's accept queue, or a socket the kernel owns): never hidden, and counted as
+    ``unowned`` by :func:`~host_stats.pcp_catalog.socket_attribution`.
+
+    Limits: refusal is tracked per uid, not per process, so while any process of a uid refuses
+    us, every unmatched socket of that uid counts as hidden. With /proc mounted hidepid=2 (or
+    systemd ProtectProc=invisible) other users' processes are absent from /proc instead of
+    refusing, so their sockets read as unattributed.
+    """
+    return pid < 0 and inode != 0 and sock_uid in denied_uids
+
+
+def read_process_names(pids: Set[int]) -> Dict[int, str]:
+    """Display names of ``pids`` read from /proc now; a process that has exited is left out.
+
+    Used for socket owners the process scan missed (they started after it): the same name as
+    the scan would give, from ``stat``'s comm and the command line (:func:`process_display_name`).
+    """
+    names: Dict[int, str] = {}
+    for pid in pids:
+        try:
+            comm = parse_proc_pid_stat(_read(f"/proc/{pid}/stat"))[0]
+        except (OSError, ValueError, IndexError):
+            continue  # exited
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as fh:
+                comm = process_display_name(fh.read(4096), comm)
+        except OSError:
+            pass  # exited after stat: keep the name from stat
+        names[pid] = comm
+    return names
+
+
+def process_display_name(cmdline: bytes, comm: str) -> str:
+    """Readable process name from /proc/<pid>/cmdline (NUL-separated), falling back to comm.
+
+    ``comm`` is truncated to 15 characters and threads can rename it (e.g. Python's
+    "MainThread"), so the command line is preferred: the basename of argv[0]; for an
+    interpreter, plus the module (``-m mod``) or script it runs. A process that rewrote its
+    argv[0] into a title (``sshd: mg [priv]``) keeps that title. Kernel threads have no
+    command line and keep ``comm``. The result is at most 40 characters.
+    """
+    args = [a.decode("utf-8", "replace") for a in cmdline.split(b"\x00") if a]
+    if not args:
+        return comm[:_NAME_MAX]
+    argv0 = args[0]
+    if " " in argv0 and "/" not in argv0.split(" ", 1)[0]:
+        return argv0[:_NAME_MAX]
+    base = os.path.basename(argv0.split(" ", 1)[0]) or comm
+    if _INTERPRETERS.match(base):
+        rest = args[1:]
+        if "-m" in rest and rest.index("-m") + 1 < len(rest):
+            return f"{base} {rest[rest.index('-m') + 1]}"[:_NAME_MAX]
+        target = next((a for a in rest if not a.startswith("-")), None)
+        if target:
+            return f"{base} {os.path.basename(target)}"[:_NAME_MAX]
+    return base[:_NAME_MAX]
+
+
+RETRANS_WINDOW_S = 60.0
+
+
+@dataclass(frozen=True)
+class RetransRate:
+    """System-wide TCP retransmissions: the count since the previous sample, and the window's ratio.
+
+    ``pct`` is retransmitted segments as % of segments sent, and ``out_segs_per_s`` the send rate,
+    both over up to the last :data:`RETRANS_WINDOW_S` seconds; each is None when no earlier
+    sample falls in the window (the first sample, or the first after a gap of more than 60 s).
+    """
+
+    delta: int
+    pct: Optional[float]
+    out_segs_per_s: Optional[float]
+
+
+def windowed_retrans(window: deque[Tuple[float, int, int]], now: float, retrans: int, out: int) -> RetransRate:
+    """Add one ``/proc/net/snmp`` reading to ``window`` and rate it against the window's oldest one.
+
+    ``window`` holds (monotonic seconds, RetransSegs, OutSegs) readings, oldest first; readings older
+    than :data:`RETRANS_WINDOW_S` before ``now`` are dropped. A counter that went backwards (a
+    reset) counts as zero. With no segment sent in the window the ratio is 0.0 when none was
+    retransmitted and 100.0 when some were (every segment that left was a retransmission).
+    """
+    previous = window[-1] if window else None
+    while window and now - window[0][0] > RETRANS_WINDOW_S:
+        window.popleft()
+    base = window[0] if window else None
+    window.append((now, retrans, out))
+    delta = max(0, retrans - previous[1]) if previous is not None else 0
+    if base is None or now <= base[0]:
+        return RetransRate(delta, None, None)
+    d_retrans = max(0, retrans - base[1])
+    d_out = max(0, out - base[2])
+    if d_out:
+        pct = round(d_retrans * 100.0 / d_out, 2)
+    else:
+        pct = 100.0 if d_retrans else 0.0
+    return RetransRate(delta, pct, round(d_out / (now - base[0]), 1))
+
+
+def optional_percentile(values: Sequence[float], pct: float) -> Optional[float]:
+    """Nearest-rank percentile of ``values`` rounded to 0.1, or None when there are none."""
+    return round(nearest_rank_percentile(values, pct), 1) if values else None
+
+
 def nearest_rank_percentile(values: Sequence[float], pct: float) -> float:
     """Nearest-rank percentile of ``values`` (0 < pct <= 100); 0.0 for an empty input."""
     if not values:
@@ -379,15 +500,19 @@ def sock_diag_dump(family: int) -> List[TcpSocket]:
                 off += (ln + 3) & ~3
 
 
-def map_socket_inodes_to_pids(wanted: Set[int]) -> Dict[int, int]:
+def scan_socket_owners(wanted: Set[int]) -> Tuple[Dict[int, int], Set[int]]:
     """Resolve socket inodes to owning PIDs by scanning /proc/<pid>/fd.
 
-    Only processes whose fd directory is readable by this user are examined (all of them
-    when running as root). Stops as soon as every wanted inode is found.
+    Returns ``(owners, denied_uids)``: inode -> PID for every wanted inode found, and the uids
+    of processes whose ``fd`` directory this collector was refused (PermissionError), which
+    :func:`socket_owner_hidden` uses to tell a hidden owner from a missing one. A process that
+    exits during the scan is skipped. Stops as soon as every wanted inode is found; the denied
+    set is then partial, which does not matter because no wanted socket is unmatched.
     """
     found: Dict[int, int] = {}
+    denied: Set[int] = set()
     if not wanted:
-        return found
+        return found, denied
     with os.scandir("/proc") as it:
         for entry in it:
             if not entry.name.isdigit():
@@ -395,6 +520,12 @@ def map_socket_inodes_to_pids(wanted: Set[int]) -> Dict[int, int]:
             fd_dir = f"/proc/{entry.name}/fd"
             try:
                 fds = os.listdir(fd_dir)
+            except PermissionError:
+                try:
+                    denied.add(entry.stat().st_uid)
+                except OSError:
+                    pass
+                continue
             except OSError:
                 continue
             for fd in fds:
@@ -408,7 +539,7 @@ def map_socket_inodes_to_pids(wanted: Set[int]) -> Dict[int, int]:
                         found[inode] = int(entry.name)
             if len(found) == len(wanted):
                 break
-    return found
+    return found, denied
 
 
 def _username(uid: int) -> str:
@@ -430,10 +561,6 @@ class LinuxHostTelemetryCollector(HostTelemetryCollector):
     from :class:`HostTelemetryCollector` and overrides only the raw kernel queries.
     """
 
-    #: Seed the pre-history flat at the first real sample instead of with a synthetic
-    #: wave; see the Deferred Work Register in docs/LINUX_PORT.md.
-    _SEED_WAVE_AMPLITUDE = 0.0
-
     #: Number of 1-second await samples the temporal disk-latency percentiles span.
     _AWAIT_WINDOW = 60
 
@@ -445,11 +572,17 @@ class LinuxHostTelemetryCollector(HostTelemetryCollector):
         self._prev_cpu_times: Optional[List[CpuTimes]] = None
         self._prev_disk: Optional[Tuple[float, Dict[str, DiskCounters]]] = None
         self._prev_psi_totals: Optional[Tuple[float, Dict[str, int]]] = None
-        self._prev_tcp_snmp: Optional[Dict[str, int]] = None
+        self._tcp_snmp_window: deque[Tuple[float, int, int]] = deque()
         self._r_await_window: deque[float] = deque(maxlen=self._AWAIT_WINDOW)
         self._w_await_window: deque[float] = deque(maxlen=self._AWAIT_WINDOW)
         self._physical_disks = self._discover_physical_disks()
-        self._has_kernel_psi = os.path.isdir("/proc/pressure")
+        # PSI is used only if the cpu, memory and io pressure files all parse with a "some" line.
+        # With psi=0 (or CONFIG_PSI_DEFAULT_DISABLED) reading them fails; a container may mask
+        # them to /dev/null (empty) or hide only some. Otherwise the model is used, marked synthesized.
+        self._has_kernel_psi = all(
+            "some" in parse_pressure(_read_optional(f"/proc/pressure/{res}") or "")
+            for res in ("cpu", "memory", "io")
+        )
         self._has_irq_psi = _read_optional("/proc/pressure/irq") is not None
         self._sock_diag_error: Optional[str] = None
         self._uid_names: Dict[int, str] = {}
@@ -474,9 +607,13 @@ class LinuxHostTelemetryCollector(HostTelemetryCollector):
         psi_src = "measured: /proc/pressure/*" if self._has_kernel_psi else (
             "synthesized: kernel PSI unavailable (CONFIG_PSI=n or psi=0), Windows-style model used"
         )
-        irq_src = "measured: /proc/pressure/irq full" if self._has_irq_psi else (
-            "proxy: irq+softirq share of CPU time (/proc/pressure/irq absent on this kernel)"
-        )
+        if not self._has_kernel_psi:
+            # Without kernel PSI every PSI value, irq.full included, comes from the model.
+            irq_src = "synthesized: kernel PSI unavailable; hottest-core softirq+hardirq share (model)"
+        elif self._has_irq_psi:
+            irq_src = "measured: /proc/pressure/irq full"
+        else:
+            irq_src = "proxy: irq+softirq share of CPU time (/proc/pressure/irq absent on this kernel)"
         sock_src = (
             "measured: sock_diag tcp_info"
             if self._sock_diag_error is None
@@ -488,7 +625,7 @@ class LinuxHostTelemetryCollector(HostTelemetryCollector):
             "elevated": os.geteuid() == 0,
             "overcommit_mode": self._overcommit_mode(),
             "clocksource": _read_optional("/sys/devices/system/clocksource/clocksource0/current_clocksource"),
-            "history_prefill": "flat baseline from first sample (not measured history)",
+            "history_prefill": "none: history before the first samples is a gap (null)",
             "provenance": {
                 "cpu.dpc_pct": "equivalent: softirq share (/proc/stat), Linux analogue of DPC time",
                 "cpu.intr_pct": "equivalent: hardirq share (/proc/stat)",
@@ -512,15 +649,27 @@ class LinuxHostTelemetryCollector(HostTelemetryCollector):
                 "disk.active_pct": "measured: worst physical device %util (io_ticks)",
                 "disk.volumes": "measured: statvfs on local block filesystems (9p/network/overlay excluded)",
                 "network.rtt": sock_src,
-                "network.sendq": "measured: sock_diag send-queue bytes" if self._sock_diag_error is None else sock_src,
-                "network.retrans_pct": "measured: delta RetransSegs / delta OutSegs (/proc/net/snmp)",
+                "network.sendq": (
+                    "measured: sock_diag send-queue bytes"
+                    if self._sock_diag_error is None
+                    else "measured: /proc/net/tcp tx_queue (sock_diag failed)"
+                ),
+                "network.retrans_pct": f"measured: RetransSegs / OutSegs over up to the last {RETRANS_WINDOW_S:g} s (/proc/net/snmp)",
                 "network.sockets.pid": (
                     "measured: /proc/<pid>/fd (all processes)"
                     if os.geteuid() == 0
-                    else "partial: only this user's processes; others shown by owning user (run as root for all PIDs)"
+                    else (
+                        "measured where /proc/<pid>/fd is readable (all with CAP_DAC_READ_SEARCH); a socket "
+                        "whose owner refused this collector is marked owner_hidden and shown by owning user"
+                    )
                 ),
             },
         }
+
+    def _self_rss_bytes(self) -> Optional[int]:
+        """This process's resident set size (bytes), from /proc/self/statm."""
+        statm = _read_optional("/proc/self/statm")
+        return int(statm.split()[1]) * self._page_size if statm else None
 
     @staticmethod
     def _overcommit_mode() -> int:
@@ -756,6 +905,11 @@ class LinuxHostTelemetryCollector(HostTelemetryCollector):
                     statm = _read(f"/proc/{pid}/statm").split()
                 except (OSError, ValueError, IndexError):
                     continue  # process exited between listing and reading
+                try:
+                    with open(f"/proc/{pid}/cmdline", "rb") as fh:
+                        comm = process_display_name(fh.read(4096), comm)
+                except OSError:
+                    pass  # process exited: keep the name from stat
                 pid_map[pid] = comm
                 new_cpu[pid] = ticks
                 cpu_pct = 0.0
@@ -857,54 +1011,58 @@ class LinuxHostTelemetryCollector(HostTelemetryCollector):
         rtts = [s.rtt_ms for s in estab if s.rtt_ms is not None]
         sendqs = [s.send_queue_bytes / 1024.0 for s in estab]
 
-        # Show the sockets most likely to be culprits: deepest send queue, then slowest RTT.
-        shown = sorted(live, key=lambda s: (s.send_queue_bytes, s.rtt_ms or 0.0), reverse=True)[:8]
-        owners = map_socket_inodes_to_pids({s.inode for s in shown if s.inode})
+        # Attribution (SLI-B2) is judged over every live socket; the display shows the sockets
+        # most likely to be culprits: deepest send queue, then slowest RTT.
+        ranked = sorted(live, key=lambda s: (s.send_queue_bytes, s.rtt_ms or 0.0), reverse=True)
+        owners, denied_uids = scan_socket_owners({s.inode for s in ranked if s.inode})
         sockets_list = []
-        for s in shown:
+        for s in ranked:
             pid = owners.get(s.inode, -1)
             if pid >= 0:
                 proc = pid_map.get(pid, f"pid:{pid}")
+            elif s.inode == 0:
+                proc = "no process (accept queue or kernel)"
             else:
                 proc = f"user:{self._uid_names.setdefault(s.uid, _username(s.uid))}"
             sockets_list.append(
                 {
                     "pid": pid,
                     "process": proc,
+                    "owner_hidden": socket_owner_hidden(pid, s.uid, s.inode, denied_uids),
+                    "unowned": s.inode == 0,
                     "local": s.local,
                     "remote": s.remote,
                     "state": s.state,
-                    "rtt_ms": round(s.rtt_ms, 2) if s.rtt_ms is not None else 0.0,
+                    "rtt_ms": round(s.rtt_ms, 2) if s.rtt_ms is not None else None,
                     "sendq_kb": round(s.send_queue_bytes / 1024.0, 1) if s.state == "ESTAB" else 0.0,
                     "retrans": s.total_retrans or 0,
                 }
             )
 
-        retrans_delta, retrans_pct = self._tcp_retrans_rate()
+        # Owners that started after the process scan get their names now (else "pid:N").
+        names = resolve_late_names(sockets_list, pid_map, read_process_names)
+        snmp = parse_snmp_tcp(_read("/proc/net/snmp"))
+        retrans = windowed_retrans(
+            self._tcp_snmp_window, time.monotonic(), snmp.get("RetransSegs", 0), snmp.get("OutSegs", 0)
+        )
         sendq_p99 = round(nearest_rank_percentile(sendqs, 99), 1)
         return {
-            "rtt_p50_ms": round(nearest_rank_percentile(rtts, 50), 1),
-            "rtt_p95_ms": round(nearest_rank_percentile(rtts, 95), 1),
-            "rtt_p99_ms": round(nearest_rank_percentile(rtts, 99), 1),
+            # None, not 0.0, when no RTT was read: the /proc/net/tcp fallback has no RTT, and with
+            # no established socket there is none to rank. Histories then hold a gap.
+            "rtt_p50_ms": optional_percentile(rtts, 50),
+            "rtt_p95_ms": optional_percentile(rtts, 95),
+            "rtt_p99_ms": optional_percentile(rtts, 99),
             "sendq_p50_kb": round(nearest_rank_percentile(sendqs, 50), 1),
             "sendq_p99_kb": sendq_p99,
             "sendq_max_kb": round(max(sendqs, default=0.0), 1),
-            "retrans_delta": retrans_delta,
-            "retrans_pct": retrans_pct,
+            "retrans_delta": retrans.delta,
+            # SLI-A7 judges the ratio over the window, and only above a send-rate floor.
+            "retrans_pct": retrans.pct,
+            "out_segs_per_s": retrans.out_segs_per_s,
             "state_counts": state_counts,
-            "sockets": sockets_list,
+            "attribution": socket_attribution(sockets_list, set(names)),
+            "sockets": sockets_list[:8],
         }
-
-    def _tcp_retrans_rate(self) -> Tuple[int, float]:
-        """System-wide TCP retransmitted segments since the last sample, and as % of sent."""
-        cur = parse_snmp_tcp(_read("/proc/net/snmp"))
-        prev = self._prev_tcp_snmp
-        self._prev_tcp_snmp = cur
-        if prev is None:
-            return 0, 0.0
-        d_retrans = max(0, cur.get("RetransSegs", 0) - prev.get("RetransSegs", 0))
-        d_out = max(0, cur.get("OutSegs", 0) - prev.get("OutSegs", 0))
-        return d_retrans, round(d_retrans * 100.0 / d_out, 2) if d_out else 0.0
 
     # -- PSI & load --------------------------------------------------------
 
@@ -919,7 +1077,7 @@ class LinuxHostTelemetryCollector(HostTelemetryCollector):
 
     def _update_psi_and_load(self, cpu: Dict, mem: Dict, disk: Dict) -> Dict[str, float]:
         if not self._has_kernel_psi:
-            samples = super()._update_psi_and_load(cpu, mem, disk)
+            samples = self._synthesized_psi_and_load(cpu, mem, disk)
             self._apply_loadavg()
             return samples
 

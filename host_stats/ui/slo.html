@@ -142,7 +142,7 @@
         <div class="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 mt-2 border-t border-slate-800 text-[11px] text-slate-300 leading-relaxed">
           <div><strong class="text-sky-300 font-mono">1. Unified Severity Scale:</strong> <span class="text-rose-400 font-bold">CRITICAL</span> (active stall/breach), <span class="text-amber-400 font-bold">WARNING</span> (degraded/approaching limit), <span class="text-sky-400 font-bold">WATCH</span> (minor queue), <span class="text-emerald-400 font-bold">OK</span> (nominal), <span class="text-slate-400 font-bold">UNKNOWN</span> (&gt;30s stale).</div>
           <div><strong class="text-emerald-300 font-mono">2. Percentiles (P50 + P99) &amp; Mode Split:</strong> P50 (Median) and P99 (Tail) plotted together across Disk Read, Disk Write, TCP RTT, Send-Q, and CPU/<span data-linux-text="softirq">DPC</span> cores. Separate graphs for Reads vs Writes.</div>
-          <div><strong class="text-purple-300 font-mono">3. Good-Minute SLOs &amp; Fixed Axes:</strong> 99.50% = 201m budget / 28d (40,320m). Fixed impact y-axes with <code class="text-rose-300">▲ OVERFLOW</code> markers and <code class="text-sky-300">▼ONSET</code> vertical annotations.</div>
+          <div><strong class="text-purple-300 font-mono">3. Good-Minute SLOs &amp; Fixed Axes:</strong> Objective 99.50%: the budget is 0.5% of the 24h (1,440m) in-memory window = 7.2m, however many minutes are held so far; unknown minutes are excluded, not counted good. Fixed impact y-axes with <code class="text-rose-300">▲ OVERFLOW</code> markers and <code class="text-sky-300">▼ONSET</code> vertical annotations.</div>
         </div>
       </details>
     </header>
@@ -158,11 +158,11 @@
           <div class="flex items-center gap-2">
             <span class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">BAND 1</span>
             <h2 class="text-xs font-bold uppercase tracking-wider text-slate-200">
-              Good-Minute SLO Compliance, 28d Error Budget &amp; Burn Rate
+              Good-Minute SLO Compliance, Error Budget (last 24h) &amp; Burn Rate
             </h2>
           </div>
           <span class="text-[11px] font-mono text-slate-400">
-            Target ≥ 99.50% (201m / 28d) • No Dual Y-Axes
+            Target ≥ 99.50% (7.2m of 1,440m) • No Dual Y-Axes
           </span>
         </div>
 
@@ -195,7 +195,7 @@
                   <th class="py-1 px-2">PCP METRIC</th>
                   <th class="py-1 px-2">LIVE EVIDENCE</th>
                   <th class="py-1 px-2 text-right">GOOD %</th>
-                  <th class="py-1 pl-2 text-right">MINUTE</th>
+                  <th class="py-1 pl-2 text-right">THIS SAMPLE</th>
                 </tr>
               </thead>
               <tbody id="sli-table-body" class="divide-y divide-slate-800/60"></tbody>
@@ -409,6 +409,8 @@
     function describePcp(pcp) {
       if (!pcp || pcp.status === "disabled") return "PCP pmproxy bridge: off (HOST_STATS_PMPROXY=off)";
       if (pcp.status !== "connected") return `PCP pmproxy: ${pcp.status} — ${pcp.error || "no detail"}`;
+      // Same rule as pcp_bridge.describe(): a connected block older than 3 polls (15 s) is stale.
+      if (isMeasured(pcp.updated_s_ago) && pcp.updated_s_ago > 15) return `PCP pmproxy: stale — last poll ${pcp.updated_s_ago.toFixed(0)}s ago (the bridge stopped publishing)`;
       const pmie = pcp.pmie || [];
       const rules = pmie.reduce((n, p) => n + (p.rules || 0), 0);
       const rates = pmie.map(p => p.true_per_s).filter(v => v !== null && v !== undefined);
@@ -481,16 +483,76 @@
       }
     }
 
+    // History arrays use null for a gap (no sample yet, or none in that bucket). A gap must
+    // never be drawn as a zero: these helpers give the measured values and measured runs.
+    function isMeasured(v) { return typeof v === "number" && !Number.isNaN(v); }
+    // Every string in /api/stats is untrusted: process command lines, mount points, interface
+    // names, pmproxy replies. escapeApiStrings() HTML-escapes all of them (and the keys) once, on
+    // arrival, so a template that places one in innerHTML or in an attribute renders it as text.
+    // Inline event handlers never take API values directly: they read a data-* attribute, because
+    // the browser decodes an attribute's entities before it runs the handler.
+    function escapeHtml(s) {
+      return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+    }
+    function escapeApiStrings(v) {
+      if (typeof v === "string") return escapeHtml(v);
+      if (Array.isArray(v)) return v.map(escapeApiStrings);
+      if (v && typeof v === "object") {
+        const out = {};
+        for (const k of Object.keys(v)) out[escapeHtml(k)] = escapeApiStrings(v[k]);
+        return out;
+      }
+      return v;
+    }
+    // Tri-state verdicts from the API: true good, false bad, null not judged (an input was not
+    // measured). A not-judged verdict is shown as such, never as good or bad.
+    function verdictKey(v) { return v === true ? "good" : (v === false ? "bad" : "unknown"); }
+    // Whether a signal is modelled, not measured: platform.provenance[key] says "synthesized"
+    // (PSI on Windows, or on a Linux host without kernel PSI). Every PSI display labels it.
+    function isModelled(d, key) {
+      const src = ((d && d.platform && d.platform.provenance) || {})[key];
+      return typeof src === "string" && src.startsWith("synthesized");
+    }
+    // A "MODELLED" chip; its title is the provenance text (HTML-escaped on arrival).
+    function modelledChip(d, key) {
+      if (!isModelled(d, key)) return "";
+      return `<span class="ml-1 px-1 rounded text-[9px] font-bold font-mono bg-slate-700/60 text-slate-200 border border-slate-500/50" title="${d.platform.provenance[key]}">MODELLED</span>`;
+    }
+    function fmtMeasured(v, digits, unit) { return isMeasured(v) ? `${v.toFixed(digits)}${unit}` : "—"; }
+    function windowHours(slo) { return Math.round((slo.window_min || 1440) / 60); }
+    function numericValues(arr) { return (arr || []).filter(isMeasured); }
+    function lastNumeric(arr) {
+      for (let i = (arr || []).length - 1; i >= 0; i--) if (isMeasured(arr[i])) return arr[i];
+      return null;
+    }
+    function seriesSegments(arr) {
+      const segs = [];
+      let cur = [];
+      (arr || []).forEach((v, i) => {
+        if (isMeasured(v)) cur.push([i, v]);
+        else if (cur.length) { segs.push(cur); cur = []; }
+      });
+      if (cur.length) segs.push(cur);
+      return segs;
+    }
+
     function buildMiniSparklineSVG(series, color = "#38bdf8", width = 88, height = 20) {
-      const arr = (series && series.length) ? series.slice(-30) : [0, 0];
-      const minV = Math.min(...arr, 0);
-      const maxV = Math.max(...arr, 1);
-      const pts = arr.map((v, i) => {
-        const x = 2 + (i / Math.max(1, arr.length - 1)) * (width - 4);
-        const y = height - 2 - ((v - minV) / Math.max(1e-6, maxV - minV)) * (height - 4);
-        return `${x.toFixed(1)},${y.toFixed(1)}`;
-      }).join(" ");
-      return `<svg viewBox="0 0 ${width} ${height}" class="w-20 h-5 inline-block align-middle rounded bg-slate-950/80 border border-slate-800/80"><polyline fill="none" stroke="${color}" stroke-width="1.6" points="${pts}" /></svg>`;
+      const arr = (series && series.length) ? series.slice(-30) : [];
+      const nums = numericValues(arr);
+      const minV = Math.min(...nums, 0);
+      const maxV = Math.max(...nums, 1);
+      // One polyline per measured run: gaps (null) stay gaps; a lone point is a dot.
+      const lines = seriesSegments(arr).map(seg => {
+        const pts = seg.map(([i, v]) => {
+          const x = 2 + (i / Math.max(1, arr.length - 1)) * (width - 4);
+          const y = height - 2 - ((v - minV) / Math.max(1e-6, maxV - minV)) * (height - 4);
+          return [x.toFixed(1), y.toFixed(1)];
+        });
+        if (pts.length === 1) return `<circle cx="${pts[0][0]}" cy="${pts[0][1]}" r="1.4" fill="${color}" />`;
+        return `<polyline fill="none" stroke="${color}" stroke-width="1.6" points="${pts.map(p => p.join(",")).join(" ")}" />`;
+      }).join("");
+      return `<svg viewBox="0 0 ${width} ${height}" class="w-20 h-5 inline-block align-middle rounded bg-slate-950/80 border border-slate-800/80">${lines}</svg>`;
     }
 
     const WINDOW_LABELS = {
@@ -537,10 +599,10 @@
           if (c.slo) {
             c.slo.lens_a.cur_minute_good = false;
             c.slo.lens_a.compliance_pct = 99.18;
-            c.slo.lens_a.budget_left_min = 148;
             c.slo.lens_a.bad_minutes = 5;
+            c.slo.lens_a.budget_left_min = Math.max(0, c.slo.lens_a.budget_total_min - 5);
             c.slo.lens_a.compliance_history = c.slo.lens_a.compliance_history.map((v, i) => i >= tailStart ? 99.18 : v);
-            c.slo.lens_a.budget_history = c.slo.lens_a.budget_history.map((v, i) => i >= tailStart ? 148 : v);
+            c.slo.lens_a.budget_history = c.slo.lens_a.budget_history.map((v, i) => i >= tailStart ? c.slo.lens_a.budget_left_min : v);
             c.slo.burn_fast_history = c.slo.burn_fast_history.map((v, i) => i >= tailStart ? 18.2 : v);
             c.slo.burn_slow_history = c.slo.burn_slow_history.map((v, i) => i >= tailStart ? 6.8 : v);
             c.slo.slis.forEach(s => {
@@ -579,10 +641,10 @@
           if (c.slo) {
             c.slo.lens_a.cur_minute_good = false;
             c.slo.lens_a.compliance_pct = 99.12;
-            c.slo.lens_a.budget_left_min = 132;
             c.slo.lens_a.bad_minutes = 6;
+            c.slo.lens_a.budget_left_min = Math.max(0, c.slo.lens_a.budget_total_min - 6);
             c.slo.lens_a.compliance_history = c.slo.lens_a.compliance_history.map((v, i) => i >= tailStart ? 99.12 : v);
-            c.slo.lens_a.budget_history = c.slo.lens_a.budget_history.map((v, i) => i >= tailStart ? 132 : v);
+            c.slo.lens_a.budget_history = c.slo.lens_a.budget_history.map((v, i) => i >= tailStart ? c.slo.lens_a.budget_left_min : v);
             c.slo.burn_fast_history = c.slo.burn_fast_history.map((v, i) => i >= tailStart ? 19.4 : v);
             c.slo.slis.forEach(s => {
               if (s.id === "SLI-A5") { s.good = false; s.compliance_pct = 93.3; s.detail = osText("Commit 95.4% (>92%), Mem Full PSI 16.4% (>10%)", "Backing 95.4% (>92%), Mem Full PSI 16.4% (>10%)"); }
@@ -621,10 +683,10 @@
           if (c.slo) {
             c.slo.lens_a.cur_minute_good = false;
             c.slo.lens_a.compliance_pct = 99.25;
-            c.slo.lens_a.budget_left_min = 160;
             c.slo.lens_a.bad_minutes = 4;
+            c.slo.lens_a.budget_left_min = Math.max(0, c.slo.lens_a.budget_total_min - 4);
             c.slo.lens_a.compliance_history = c.slo.lens_a.compliance_history.map((v, i) => i >= tailStart ? 99.25 : v);
-            c.slo.lens_a.budget_history = c.slo.lens_a.budget_history.map((v, i) => i >= tailStart ? 160 : v);
+            c.slo.lens_a.budget_history = c.slo.lens_a.budget_history.map((v, i) => i >= tailStart ? c.slo.lens_a.budget_left_min : v);
             c.slo.burn_fast_history = c.slo.burn_fast_history.map((v, i) => i >= tailStart ? 16.5 : v);
             c.slo.slis.forEach(s => {
               if (s.id === "SLI-A4") { s.good = false; s.compliance_pct = 93.3; s.detail = osText("CPU PSI 34.5%, DPC P99=34.8% (>15% ceiling)", "CPU PSI 34.5%, IRQ PSI 26.2% (>15% ceiling)"); }
@@ -703,6 +765,9 @@
     }
 
     function inspectMetric(metricKey) {
+      // metricKey comes from a data-* attribute (decoded): escape it again before any lookup
+      // or display. Catalog strings are already escaped, so they go in as innerHTML.
+      metricKey = escapeHtml(metricKey);
       let m = catalog[metricKey];
       if (!m) {
         const matchKey = Object.keys(catalog).find(k => metricKey.includes(k) || k.includes(metricKey));
@@ -712,10 +777,10 @@
         }
       }
       if (!m) return;
-      document.getElementById("insp-name").textContent = m.display_name || metricKey;
-      document.getElementById("insp-pmid").textContent = m.pmid || "";
-      document.getElementById("insp-meta").textContent = `${m.type} • ${m.sem} • ${m.units}`;
-      document.getElementById("insp-help").textContent = m.helptext || m.oneline || "";
+      document.getElementById("insp-name").innerHTML = m.display_name || metricKey;
+      document.getElementById("insp-pmid").innerHTML = m.pmid || "";
+      document.getElementById("insp-meta").innerHTML = `${m.type} • ${m.sem} • ${m.units}`;
+      document.getElementById("insp-help").innerHTML = m.helptext || m.oneline || "";
     }
 
     function jumpToBand(bandId) {
@@ -750,8 +815,9 @@
 
       let peakVal = yMin;
       seriesList.forEach(s => {
-        if (s.data && s.data.length) {
-          const m = Math.max(...s.data);
+        const nums = numericValues(s.data);
+        if (nums.length) {
+          const m = Math.max(...nums);
           if (m > peakVal) peakVal = m;
         }
       });
@@ -810,16 +876,23 @@
       seriesList.forEach(s => {
         const arr = s.data || [];
         if (!arr.length) return;
-        const pts = arr.map((v, idx) => {
-          const px = padL + (idx / Math.max(1, arr.length - 1)) * plotW;
-          const py = yToPx(v);
-          return `${px.toFixed(1)},${py.toFixed(1)}`;
+        const xOf = idx => padL + (idx / Math.max(1, arr.length - 1)) * plotW;
+        // One line (and fill) per measured run; a lone point gets a dot so it stays visible.
+        seriesSegments(arr).forEach(seg => {
+          const pts = seg.map(([idx, v]) => `${xOf(idx).toFixed(1)},${yToPx(v).toFixed(1)}`);
+          if (seg.length === 1) {
+            const [px, py] = pts[0].split(",");
+            svg += `<circle cx="${px}" cy="${py}" r="1.6" fill="${s.color}" />`;
+            return;
+          }
+          if (s.fillOpacity) {
+            const x0 = xOf(seg[0][0]).toFixed(1);
+            const x1 = xOf(seg[seg.length - 1][0]).toFixed(1);
+            const areaPts = `${x0},${padT + plotH} ` + pts.join(" ") + ` ${x1},${padT + plotH}`;
+            svg += `<polygon points="${areaPts}" fill="${s.color}" fill-opacity="${s.fillOpacity}" />`;
+          }
+          svg += `<polyline fill="none" stroke="${s.color}" stroke-width="1.8" points="${pts.join(" ")}" />`;
         });
-        if (s.fillOpacity) {
-          const areaPts = `${padL},${padT + plotH} ` + pts.join(" ") + ` ${padL + plotW},${padT + plotH}`;
-          svg += `<polygon points="${areaPts}" fill="${s.color}" fill-opacity="${s.fillOpacity}" />`;
-        }
-        svg += `<polyline fill="none" stroke="${s.color}" stroke-width="1.8" points="${pts.join(" ")}" />`;
       });
 
       // Event Onset vertical annotation marker if an alert transitioned 0 -> >=1 in window (Finding 2.5)
@@ -854,9 +927,9 @@
         ? `<div class="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-slate-300 pt-1">
             <div class="flex flex-wrap items-center gap-3">
               ${seriesList.filter(s => s.name).map(s => {
-                const lastVal = (s.data && s.data.length) ? s.data[s.data.length - 1] : 0;
+                const lastVal = lastNumeric(s.data);
                 const fmtVal = typeof lastVal === "number" ? (lastVal % 1 === 0 ? lastVal : lastVal.toFixed(1)) : lastVal;
-                return `<span class="flex items-center gap-1"><span class="w-2.5 h-1.5 rounded-xs inline-block" style="background:${s.color}"></span><span>${s.name}: <strong>${fmtVal}${unit}</strong></span></span>`;
+                return `<span class="flex items-center gap-1"><span class="w-2.5 h-1.5 rounded-xs inline-block" style="background:${s.color}"></span><span>${s.name}: <strong>${lastVal === null ? "—" : `${fmtVal}${unit}`}</strong></span></span>`;
               }).join("")}
             </div>
           </div>`
@@ -876,8 +949,8 @@
       const isPaused = selectedRefreshMs === 0;
 
       // BAND 0: Clocks & Freshness
-      document.getElementById("hdr-local-time").textContent = d.timestamp || "--:--:--";
-      document.getElementById("hdr-utc-time").textContent = d.utc_timestamp || "--:--:-- UTC";
+      document.getElementById("hdr-local-time").innerHTML = d.timestamp || "--:--:--";
+      document.getElementById("hdr-utc-time").innerHTML = d.utc_timestamp || "--:--:-- UTC";
       const freshDot = document.getElementById("freshness-dot");
       const freshBadge = document.getElementById("hdr-freshness-badge");
       if (isStale) {
@@ -901,15 +974,24 @@
       const irqFull = d.psi["irq.full"][0];
       const ioSome = d.psi["io.some"][0];
       const ioFull = d.psi["io.full"][0];
+      const psiModelled = isModelled(d, "psi");
+      const irqModelled = isModelled(d, "psi.irq.full");
+      const psiWord = psiModelled ? "modelled PSI" : "PSI";
       const dpcP50 = d.cpu.dpc_p50_pct ?? d.cpu.dpc_pct;
       const dpcP99 = d.cpu.dpc_p99_pct ?? (d.cpu.dpc_pct + d.cpu.intr_pct);
       const rP50 = d.disk.read_p50_ms ?? d.disk.read_await_ms;
       const rP99 = d.disk.read_p99_ms ?? d.disk.read_await_ms;
       const wP50 = d.disk.write_p50_ms ?? d.disk.write_await_ms;
       const wP99 = d.disk.write_p99_ms ?? d.disk.write_await_ms;
-      const rttP50 = d.network.rtt_p50_ms || 0;
-      const rttP95 = d.network.rtt_p95_ms || 0;
-      const rttP99 = d.network.rtt_p99_ms || 0;
+      // RTT is null when none was read (the Linux /proc/net/tcp fallback, or no established
+      // socket): shown as n/a and left out of the network level, never drawn as 0 ms.
+      const rttP50 = d.network.rtt_p50_ms ?? null;
+      const rttP95 = d.network.rtt_p95_ms ?? null;
+      const rttP99 = d.network.rtt_p99_ms ?? null;
+      const rttMs = v => v == null ? "n/a" : `${v}ms`;
+      const rttHigh = limit => rttP99 != null && rttP99 >= limit;
+      // Null until the collector has an earlier /proc/net/snmp reading to rate against.
+      const retransPct = d.network.retrans_pct ?? null;
       const closeWait = d.network.state_counts["CLOSE-WAIT"] || 0;
 
       function getVerdict(level) {
@@ -935,9 +1017,9 @@
       const ioLevel = (ioFull >= 25 || ioSome >= 40 || rP99 >= 25 || wP99 >= 25) ? "CRITICAL"
         : (ioSome >= 15 || rP99 >= 15 || wP99 >= 15) ? "WARNING"
         : (ioSome >= 5) ? "WATCH" : "OK";
-      const netLevel = (closeWait >= 50 || rttP99 >= 150) ? "CRITICAL"
-        : (rttP99 >= 100 || d.network.retrans_pct >= 1.0) ? "WARNING"
-        : (rttP99 >= 50) ? "WATCH" : "OK";
+      const netLevel = (closeWait >= 50 || rttHigh(150)) ? "CRITICAL"
+        : (rttHigh(100) || (retransPct != null && retransPct >= 1.0)) ? "WARNING"
+        : rttHigh(50) ? "WATCH" : "OK";
 
       const severityOrder = { CRITICAL: 4, WARNING: 3, WATCH: 2, OK: 1, UNKNOWN: 5 };
       const worstSub = [memLevel, cpuLevel, ioLevel, netLevel].sort((a, b) => severityOrder[b] - severityOrder[a])[0];
@@ -952,16 +1034,16 @@
 
       document.getElementById("panel-1a").innerHTML = `
         <div class="flex items-center justify-between">
-          <span class="text-xs font-bold text-slate-200">1A. Are we meeting the 28d Good-Minute SLO?</span>
+          <span class="text-xs font-bold text-slate-200">1A. Are we meeting the Good-Minute SLO (last ${windowHours(slo)}h)?</span>
           <a href="#glossary-drawer" class="text-[10px] font-mono text-sky-400 hover:underline">Runbook ↗</a>
         </div>
         <div class="text-[10px] font-mono text-slate-400">
-          Rolling 28d compliance (%) • ▼ Below 99.50% is bad • Fixed floor 98.5..100% (documented exception)
+          Compliance over judged minutes in memory (%) • unknown minutes excluded • ▼ Below 99.50% is bad • Fixed floor 98.5..100% (documented exception)
         </div>
         ${buildThresholdTimeSeriesSVG({
           seriesList: [
-            { name: "Lens A (Avail)", data: la.compliance_history || Array(60).fill(la.compliance_pct), color: "#34d399", fillOpacity: 0.1 },
-            { name: "Lens B (Intent)", data: lb.compliance_history || Array(60).fill(lb.compliance_pct), color: "#38bdf8", fillOpacity: 0.05 }
+            { name: "Lens A (Avail)", data: la.compliance_history, color: "#34d399", fillOpacity: 0.1 },
+            { name: "Lens B (Intent)", data: lb.compliance_history, color: "#38bdf8", fillOpacity: 0.05 }
           ],
           yMin: 98.5,
           yMax: 100.0,
@@ -973,47 +1055,49 @@
 
       document.getElementById("panel-1b").innerHTML = `
         <div class="flex items-center justify-between">
-          <span class="text-xs font-bold text-slate-200">1B. How much 28d error budget (minutes) is left?</span>
-          <span class="text-[10px] font-mono text-slate-400">201m / 28d (floored from 201.6m)</span>
+          <span class="text-xs font-bold text-slate-200">1B. How much error budget (minutes) is left in the last ${windowHours(slo)}h?</span>
+          <span class="text-[10px] font-mono text-slate-400">${la.budget_total_min}m = ${(100 - la.objective_pct).toFixed(1)}% of ${slo.window_min}m</span>
         </div>
         <div class="text-[10px] font-mono text-slate-400">
-          Remaining budget (min) • ▼ Low is bad (0m exhausted) • Recovers as bad minutes roll past 28d
+          Remaining budget (min) • ▼ Low is bad (0m exhausted) • Recovers as bad minutes roll out of the ${windowHours(slo)}h window
         </div>
         ${buildThresholdTimeSeriesSVG({
           seriesList: [
-            { name: "Lens A Rem", data: la.budget_history || Array(60).fill(la.budget_left_min), color: "#34d399", fillOpacity: 0.1 },
-            { name: "Lens B Rem", data: lb.budget_history || Array(60).fill(lb.budget_left_min), color: "#a78bfa", fillOpacity: 0.05 }
+            { name: "Lens A Rem", data: la.budget_history, color: "#34d399", fillOpacity: 0.1 },
+            { name: "Lens B Rem", data: lb.budget_history, color: "#a78bfa", fillOpacity: 0.05 }
           ],
           yMin: 0,
-          yMax: 205,
+          yMax: la.budget_total_min * 1.1,
           fixedY: true,
           thresholds: [
-            { value: 40, label: "40m Watch", style: "watch" },
+            { value: la.budget_total_min * 0.2, label: "20% Watch", style: "watch" },
             { value: 0, label: "0m Exhausted", shadeBelow: true }
           ],
           unit: "m"
         })}
       `;
 
-      const fastBurnSeries = slo.burn_fast_history || Array(60).fill(la.cur_minute_good ? 0.2 : 16.0);
-      const slowBurnSeries = slo.burn_slow_history || Array(60).fill(la.bad_minutes * 1.5);
-      const badMinBars = fastBurnSeries.map(v => v >= 14.4 ? 4.0 : (v >= 6.0 ? 2.0 : 0.0));
+      const fastBurnSeries = slo.burn_fast_history;
+      const slowBurnSeries = slo.burn_slow_history;
+      // The page badge follows the fast burn rate itself, not the current minute.
+      const fastNow = lastNumeric(fastBurnSeries);
+      // Stale telemetry judges nothing: the badge says so rather than reading OK from old data.
+      const pageKey = isStale ? "stale" : (!isMeasured(fastNow) ? "unknown" : (fastNow >= 14.4 ? "bad" : "good"));
       document.getElementById("panel-1c").innerHTML = `
         <div class="flex items-center justify-between">
           <span class="text-xs font-bold text-slate-200">1C. Are customers being hurt right now? (Bad Mins &amp; Burn)</span>
-          <span class="text-[10px] font-mono px-1.5 py-0.5 rounded border ${!la.cur_minute_good ? 'verdict-crit font-bold' : 'verdict-ok'}">
-            ${!la.cur_minute_good ? 'TIER 1 PAGE (≥14.4x)' : 'TIER 1 PAGE: OK (<1x)'}
+          <span class="text-[10px] font-mono px-1.5 py-0.5 rounded border ${{ good: 'verdict-ok', bad: 'verdict-crit font-bold', unknown: 'verdict-unknown', stale: 'verdict-unknown' }[pageKey]}">
+            ${pageKey === "stale" ? "TIER 1 PAGE: UNKNOWN (STALE)" : pageKey === "unknown" ? "TIER 1 PAGE: NOT JUDGED" : (pageKey === "bad" ? `TIER 1 PAGE (${fmtMeasured(fastNow, 1, "x")} ≥ 14.4x)` : `TIER 1 PAGE: OK (${fmtMeasured(fastNow, 1, "x")} < 14.4x)`)}
           </span>
         </div>
         <div class="text-[10px] font-mono text-slate-400">
-          Only SLO burn-rate alarms page (Finding F5) • Bad mins/5m (bars) &amp; Burn rate (x) • ▲ High is bad
+          Only SLO burn-rate alarms page (Finding F5) • Burn rate (x) over judged minutes • ${la.bad_minutes} bad min in last ${windowHours(slo)}h • ▲ High is bad
         </div>
         ${buildThresholdTimeSeriesSVG({
           seriesList: [
-            { name: "Fast Burn (1h/5m)", data: fastBurnSeries, color: "#fb7185", fillOpacity: 0.14 },
-            { name: "Slow Burn (6h/30m)", data: slowBurnSeries, color: "#fbbf24", fillOpacity: 0.08 }
+            { name: "Fast Burn (last 1h)", data: fastBurnSeries, color: "#fb7185", fillOpacity: 0.14 },
+            { name: "Slow Burn (last 6h)", data: slowBurnSeries, color: "#fbbf24", fillOpacity: 0.08 }
           ],
-          barsSeries: badMinBars,
           yMin: 0,
           yMax: 20,
           fixedY: true,
@@ -1026,35 +1110,60 @@
       `;
 
       // Band 1D Collapsible SLI Summary
+      // Worst first: bad, then not judged, then good; within each, lowest compliance first
+      // (an SLI with no compliance yet sorts after those that have one).
+      const verdictRank = { bad: 0, unknown: 1, good: 2 };
       const sortedSlis = [...slo.slis].sort((a, b) => {
-        if (a.good !== b.good) return a.good ? 1 : -1;
-        return (a.compliance_pct ?? 100) - (b.compliance_pct ?? 100);
+        const r = verdictRank[verdictKey(a.good)] - verdictRank[verdictKey(b.good)];
+        if (r !== 0) return r;
+        const ca = isMeasured(a.compliance_pct) ? a.compliance_pct : Infinity;
+        const cb = isMeasured(b.compliance_pct) ? b.compliance_pct : Infinity;
+        return ca - cb;
       });
-      const badSlis = sortedSlis.filter(s => !s.good);
+      const badSlis = sortedSlis.filter(s => s.good === false);
+      const unjudgedSlis = sortedSlis.filter(s => verdictKey(s.good) === "unknown");
       const sliSummaryEl = document.getElementById("sli-pill-summary");
-      if (badSlis.length === 0) {
-        sliSummaryEl.className = "text-[11px] text-emerald-300 font-bold";
-        sliSummaryEl.textContent = "• All 10 SLIs Passing This Minute";
-      } else {
+      if (isStale) {
+        sliSummaryEl.className = "text-[11px] text-slate-300 font-bold";
+        sliSummaryEl.textContent = "• UNKNOWN (STALE): telemetry >30s old, no SLI judged";
+      } else if (badSlis.length > 0) {
         sliSummaryEl.className = "text-[11px] text-rose-400 font-bold";
-        sliSummaryEl.textContent = `• ${badSlis.length} Breaching: ${badSlis.map(s => s.id).join(", ")}`;
+        sliSummaryEl.textContent = `• ${badSlis.length} Breaching: ${badSlis.map(s => s.id).join(", ")}`
+          + (unjudgedSlis.length ? ` • ${unjudgedSlis.length} NOT JUDGED` : "");
+      } else if (unjudgedSlis.length > 0) {
+        sliSummaryEl.className = "text-[11px] text-slate-300 font-bold";
+        sliSummaryEl.textContent = `• ${unjudgedSlis.length} NOT JUDGED: ${unjudgedSlis.map(s => s.id).join(", ")}`;
+      } else {
+        sliSummaryEl.className = "text-[11px] text-emerald-300 font-bold";
+        sliSummaryEl.textContent = `• All ${sortedSlis.length} SLIs Passing This Sample`;
       }
+      const unknownShare = Math.max(...numericValues([la.unknown_pct, lb.unknown_pct]), 0);
+      // The coverage tile judges the minutes actually held, so a young window alone is not WATCH;
+      // the badge above still reports the share of the whole window.
+      const heldUnknown = numericValues([la.unknown_held_pct, lb.unknown_held_pct]);
+      const heldUnknownShare = heldUnknown.length ? Math.max(...heldUnknown) : null;
+      const unkBadge = document.getElementById("unknown-share-badge");
+      unkBadge.textContent = `Unknown Share: ${unknownShare.toFixed(1)}% of the ${windowHours(slo)}h window`;
+      unkBadge.className = "text-[10px] px-1.5 py-0.5 rounded border " + (unknownShare > 5
+        ? "bg-amber-500/15 text-amber-300 border-amber-500/30"
+        : "bg-emerald-500/15 text-emerald-300 border-emerald-500/30");
 
       document.getElementById("sli-table-body").innerHTML = sortedSlis.map(s => {
-        const compPct = s.compliance_pct ?? (s.good ? 100.0 : 95.0);
-        const badgeCls = isStale ? "verdict-unknown" : (s.good ? "verdict-ok" : "verdict-crit");
-        const badgeTxt = isStale ? "UNKNOWN" : (s.good ? "GOOD MINUTE" : "BAD MINUTE");
+        const compPct = s.compliance_pct;
+        const k = isStale ? "unknown" : verdictKey(s.good);
+        const badgeCls = { good: "verdict-ok", bad: "verdict-crit", unknown: "verdict-unknown" }[k];
+        const badgeTxt = isStale ? "UNKNOWN" : { good: "GOOD SAMPLE", bad: "BAD SAMPLE", unknown: "NOT JUDGED" }[k];
         const isLensA = s.lens === "Availability" || s.lens === "A";
         const lensCls = isLensA ? "text-emerald-300 bg-emerald-500/10 border-emerald-500/30" : "text-sky-300 bg-sky-500/10 border-sky-500/30";
         const lensLabel = isLensA ? "Lens A (Avail)" : "Lens B (Intent)";
         return `
-          <tr class="hover:bg-slate-900/90 cursor-pointer transition" onmouseenter="inspectMetric('${s.metric}')">
+          <tr class="hover:bg-slate-900/90 cursor-pointer transition" data-metric="${s.metric}" onmouseenter="inspectMetric(this.dataset.metric)">
             <td class="py-1.5 pr-2 font-bold text-slate-200">${s.id}</td>
             <td class="py-1.5 px-2"><span class="px-1.5 py-0.5 rounded text-[10px] border ${lensCls}">${lensLabel}</span></td>
             <td class="py-1.5 px-2 text-slate-200">${s.name}</td>
             <td class="py-1.5 px-2 text-sky-400">${s.metric}</td>
-            <td class="py-1.5 px-2 text-slate-300">${s.detail}</td>
-            <td class="py-1.5 px-2 text-right font-bold ${compPct >= 99.5 ? 'text-emerald-300' : 'text-rose-400'}">${compPct.toFixed(1)}%</td>
+            <td class="py-1.5 px-2 text-slate-300">${s.detail}<div class="text-[10px] text-slate-500">${s.judged_minutes ?? 0} judged min • ${s.unknown_minutes ?? 0} unknown min</div></td>
+            <td class="py-1.5 px-2 text-right font-bold ${!isMeasured(compPct) ? 'text-slate-400' : (compPct >= s.objective_pct ? 'text-emerald-300' : 'text-rose-400')}">${fmtMeasured(compPct, 1, "%")}</td>
             <td class="py-1.5 pl-2 text-right"><span class="px-2 py-0.5 rounded text-[10px] font-bold border ${badgeCls}">${badgeTxt}</span></td>
           </tr>
         `;
@@ -1065,15 +1174,25 @@
       // =====================================================================
       const evalStamp = isStale ? "STALE (>30s)" : `eval ${d.timestamp}`;
       const tiles = [
-        { title: "OVERALL HOST", rule: "SLI-A1..B3", v: overallVerdict, sub: isStale ? "Telemetry >30s old" : (overallVerdict.key === "OK" ? "10/10 SLIs Good" : "Active SLO Burn"), spark: la.compliance_history, col: "#34d399", band: "band-1" },
-        { title: "MEMORY SUBSYSTEM", rule: "PSI-02 / MEM-02", v: getVerdict(memLevel), sub: `full=${memFull.toFixed(1)}% • ${osText("Commit", d.memory.overcommit_mode === 2 ? "Commit" : "Backing")}=${d.memory.commit_pct.toFixed(1)}%`, spark: d.psi_history["memory.some"], col: "#a78bfa", band: "band-3" },
+        { title: "OVERALL HOST", rule: "SLI-A1..B3", v: overallVerdict, sub: isStale ? "Telemetry >30s old" : `${psiModelled ? "modelled PSI • " : ""}${slo.slis.filter(s => s.good === true).length}/${slo.slis.length} SLIs good • ${badSlis.length} bad`, spark: la.compliance_history, col: "#34d399", band: "band-1" },
+        { title: "MEMORY SUBSYSTEM", rule: "PSI-02 / MEM-02", v: getVerdict(memLevel), sub: `${psiModelled ? "modelled " : ""}full=${memFull.toFixed(1)}% • ${osText("Commit", d.memory.overcommit_mode === 2 ? "Commit" : "Backing")}=${d.memory.commit_pct.toFixed(1)}%`, spark: d.psi_history["memory.some"], col: "#a78bfa", band: "band-3" },
         osText(
-          { title: "CPU & DPC/IRQ", rule: "PSI-01 / CPU-02", v: getVerdict(cpuLevel), sub: `DPC P50=${dpcP50}% P99=${dpcP99}%`, spark: d.cpu.dpc_p99_history, col: "#f59e0b", band: "band-3" },
-          { title: "CPU & IRQ PRESSURE", rule: "PSI-01 / PSI-04", v: getVerdict(cpuLevel), sub: `cpu.some=${cpuSome.toFixed(1)}% • irq=${irqFull.toFixed(1)}%`, spark: d.psi_history["cpu.some"], col: "#f59e0b", band: "band-3" }
+          { title: "CPU & DPC/IRQ", rule: "PSI-01 / CPU-02", v: getVerdict(cpuLevel), sub: `DPC P50=${dpcP50}% P99=${dpcP99}%${psiModelled ? " • modelled PSI" : ""}`, spark: d.cpu.dpc_p99_history, col: "#f59e0b", band: "band-3" },
+          { title: "CPU & IRQ PRESSURE", rule: "PSI-01 / PSI-04", v: getVerdict(cpuLevel), sub: `${psiModelled ? "modelled " : ""}cpu.some=${cpuSome.toFixed(1)}% • ${irqModelled ? "modelled " : ""}irq=${irqFull.toFixed(1)}%`, spark: d.psi_history["cpu.some"], col: "#f59e0b", band: "band-3" }
         ),
-        { title: "STORAGE I/O", rule: "PSI-03 / FS-01", v: getVerdict(ioLevel), sub: `R P99=${rP99}ms • W P99=${wP99}ms`, spark: d.disk.r_p99_history, col: "#38bdf8", band: "band-3" },
-        { title: "NETWORK & SOCKETS", rule: "SCK-04 / NET-01", v: getVerdict(netLevel), sub: `RTT P50=${rttP50}ms P99=${rttP99}ms`, spark: d.network.rtt_p99_history, col: "#fb7185", band: "band-4" },
-        { title: "COVERAGE & FRESHNESS", rule: "SLI-A2 / SLI-B1", v: isStale ? getVerdict("UNKNOWN") : getVerdict("OK"), sub: isStale ? "Low Confidence (>5%)" : "6/6 Domains • 0% Unk", spark: d.events_history, col: "#34d399", band: "band-0" }
+        { title: "STORAGE I/O", rule: "PSI-03 / FS-01", v: getVerdict(ioLevel), sub: `${psiModelled ? "modelled PSI • " : ""}R P99=${rP99}ms • W P99=${wP99}ms`, spark: d.disk.r_p99_history, col: "#38bdf8", band: "band-3" },
+        { title: "NETWORK & SOCKETS", rule: "SCK-04 / NET-01", v: getVerdict(netLevel), sub: `RTT P50=${rttMs(rttP50)} P99=${rttMs(rttP99)}`, spark: d.network.rtt_p99_history, col: "#fb7185", band: "band-4" },
+        (() => {
+          // From the measured SLI-A2 (collection time, rule cadence) and SLI-B1 (coverage of
+          // every measured domain) verdicts and the real unknown-minute share; not a fixed OK.
+          const a2 = verdictKey((slo.slis.find(s => s.id === "SLI-A2") || {}).good);
+          const b1 = verdictKey((slo.slis.find(s => s.id === "SLI-B1") || {}).good);
+          const level = (a2 === "bad" || b1 === "bad") ? "CRITICAL"
+            : (a2 === "unknown" || b1 === "unknown" || heldUnknownShare == null || heldUnknownShare > 5) ? "WATCH" : "OK";
+          return { title: "COVERAGE & FRESHNESS", rule: "SLI-A2 / SLI-B1", v: getVerdict(level),
+                   sub: isStale ? "Telemetry >30s old: not judged"
+                     : `A2 ${a2 === "unknown" ? "NOT JUDGED" : a2} • B1 ${b1 === "unknown" ? "NOT JUDGED" : b1} • ${heldUnknownShare == null ? "no minute held" : `${heldUnknownShare.toFixed(1)}% of held Unk`}`, spark: d.events_history, col: "#34d399", band: "band-0" };
+        })()
       ];
       document.getElementById("verdict-tiles").innerHTML = tiles.map(t => `
         <div onclick="jumpToBand('${t.band}')" class="p-2.5 rounded-xl border ${t.v.cls} cursor-pointer transition hover:brightness-110 flex flex-col justify-between space-y-1">
@@ -1095,7 +1214,7 @@
       const topCpuProc = d.processes.top_cpu[0] || { name: "system", pid: 4, cpu_pct: 0 };
       const topMemProc = d.processes.top_mem[0] || { name: "system", pid: 4, rss_mb: 0 };
       let hypTitle = "Likely Cause Hypothesis: No Active Resource Bottleneck — All SLIs Nominal";
-      let hypDetail = `Zero full-stall pressure across Memory (${memFull.toFixed(1)}%), CPU/IRQ (${irqFull.toFixed(1)}%), and Disk I/O (${ioFull.toFixed(1)}%). Read Latency P50=${rP50}ms / P99=${rP99}ms; Socket RTT P50=${rttP50}ms / P99=${rttP99}ms.`;
+      let hypDetail = `Zero full-stall pressure across Memory (${memFull.toFixed(1)}%), CPU/IRQ (${irqFull.toFixed(1)}%), and Disk I/O (${ioFull.toFixed(1)}%). Read Latency P50=${rP50}ms / P99=${rP99}ms; Socket RTT P50=${rttMs(rttP50)} / P99=${rttMs(rttP99)}.`;
       let hypConf = "98% Confidence";
       let hypTarget = "band-3";
 
@@ -1106,24 +1225,24 @@
         hypTarget = "band-0";
       } else if (ioLevel === "CRITICAL" || ioLevel === "WARNING") {
         hypTitle = "Likely Cause Hypothesis: Insufficient Storage Resource / Synchronous I/O Queue Saturation (SLI-A6)";
-        hypDetail = `Disk I/O PSI some=${ioSome.toFixed(1)}% / full=${ioFull.toFixed(1)}% with tail divergence: Read Latency P50=${rP50}ms vs P99=${rP99}ms, Write Latency P50=${wP50}ms vs P99=${wP99}ms.`;
+        hypDetail = `Disk I/O ${psiWord} some=${ioSome.toFixed(1)}% / full=${ioFull.toFixed(1)}% with tail divergence: Read Latency P50=${rP50}ms vs P99=${rP99}ms, Write Latency P50=${wP50}ms vs P99=${wP99}ms.`;
         hypConf = "94% Confidence";
         hypTarget = "band-4";
       } else if (memLevel === "CRITICAL" || memLevel === "WARNING") {
         hypTitle = `Likely Cause Hypothesis: Unsupportable Workload Memory Demand & Commit Exhaustion led by ${topMemProc.name} (PID ${topMemProc.pid})`;
-        hypDetail = `Memory PSI full=${memFull.toFixed(1)}% (>10% SLO ceiling) and ${osText("Windows Commit Charge", `memory ${memPressureName(d.memory).toLowerCase()}`)} at ${d.memory.commit_pct.toFixed(1)}% (>92% ceiling). Top consumer: ${topMemProc.name} (${topMemProc.rss_mb} MB RSS).`;
+        hypDetail = `Memory ${psiWord} full=${memFull.toFixed(1)}% (>10% SLO ceiling) and ${osText("Windows Commit Charge", `memory ${memPressureName(d.memory).toLowerCase()}`)} at ${d.memory.commit_pct.toFixed(1)}% (>92% ceiling). Top consumer: ${topMemProc.name} (${topMemProc.rss_mb} MB RSS).`;
         hypConf = "96% Confidence";
         hypTarget = "band-6";
       } else if (cpuLevel === "CRITICAL" || cpuLevel === "WARNING") {
         if (PLATFORM_OS === "linux" && irqFull >= 8) {
           hypTitle = `Likely Cause Hypothesis: Interrupt (hardirq/softirq) Pressure Stealing CPU (SLI-A4)`;
-          hypDetail = `IRQ pressure ${irqFull.toFixed(1)}% and CPU PSI some=${cpuSome.toFixed(1)}%. Hottest core spends ${dpcP99}% in softirq+hardirq (median core ${dpcP50}%): check IRQ affinity / RPS for the busiest NIC or device.`;
+          hypDetail = `${irqModelled ? "Modelled IRQ pressure" : "IRQ pressure"} ${irqFull.toFixed(1)}% and CPU ${psiWord} some=${cpuSome.toFixed(1)}%. Hottest core spends ${dpcP99}% in softirq+hardirq (median core ${dpcP50}%): check IRQ affinity / RPS for the busiest NIC or device.`;
         } else if (PLATFORM_OS === "linux") {
           hypTitle = `Likely Cause Hypothesis: CPU Run-Queue Contention (SLI-A4)`;
-          hypDetail = `CPU PSI some=${cpuSome.toFixed(1)}%: runnable tasks are waiting for a CPU. Load 1m=${d.cpu.load[0]} on ${d.ncpu} CPUs; top consumer ${topCpuProc.name} (PID ${topCpuProc.pid}, ${topCpuProc.cpu_pct}%).`;
+          hypDetail = `CPU ${psiWord} some=${cpuSome.toFixed(1)}%: runnable tasks are waiting for a CPU. Load 1m=${d.cpu.load[0]} on ${d.ncpu} CPUs; top consumer ${topCpuProc.name} (PID ${topCpuProc.pid}, ${topCpuProc.cpu_pct}%).`;
         } else {
         hypTitle = `Likely Cause Hypothesis: Kernel DPC/Interrupt Preemption Storm & Single-Core Pinning (SLI-A4)`;
-        hypDetail = `CPU PSI some=${cpuSome.toFixed(1)}% with severe tail divergence across cores: DPC+ISR P50=${dpcP50}% vs Hottest Core P99=${dpcP99}% (>15% ceiling), starving ${topCpuProc.name} (PID ${topCpuProc.pid}).`;
+        hypDetail = `CPU ${psiWord} some=${cpuSome.toFixed(1)}% with severe tail divergence across cores: DPC+ISR P50=${dpcP50}% vs Hottest Core P99=${dpcP99}% (>15% ceiling), starving ${topCpuProc.name} (PID ${topCpuProc.pid}).`;
         }
         hypConf = "93% Confidence";
         hypTarget = "band-4";
@@ -1163,7 +1282,7 @@
       // =====================================================================
       document.getElementById("chart-3a").innerHTML = `
         <div class="flex items-center justify-between">
-          <span class="text-xs font-bold text-slate-200">3A. Are tasks stalling for memory?</span>
+          <span class="text-xs font-bold text-slate-200">3A. Are tasks stalling for memory?${modelledChip(d, "psi")}</span>
           <a href="#glossary-drawer" class="text-[10px] font-mono text-sky-400 hover:underline">PSI-02 ↗</a>
         </div>
         <div class="text-[10px] font-mono text-slate-400">
@@ -1186,7 +1305,7 @@
 
       document.getElementById("chart-3b").innerHTML = `
         <div class="flex items-center justify-between">
-          <span class="text-xs font-bold text-slate-200">3B. Are threads stalling for CPU or ${osText("DPC/ISR", "IRQ handling")}?</span>
+          <span class="text-xs font-bold text-slate-200">3B. Are threads stalling for CPU or ${osText("DPC/ISR", "IRQ handling")}?${modelledChip(d, "psi") || modelledChip(d, "psi.irq.full")}</span>
           <a href="#glossary-drawer" class="text-[10px] font-mono text-sky-400 hover:underline">PSI-01 ↗</a>
         </div>
         <div class="text-[10px] font-mono text-slate-400">
@@ -1209,7 +1328,7 @@
 
       document.getElementById("chart-3c").innerHTML = `
         <div class="flex items-center justify-between">
-          <span class="text-xs font-bold text-slate-200">3C. Are threads blocked on disk I/O?</span>
+          <span class="text-xs font-bold text-slate-200">3C. Are threads blocked on disk I/O?${modelledChip(d, "psi")}</span>
           <a href="#glossary-drawer" class="text-[10px] font-mono text-sky-400 hover:underline">PSI-03 ↗</a>
         </div>
         <div class="text-[10px] font-mono text-slate-400">
@@ -1411,7 +1530,7 @@
           title: "4.4 Network & Per-Socket TCP Impact — RTT (P50+P95+P99), Send-Q (P50+P99 KB) & Retransmit Ratio (%)",
           level: netLevel,
           metric: "network.persocket.rtt",
-          summary: `RTT P50=${rttP50}ms P95=${rttP95}ms P99=${rttP99}ms • Send-Q P99=${d.network.sendq_p99_kb}KB • Retrans=${d.network.retrans_pct}%`,
+          summary: `RTT P50=${rttMs(rttP50)} P95=${rttMs(rttP95)} P99=${rttMs(rttP99)} • Send-Q P99=${d.network.sendq_p99_kb}KB • Retrans=${retransPct == null ? "n/a" : `${retransPct}%`}`,
           renderBody: () => `
             <div class="grid grid-cols-1 lg:grid-cols-3 gap-3 pt-2">
               <div class="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800/90 space-y-1">
@@ -1482,7 +1601,7 @@
         const expanded = autoCollapseHealthy ? (!isHealthy || Boolean(manualExpanded[sub.key])) : Boolean(manualExpanded[sub.key]);
         const sp = sparkBySub[sub.key] || { data: [0, 0], col: "#38bdf8" };
         return `
-          <div class="panel-card border rounded-xl p-3.5 transition" onmouseenter="inspectMetric('${sub.metric}')">
+          <div class="panel-card border rounded-xl p-3.5 transition" data-metric="${sub.metric}" onmouseenter="inspectMetric(this.dataset.metric)">
             <div onclick="toggleSubsystemRow('${sub.key}')" class="flex flex-wrap items-center justify-between gap-2 cursor-pointer">
               <div class="flex flex-wrap items-center gap-2">
                 <span class="px-2 py-0.5 rounded text-[10px] font-mono font-bold border ${v.cls}">${v.badge}</span>
@@ -1559,7 +1678,7 @@
       ];
 
       document.getElementById("headroom-grid").innerHTML = headroomCharts.map(h => `
-        <div class="panel-card border rounded-xl p-2.5 space-y-1" onmouseenter="inspectMetric('${h.metric}')">
+        <div class="panel-card border rounded-xl p-2.5 space-y-1" data-metric="${h.metric}" onmouseenter="inspectMetric(this.dataset.metric)">
           <div class="flex items-center justify-between">
             <span class="text-xs font-bold text-slate-200">${h.title}</span>
             <span class="text-[10px] font-mono text-slate-400">${h.sub}</span>
@@ -1653,7 +1772,7 @@
               <tr>
                 <td class="py-1 font-bold text-slate-200 truncate max-w-[120px]">${s.process} (${s.pid})</td>
                 <td class="py-1 text-slate-400 truncate max-w-[125px]">${s.remote}</td>
-                <td class="py-1 text-right text-sky-300">${(s.rtt_ms || 0).toFixed(1)}ms</td>
+                <td class="py-1 text-right text-sky-300">${s.rtt_ms == null ? "n/a" : `${s.rtt_ms.toFixed(1)}ms`}</td>
                 <td class="py-1 text-right font-bold ${s.state === 'ESTAB' ? 'text-emerald-300' : 'text-amber-300'}">${s.state}</td>
               </tr>
             `).join("")}
@@ -1665,11 +1784,15 @@
       // BAND 7: EVENTS & ALERT TIMELINE (2 WIDE TIME-SERIES GRAPHS)
       // =====================================================================
       const firedRules = (d.pmie_rules || []).filter(r => r.fired);
-      document.getElementById("pcp-pmie-status").textContent = describePcp(d.pcp);
+      document.getElementById("pcp-pmie-status").innerHTML = describePcp(d.pcp);
       const b7Badge = document.getElementById("band7-badge");
-      if (firedRules.length > 0) {
+      if (isStale) {
+        // Stale telemetry: the rule states shown are old, so no ticket verdict is claimed.
+        b7Badge.className = "text-xs font-mono font-bold px-2.5 py-0.5 rounded verdict-unknown border";
+        b7Badge.textContent = "TIER 2 TICKET • UNKNOWN (STALE): telemetry >30s old";
+      } else if (firedRules.length > 0) {
         b7Badge.className = "text-xs font-mono font-bold px-2.5 py-0.5 rounded verdict-warn border";
-        b7Badge.textContent = `TIER 2 TICKET • ${firedRules.length} ACTIVE HOST RULE(S): ${firedRules.map(r => r.id).join(", ")}`;
+        b7Badge.innerHTML = `TIER 2 TICKET • ${firedRules.length} ACTIVE HOST RULE(S): ${firedRules.map(r => r.id).join(", ")}`;
       } else {
         b7Badge.className = "text-xs font-mono font-bold px-2.5 py-0.5 rounded verdict-ok border";
         b7Badge.textContent = "TIER 2 TICKET • 0 ACTIVE ALERTS (CONTINUOUS ZERO BASELINE)";
@@ -1684,7 +1807,7 @@
         ${buildThresholdTimeSeriesSVG({
           seriesList: [
             { name: "CRIT Alerts", data: d.events_crit_history || d.events_history, color: "#f43f5e", fillOpacity: 0.2 },
-            { name: "WARN Alerts", data: d.events_warn_history || Array(60).fill(0), color: "#fbbf24", fillOpacity: 0.12 }
+            { name: "WARN Alerts", data: d.events_warn_history, color: "#fbbf24", fillOpacity: 0.12 }
           ],
           yMin: 0,
           yMax: 4,
@@ -1718,7 +1841,7 @@
       document.getElementById("pmie-rules-grid").innerHTML = (d.pmie_rules || []).map(r => {
         const cls = r.fired ? (r.severity === "CRIT" ? "verdict-crit" : "verdict-warn") : "panel-card border-slate-800 text-slate-300";
         return `
-          <div class="p-2.5 rounded-xl border ${cls} flex items-center justify-between gap-2 text-xs font-mono" onmouseenter="inspectMetric('${r.metric}')">
+          <div class="p-2.5 rounded-xl border ${cls} flex items-center justify-between gap-2 text-xs font-mono" data-metric="${r.metric}" onmouseenter="inspectMetric(this.dataset.metric)">
             <div class="truncate">
               <div class="font-bold text-slate-100">${r.id} • ${r.name}</div>
               <div class="text-[10px] text-slate-400 truncate">${r.expr}</div>
@@ -1799,7 +1922,7 @@
     async function fetchAndRender() {
       try {
         const res = await fetch(`/api/stats?window=${selectedWindowSec}`, { cache: "no-store" });
-        const raw = await res.json();
+        const raw = escapeApiStrings(await res.json());
         const preset = SIM_PRESETS[activeSource] || SIM_PRESETS.live;
         const d = preset.override(raw);
         renderAll(d);

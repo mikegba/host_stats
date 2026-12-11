@@ -6,7 +6,7 @@ full -T help text) plus the 32 production windows.pmie alerting rules.
 """
 
 from __future__ import annotations
-from typing import Dict, List
+from typing import Callable, Dict, List, Optional, Tuple
 
 PCP_METRIC_CATALOG: Dict[str, Dict[str, str]] = {
     # CPU & Kernel Scheduling
@@ -350,11 +350,21 @@ PCP_METRIC_CATALOG: Dict[str, Dict[str, str]] = {
     },
 }
 
+# The provenance key of each rule whose input can be modelled (see ``platform.provenance``).
+_MODELLED_RULE_INPUTS: Dict[str, str] = {
+    "PSI-01": "psi",
+    "PSI-02": "psi",
+    "PSI-03": "psi",
+    "PSI-04": "psi.irq.full",
+}
+
 
 def evaluate_pmie_rules(snapshot: Dict) -> List[Dict]:
     """
     Evaluates the production windows.pmie alerting rules against the current telemetry
-    snapshot, returning rule status, expression, PCP metrics used, and fired state.
+    snapshot, returning rule status, expression, PCP metrics used, and fired state. Every rule
+    carries ``modelled``: True when its input is synthesized here (PSI-01..04 where PSI is
+    modelled), and then its value and message say so.
     """
     cpu = snapshot["cpu"]
     mem = snapshot["memory"]
@@ -411,6 +421,8 @@ def evaluate_pmie_rules(snapshot: Dict) -> List[Dict]:
             "fired": max(psi["irq.full"]) > 15.0,
             "message": f"Hardware ISR + DPC interrupt storm stall >15% ({max(psi['irq.full']):.2f}%)",
         },
+        # PSI-01..04 above read PSI, which is modelled where provenance says synthesized: they are
+        # flagged ``modelled`` and labelled at the end, so a firing rule never reads as kernel PSI.
         {
             "id": "CPU-01",
             "name": "cpu_saturation",
@@ -461,10 +473,10 @@ def evaluate_pmie_rules(snapshot: Dict) -> List[Dict]:
             "severity": "WARN",
             "Subsystem": "disk",
             "metric": "filesys.full",
-            "expr": "some_inst ( filesys.full > 90 )",
+            "expr": f"some_inst ( filesys.full >= {FS_FULL_PCT:g} )",
             "value": f"max {max_vol_pct:.1f}%",
-            "fired": max_vol_pct > 90.0,
-            "message": f"Mounted NTFS volume >90% full ({max_vol_pct:.1f}%)",
+            "fired": max_vol_pct >= FS_FULL_PCT,
+            "message": f"Mounted NTFS volume >={FS_FULL_PCT:g}% full ({max_vol_pct:.1f}%)",
         },
         {
             "id": "SOCK-04",
@@ -492,7 +504,14 @@ def evaluate_pmie_rules(snapshot: Dict) -> List[Dict]:
     rules.extend(_platform_rules(snapshot))
     if _is_linux(snapshot):
         _apply_linux_rule_wording(rules, snapshot)
+    for rule in rules:
+        key = _MODELLED_RULE_INPUTS.get(rule["id"])
+        rule["modelled"] = key is not None and is_modelled(snapshot, key)
+        if rule["modelled"]:
+            rule["value"] += " (modelled)"
+            rule["message"] += " (modelled PSI, not kernel PSI)"
     return rules
+
 
 
 def _is_linux(snapshot: Dict) -> bool:
@@ -531,12 +550,21 @@ def _apply_linux_rule_wording(rules: List[Dict], snapshot: Dict) -> None:
             "message": f"Memory {backing} high ({mem['commit_pct']:.1f}%)",
         },
         "FS-01": {
-            "message": f"Mounted local filesystem >90% full ({max_vol_pct:.1f}%)",
+            "message": f"Mounted local filesystem >={FS_FULL_PCT:g}% full ({max_vol_pct:.1f}%)",
         },
     }
     for rule in rules:
         rule.update(wording.get(rule["id"], {}))
 
+
+#: Filesystem fullness (%) at or above which FS-01 fires and SLI-A6 counts the minute as bad.
+#: One constant and one comparison (>=) so the alert and the SLO can never disagree.
+FS_FULL_PCT = 90.0
+
+#: Collector self-measurement limits for SLI-A2 (collection time) and SLI-A3 (overhead).
+COLLECT_MS_LIMIT = 2000.0
+OVERHEAD_CPU_HOST_PCT_LIMIT = 2.0
+OVERHEAD_RSS_MB_LIMIT = 256.0
 
 #: Hypervisor CPU steal (% of CPU time) above which CPU-STEAL fires and, on Linux, SLI-A4
 #: counts the minute as bad. One constant so the alert and the SLO can never disagree.
@@ -609,6 +637,10 @@ def compute_psi_impact_themes(snapshot: Dict) -> Dict[str, Dict[str, str]]:
       - 'nominal':  Cool Cyan / Emerald (No thread stalls; resource is healthy)
       - 'elevated': Amber Warning Aura (PSI 'some' stall >= 10% or high commit/load)
       - 'impact':   Crimson Impact Theme (PSI 'full' stall >= 10% or 'some' >= 35%)
+
+    Where PSI is modelled (``platform.provenance["psi"]`` synthesized), every label a PSI value
+    drives (cpu, memory, disk, psi) starts "MODEL ", so no badge reads as a measured stall. The
+    network theme takes no PSI input and keeps its label.
     """
     psi = snapshot["psi"]
     mem = snapshot["memory"]
@@ -645,7 +677,7 @@ def compute_psi_impact_themes(snapshot: Dict) -> Dict[str, Dict[str, str]]:
     io_some = psi["io.some"][0]
     io_full = psi["io.full"][0]
 
-    return {
+    themes = {
         "cpu": _classify(cpu_some, cpu_full, extra_warn=snapshot["cpu"]["total_pct"] > 80.0),
         "memory": _classify(
             mem_some,
@@ -661,6 +693,166 @@ def compute_psi_impact_themes(snapshot: Dict) -> Dict[str, Dict[str, str]]:
             extra_warn=mem["commit_pct"] > 80.0,
         ),
     }
+    if is_modelled(snapshot, "psi"):
+        for mod in ("cpu", "memory", "disk", "psi"):
+            themes[mod]["label"] = f"MODEL {themes[mod]['label']}"
+    return themes
+
+
+Verdict = Optional[bool]
+
+
+def resolve_late_names(
+    sockets: List[Dict], pid_map: Dict[int, str], lookup: Callable[["set[int]"], Dict[int, str]]
+) -> Dict[int, str]:
+    """Process names for every socket PID, resolving the PIDs the process scan missed.
+
+    The process map is built before the sockets are read, so a process that started in between
+    owns a socket whose PID is not in the map. ``lookup`` is called once, with exactly those
+    PIDs, and returns the names it could still resolve; a process that has exited since is
+    absent, and its socket stays unattributed. Each resolved socket's ``process`` is updated in
+    place. Returns the process map plus the names found (a new dict; ``pid_map`` is unchanged):
+    the PIDs SLI-B2 counts as attributed.
+    """
+    missing = {s["pid"] for s in sockets if s.get("pid", 0) > 0 and s["pid"] not in pid_map}
+    names = dict(pid_map)
+    if not missing:
+        return names
+    found = {pid: name for pid, name in lookup(missing).items() if pid in missing}
+    names.update(found)
+    for s in sockets:
+        if s.get("pid") in found:
+            s["process"] = found[s["pid"]]
+    return names
+
+
+def socket_attribution(sockets: List[Dict], known_pids: "set[int]") -> Dict[str, int]:
+    """Summarise SLI-B2's socket attribution over every live socket, not only those displayed.
+
+    A socket is ``hidden`` when the OS hid its owner from the collector (``owner_hidden``), and
+    ``unowned`` when no process holds it (``unowned``: on Linux a socket with inode 0, a
+    connection still waiting in a listener's accept queue or a socket the kernel itself owns).
+    Both are counted, not judged. Any other socket is ``unattributed`` when its PID is not a
+    real one (> 0) whose process name was resolved (``known_pids``). Windows reports PID 0
+    ("Idle") for a socket with no owning process; a PID whose process exited before its name
+    could be read has only a "pid:N" placeholder.
+    """
+    hidden = sum(1 for s in sockets if s.get("owner_hidden"))
+    unowned = sum(1 for s in sockets if not s.get("owner_hidden") and s.get("unowned"))
+    unattributed = sum(
+        1 for s in sockets
+        if not s.get("owner_hidden") and not s.get("unowned")
+        and not (s.get("pid", 0) > 0 and s.get("pid") in known_pids)
+    )
+    return {"sockets": len(sockets), "hidden": hidden, "unowned": unowned, "unattributed": unattributed}
+
+
+def _fmt(value: Optional[float], spec: str, unit: str, missing: str) -> str:
+    """Format a measured value with its unit, or say plainly that it was not measured."""
+    return missing if value is None else f"{value:{spec}}{unit}"
+
+
+def verdict(*terms: Verdict) -> Verdict:
+    """Combine an SLI's terms: bad if any term is bad, else unknown if any was not measured.
+
+    Each term is True (passes), False (breaches) or None (its input was not measured). An
+    unmeasured input never makes an SLI good, and never hides a breach measured beside it.
+    """
+    if any(t is False for t in terms):
+        return False
+    if any(t is None for t in terms):
+        return None
+    return True
+
+
+def _source_judged(snapshot: Dict, key: str) -> bool:
+    """Whether a signal is measured (or a measured proxy) rather than synthesized.
+
+    Reads ``platform.provenance[key]``. A signal with no provenance entry is judged: the
+    conservative reading, since skipping it could only make an SLI look better.
+    """
+    src = snapshot.get("platform", {}).get("provenance", {}).get(key, "measured")
+    return not str(src).startswith("synthesized")
+
+
+def is_modelled(snapshot: Dict, key: str) -> bool:
+    """Whether ``platform.provenance[key]`` says the signal is synthesized (modelled, not measured).
+
+    PSI is modelled on Windows, and on a Linux host without kernel PSI. Every surface that shows a
+    modelled value labels it as such (the rules here, both web UIs, the pill).
+    """
+    return not _source_judged(snapshot, key)
+
+
+def _modelled_term(snapshot: Dict, key: str, ok: Verdict) -> Verdict:
+    """A threshold term, or True (skipped) when ``platform.provenance[key]`` says it is synthesized.
+
+    Owner rule: an SLI never claims a check it did not make, so a modelled value neither passes
+    nor fails an SLI; the SLI's other terms still decide it. ``ok`` may itself be None (the input
+    was not measured), which this keeps: unmeasured is not the same as modelled.
+    """
+    return ok if _source_judged(snapshot, key) else True
+
+
+def _psi_term(snapshot: Dict, key: str, ok: bool) -> Verdict:
+    """A PSI threshold term, or True (skipped) when this host's PSI is synthesized (see :func:`_modelled_term`)."""
+    return _modelled_term(snapshot, key, ok)
+
+
+RETRANS_LIMIT_PCT = 5.0
+RETRANS_FLOOR_SEGS_PER_S = 50.0
+
+
+def _transport_terms(snapshot: Dict, socket_source_failed: bool) -> Tuple[Verdict, str]:
+    """SLI-A7's retransmission term, and the detail text for retransmissions and RTT.
+
+    Retransmissions must be <= 5% of segments sent over the collector's window, judged only when the
+    host sends more than 50 segments/s (the design's floor: below it a few retransmits are not a
+    resilience signal, so the term is good). A modelled input (the Windows placeholder) is skipped,
+    as modelled PSI is; an absent ratio or send rate is unmeasured (None).
+
+    RTT is shown and never judged (owner decision, R10): its P99 is in practice the slowest
+    connection, so it measures the distance to one peer rather than this host's health. The text
+    says why an RTT is absent: modelled, the socket source failed, or no established socket.
+    """
+    net = snapshot["network"]
+    retrans_pct = net.get("retrans_pct")
+    out_rate = net.get("out_segs_per_s")
+    rtt_p99 = net.get("rtt_p99_ms")
+    retrans_measured: Verdict
+    if retrans_pct is None or out_rate is None:
+        retrans_measured = None
+    else:
+        retrans_measured = out_rate <= RETRANS_FLOOR_SEGS_PER_S or retrans_pct <= RETRANS_LIMIT_PCT
+    retrans_ok = _modelled_term(snapshot, "network.retrans_pct", retrans_measured)
+    if is_modelled(snapshot, "network.retrans_pct"):
+        retrans_text = "retrans modelled, not judged"
+    elif retrans_pct is None or out_rate is None:
+        retrans_text = "retrans not measured"
+    elif out_rate <= RETRANS_FLOOR_SEGS_PER_S:
+        retrans_text = f"retrans {retrans_pct:.2f}% at {out_rate:.0f} segs/s (judged above 50 segs/s)"
+    else:
+        retrans_text = f"retrans {retrans_pct:.2f}% at {out_rate:.0f} segs/s (<=5%)"
+    if is_modelled(snapshot, "network.rtt"):
+        rtt_text = "RTT modelled"
+    elif socket_source_failed:
+        rtt_text = "RTT not measured (socket source failed)"
+    elif rtt_p99 is None:
+        rtt_text = "RTT none (no established socket)"
+    else:
+        rtt_text = f"RTT P99 {rtt_p99:.1f}ms (shown, not judged)"
+    return retrans_ok, f"{retrans_text}, {rtt_text}"
+
+
+def _psi_text(snapshot: Dict, key: str, label: str, value: float, limit: str) -> str:
+    """A PSI term as shown in an SLI detail: its value and limit, or that it was not measured.
+
+    Where PSI is synthesized the term is skipped (see :func:`_psi_term`), so its modelled value
+    is not shown beside a limit as if it had passed one.
+    """
+    if _source_judged(snapshot, key):
+        return f"{label} {value:.1f}% ({limit})"
+    return f"{label} not measured (synthesized here, not judged)"
 
 
 def evaluate_sli_sample(snapshot: Dict) -> List[Dict]:
@@ -668,7 +860,8 @@ def evaluate_sli_sample(snapshot: Dict) -> List[Dict]:
     Evaluates the 10 customer-centric SLIs across both lenses for the current sample:
       - Lens A (Availability & Resilience Lens): SLI-A1..SLI-A7
       - Lens B (Functional / Intent / Value Lens): SLI-B1..SLI-B3
-    A clock minute is GOOD only when every sample in the entire 60-second bucket passes.
+    Each SLI's ``good`` is True, False, or None when an input it needs was not measured in
+    this sample (see :func:`verdict`); the collector folds samples into minutes.
     """
     cpu = snapshot["cpu"]
     mem = snapshot["memory"]
@@ -680,21 +873,57 @@ def evaluate_sli_sample(snapshot: Dict) -> List[Dict]:
 
     max_vol_pct = max((v["pct"] for v in disk["volumes"]), default=0.0)
     close_wait = net["state_counts"].get("CLOSE-WAIT", 0)
-    nics_up = all(i.get("up", True) for i in net["interfaces"]) if net["interfaces"] else True
+    # No volumes / no interfaces means the input was not measured: unknown, not healthy.
+    max_vol_ok: Verdict = (max_vol_pct < FS_FULL_PCT) if disk["volumes"] else None
+    nics_up: Verdict = all(i.get("up", True) for i in net["interfaces"]) if net["interfaces"] else None
 
-    # Check 6-domain completeness (SLI-B1)
+    # Domain completeness (SLI-B1): every measured domain (6, or 5 where PSI is synthesized)
     dom_cpu_ok = len(cpu.get("cores", [])) > 0 and cpu.get("timer_ms", 0) > 0
     dom_mem_ok = mem.get("total_gb", 0) > 0 and mem.get("commit_limit_gb", 0) > 0
+    # A synthesized PSI domain is not coverage: SLI-B1 then counts the 5 measured domains.
+    psi_measured = _source_judged(snapshot, "psi")
     dom_psi_ok = all(k in psi and len(psi[k]) == 3 for k in ("cpu.some", "memory.some", "memory.full", "io.some", "io.full", "irq.full"))
     dom_disk_ok = len(disk.get("volumes", [])) > 0
     dom_net_ok = "state_counts" in net and "sockets" in net
+    provenance = snapshot.get("platform", {}).get("provenance", {})
+    rtt_src = str(provenance.get("network.rtt", ""))
+    socket_source_failed = rtt_src.startswith("unavailable")
+    # Windows: a TCP table (IPv4 or IPv6) that GetExtendedTcpTable could not read.
+    socket_table_src = str(provenance.get("network.sockets", ""))
+    socket_table_failed = socket_table_src.startswith("unavailable")
+    retrans_ok, transport_text = _transport_terms(snapshot, socket_source_failed)
     dom_proc_ok = len(procs.get("top_cpu", [])) > 0 and mem.get("handles", 0) > 0
-    domains_active = sum([dom_cpu_ok, dom_mem_ok, dom_psi_ok, dom_disk_ok, dom_net_ok, dom_proc_ok])
+    measured_domains = [dom_cpu_ok, dom_mem_ok, dom_disk_ok, dom_net_ok, dom_proc_ok] + ([dom_psi_ok] if psi_measured else [])
+    domains_active = sum(measured_domains)
+    domains_total = len(measured_domains)
 
     # Check culprit attribution fidelity (SLI-B2)
-    sockets_attributed = all(
-        s.get("pid", 0) >= 0 and bool(s.get("process"))
-        for s in net.get("sockets", [])
+    # A socket whose owner the OS hid from this collector (``owner_hidden``: its owner's
+    # /proc/<pid>/fd refused the Linux collector) is not measured, and a socket no process
+    # holds (``unowned``: Linux inode 0, waiting in an accept queue or kernel-owned) has no
+    # owner to attribute: both are counted, not judged. Every other socket is attributed only
+    # with a real PID (> 0; Windows reports 0, "Idle", for a socket with no owning process) and
+    # a process name. All hidden or unowned -> not judged.
+    # The backends summarise every live socket in ``attribution`` (the ``sockets`` list is the
+    # 8 displayed); a snapshot without it is judged over the listed sockets.
+    summary = net.get("attribution")
+    if summary is None:
+        listed = net.get("sockets", [])
+        summary = {
+            "sockets": len(listed),
+            "hidden": sum(1 for s in listed if s.get("owner_hidden", False)),
+            "unowned": sum(1 for s in listed if not s.get("owner_hidden", False) and s.get("unowned", False)),
+            "unattributed": sum(
+                1 for s in listed
+                if not s.get("owner_hidden", False) and not s.get("unowned", False)
+                and not (s.get("pid", 0) > 0 and s.get("process") and not str(s.get("process")).startswith("pid:"))
+            ),
+        }
+    hidden_sockets = summary["hidden"]
+    unowned_sockets = summary.get("unowned", 0)
+    sockets_attributed: Verdict = (
+        None if summary["sockets"] and hidden_sockets + unowned_sockets == summary["sockets"]
+        else summary["unattributed"] == 0
     )
     procs_attributed = (
         len(procs.get("top_cpu", [])) > 0
@@ -704,6 +933,14 @@ def evaluate_sli_sample(snapshot: Dict) -> List[Dict]:
     )
     rules_evaluated = len(rules) >= 12
 
+    # Collector self-measurements (absent -> the dependent SLI is unknown: never assumed).
+    collector = snapshot.get("collector") or {}
+    collect_ms = collector.get("collect_ms")
+    cpu_host_pct = collector.get("cpu_host_pct")
+    rss_mb = collector.get("rss_mb")
+    gap_s = collector.get("gap_s")
+    gap_txt = f"{gap_s:.1f} s" if gap_s is not None else "n/a (first sample)"
+
     raw_slis = [
         # Lens A — Availability & Resilience SLIs
         {
@@ -711,107 +948,155 @@ def evaluate_sli_sample(snapshot: Dict) -> List[Dict]:
             "name": "Telemetry Pipeline Liveness",
             "lens": "Availability",
             "objective_pct": 99.9,
-            "budget_28d_min": 40,
-            "metric": "pmcd.agent.status == 0 && up == 1",
+            "metric": "collector produced this sample",
+            # A sample that exists is, by construction, a live pipeline; outages show up as
+            # minutes with no sample at all, which this per-sample check cannot see.
             "good": True,
-            "detail": "pmcd / Win32 collector online, 0 PDU errors",
+            "detail": (
+                f"Collector produced this sample (gap since previous {gap_txt}); "
+                "minutes with no sample are not judged here"
+            ),
         },
         {
             "id": "SLI-A2",
-            "name": "Sample Freshness & Rule Cadence",
+            "name": "Sample Collection Time & Rule Cadence",
             "lens": "Availability",
             "objective_pct": 99.9,
-            "budget_28d_min": 40,
-            "metric": "age(kernel.all.uptime) <= 30s && pmie.eval >= 95%",
-            "good": rules_evaluated,
-            "detail": f"Sample age <=2s (<30s max), {len(rules)} rules active",
+            "metric": f"collect_ms <= {COLLECT_MS_LIMIT:g} && rules evaluated >= 12",
+            "good": verdict(None if collect_ms is None else collect_ms <= COLLECT_MS_LIMIT, rules_evaluated),
+            "detail": (
+                f"Collected in {collect_ms:.0f} ms (<= {COLLECT_MS_LIMIT:g} ms), {len(rules)} rules evaluated"
+                if collect_ms is not None
+                else f"Collection time not measured, {len(rules)} rules evaluated"
+            ),
         },
         {
             "id": "SLI-A3",
-            "name": "Observability Overhead (<2% CPU)",
+            "name": "Observability Overhead (<2% CPU, <256 MB)",
             "lens": "Availability",
             "objective_pct": 99.9,
-            "budget_28d_min": 40,
-            "metric": "pmcd.cputime.per_pdu_in < 500us && rss < 256MB",
-            "good": True,
-            "detail": "Collector overhead <1.0% CPU, <64 MB RSS",
+            "metric": f"collector cpu_host_pct < {OVERHEAD_CPU_HOST_PCT_LIMIT:g} && rss_mb < {OVERHEAD_RSS_MB_LIMIT:g}",
+            "good": verdict(
+                None if cpu_host_pct is None else cpu_host_pct < OVERHEAD_CPU_HOST_PCT_LIMIT,
+                None if rss_mb is None else rss_mb < OVERHEAD_RSS_MB_LIMIT,
+            ),
+            "detail": (
+                f"Collector {_fmt(cpu_host_pct, '.2f', '%', 'not yet measured (needs a 10 s window)')} host CPU "
+                f"(limit < {OVERHEAD_CPU_HOST_PCT_LIMIT:g}%), "
+                f"{_fmt(rss_mb, '.0f', ' MB', 'not measured')} RSS (limit < {OVERHEAD_RSS_MB_LIMIT:g} MB)"
+            ),
         },
         {
             "id": "SLI-A4",
             "name": "Host Compute & IRQ/DPC Responsiveness",
             "lens": "Availability",
             "objective_pct": 99.5,
-            "budget_28d_min": 201,
             "metric": "pressure.cpu.some <= 25% && pressure.irq.full <= 15%",
-            "good": psi["cpu.some"][0] <= 25.0 and psi["irq.full"][0] <= 15.0 and (cpu["dpc_pct"] + cpu["intr_pct"]) <= 15.0,
-            "detail": f"CPU PSI {psi['cpu.some'][0]:.1f}% (<=25%), DPC+ISR {cpu['dpc_pct'] + cpu['intr_pct']:.2f}% (<=15%)",
+            "good": verdict(
+                _psi_term(snapshot, "psi", psi["cpu.some"][0] <= 25.0),
+                _psi_term(snapshot, "psi.irq.full", psi["irq.full"][0] <= 15.0),
+                (cpu["dpc_pct"] + cpu["intr_pct"]) <= 15.0,
+            ),
+            "detail": (
+                f"{_psi_text(snapshot, 'psi', 'CPU PSI', psi['cpu.some'][0], '<=25%')}, "
+                f"DPC+ISR {cpu['dpc_pct'] + cpu['intr_pct']:.2f}% (<=15%)"
+            ),
         },
         {
             "id": "SLI-A5",
             "name": "Memory & Commit Headroom Freedom",
             "lens": "Availability",
             "objective_pct": 99.5,
-            "budget_28d_min": 201,
             "metric": "mem.util.commit_pct < 92% && pressure.memory.full <= 10%",
-            "good": mem["commit_pct"] < 92.0 and psi["memory.full"][0] <= 10.0 and mem["handles"] < 250000,
-            "detail": f"Commit {mem['commit_pct']:.1f}% (<92%), Mem Full PSI {psi['memory.full'][0]:.1f}% (<=10%)",
+            "good": verdict(
+                mem["commit_pct"] < 92.0,
+                _psi_term(snapshot, "psi", psi["memory.full"][0] <= 10.0),
+                mem["handles"] < 250000,
+            ),
+            "detail": (
+                f"Commit {mem['commit_pct']:.1f}% (<92%), "
+                f"{_psi_text(snapshot, 'psi', 'Mem Full PSI', psi['memory.full'][0], '<=10%')}"
+            ),
         },
         {
             "id": "SLI-A6",
             "name": "Storage I/O & Volume Headroom",
             "lens": "Availability",
             "objective_pct": 99.5,
-            "budget_28d_min": 201,
             "metric": "pressure.io.some <= 40% && filesys.full < 90%",
-            "good": psi["io.some"][0] <= 40.0 and psi["io.full"][0] <= 20.0 and max_vol_pct < 90.0,
-            "detail": f"I/O PSI {psi['io.some'][0]:.1f}% (<=40%), Max Vol {max_vol_pct:.1f}% (<90%)",
+            "good": verdict(
+                _psi_term(snapshot, "psi", psi["io.some"][0] <= 40.0 and psi["io.full"][0] <= 20.0),
+                max_vol_ok,
+            ),
+            "detail": (
+                f"{_psi_text(snapshot, 'psi', 'I/O PSI', psi['io.some'][0], '<=40%')}, "
+                + (f"Max Vol {max_vol_pct:.1f}% (<{FS_FULL_PCT:g}%)" if disk["volumes"] else "no volumes measured")
+            ),
         },
         {
             "id": "SLI-A7",
             "name": "Network & Per-Socket Transport Resilience",
             "lens": "Availability",
             "objective_pct": 99.5,
-            "budget_28d_min": 201,
-            "metric": "nic.up == 1 && retrans <= 5% && rtt <= 250ms && close_wait <= 50",
-            "good": nics_up and close_wait <= 50,
-            "detail": f"NICs Up, CLOSE-WAIT={close_wait} (<=50), {net['state_counts'].get('ESTAB', 0)} ESTAB",
+            "metric": "nic.up == 1 && (retrans <= 5% || out_segs <= 50/s) && close_wait <= 50",
+            "good": verdict(nics_up, retrans_ok, close_wait <= 50),
+            "detail": (
+                f"NICs {'up' if nics_up else ('not measured' if nics_up is None else 'DOWN')}, "
+                f"{transport_text}, "
+                f"CLOSE-WAIT={close_wait} (<=50), {net['state_counts'].get('ESTAB', 0)} ESTAB"
+            ),
         },
         # Lens B — Functional / Intent / Value SLIs ("Intent Lens")
         {
             "id": "SLI-B1",
-            "name": "Complete 6-Domain Signal Coverage",
+            "name": "Complete Signal Coverage (every measured domain)",
             "lens": "Intent",
             "objective_pct": 99.9,
-            "budget_28d_min": 40,
-            "metric": "count(active_domains) == 6 (Zero Blind Spots)",
-            "good": domains_active == 6,
-            "detail": f"{domains_active}/6 domains active (CPU, Mem, PSI, Disk, Net/Skt, Proc)",
+            "metric": "count(active_domains) == count(measured_domains) (6, or 5 where PSI is synthesized)",
+            "good": domains_active == domains_total,
+            "detail": (
+                f"{domains_active}/{domains_total} measured domains active (CPU, Mem, "
+                + ("PSI, " if psi_measured else "")
+                + "Disk, Net/Skt, Proc)"
+                + ("" if psi_measured else "; PSI not measured (synthesized here)")
+            ),
         },
         {
             "id": "SLI-B2",
             "name": "Same-Minute Culprit PID & Socket Attribution",
             "lens": "Intent",
             "objective_pct": 99.5,
-            "budget_28d_min": 201,
             "metric": "persocket.pid > 0 && topk(1, process.psinfo.pid) > 0 && pmie.fresh",
-            "good": sockets_attributed and procs_attributed and rules_evaluated,
-            "detail": f"100% sockets & top processes resolved to PID + {len(rules)} pmie rules",
+            "good": verdict(sockets_attributed, procs_attributed, rules_evaluated),
+            "detail": (
+                f"Sockets {'all visible' if sockets_attributed else ('none visible' if sockets_attributed is None else 'NOT all')} "
+                f"attributed to a process ({hidden_sockets} hidden by privilege, {unowned_sockets} held by no process), "
+                f"top processes {'resolved' if procs_attributed else 'NOT resolved'} to PIDs, "
+                f"{len(rules)} rules evaluated (>= 12)"
+            ),
         },
         {
             "id": "SLI-B3",
             "name": "Dual-Privilege & ESTATS Contract Fidelity",
             "lens": "Intent",
             "objective_pct": 99.5,
-            "budget_28d_min": 201,
             "metric": "pmda.privilege_mode valid && zero fallback errors",
-            "good": dom_net_ok and dom_cpu_ok,
-            "detail": "Dual-privilege Win32/NT + IP Helper contract satisfied",
+            # A failed socket source (Linux: sock_diag refused, /proc/net/tcp fallback without
+            # tcp_info; Windows: a TCP table not read) is a fallback error: the contract is not met.
+            "good": dom_net_ok and dom_cpu_ok and not socket_source_failed and not socket_table_failed,
+            "detail": (
+                f"Socket source fell back: {rtt_src}" if socket_source_failed
+                else f"Socket table not read: {socket_table_src}" if socket_table_failed
+                else "Dual-privilege Win32/NT + IP Helper contract satisfied"
+            ),
         },
     ]
     if _is_linux(snapshot):
         _apply_linux_sli_semantics(raw_slis, snapshot)
     for s in raw_slis:
-        s["compliance_pct"] = 100.0 if s["good"] else 95.0
+        # Filled by the collector from this SLI's good/bad minute history; a single sample
+        # carries no compliance of its own.
+        s["compliance_pct"] = None
     return raw_slis
 
 
@@ -830,16 +1115,19 @@ def _apply_linux_sli_semantics(slis: List[Dict], snapshot: Dict) -> None:
     elevated = bool(snapshot.get("platform", {}).get("elevated"))
     irq_total = cpu["dpc_pct"] + cpu["intr_pct"]
     backing_name = "Commit (strict)" if mem.get("overcommit_mode") == 2 else "Backing"
-    a5_good = mem["commit_pct"] < 92.0 and psi["memory.full"][0] <= 10.0 and mem.get("handles_pct", 0.0) < 80.0
+    a5_good = verdict(
+        mem["commit_pct"] < 92.0,
+        _psi_term(snapshot, "psi", psi["memory.full"][0] <= 10.0),
+        mem.get("handles_pct", 0.0) < 80.0,
+    )
     by_id = {s["id"]: s for s in slis}
-    by_id["SLI-A1"].update(detail="Linux /proc + sock_diag collector online")
     steal = float(cpu.get("steal_pct", 0.0))
     by_id["SLI-A4"].update(
         name="Host Compute & IRQ Responsiveness",
         metric="pressure.cpu.some <= 25% && pressure.irq.full <= 15% && steal <= 10%",
-        good=bool(by_id["SLI-A4"]["good"]) and steal <= STEAL_BREACH_PCT,
+        good=verdict(by_id["SLI-A4"]["good"], steal <= STEAL_BREACH_PCT),
         detail=(
-            f"CPU PSI {psi['cpu.some'][0]:.1f}% (<=25%), softirq+hardirq {irq_total:.2f}% (<=15%), "
+            f"{_psi_text(snapshot, 'psi', 'CPU PSI', psi['cpu.some'][0], '<=25%')}, softirq+hardirq {irq_total:.2f}% (<=15%), "
             f"steal {steal:.2f}% (<={STEAL_BREACH_PCT:g}%)"
         ),
     )
@@ -847,14 +1135,19 @@ def _apply_linux_sli_semantics(slis: List[Dict], snapshot: Dict) -> None:
         name="Memory & Backing-Store Headroom",
         metric="mem backing pressure < 92% && pressure.memory.full <= 10% && vfs.files < 80%",
         good=a5_good,
-        detail=f"{backing_name} {mem['commit_pct']:.1f}% (<92%), Mem Full PSI {psi['memory.full'][0]:.1f}% (<=10%)",
+        detail=(
+            f"{backing_name} {mem['commit_pct']:.1f}% (<92%), "
+            f"{_psi_text(snapshot, 'psi', 'Mem Full PSI', psi['memory.full'][0], '<=10%')}"
+        ),
     )
+    b3_failed = by_id["SLI-B3"]["good"] is False and by_id["SLI-B3"]["detail"].startswith("Socket source fell back")
     by_id["SLI-B3"].update(
         name="Dual-Privilege & tcp_info Contract Fidelity",
         detail=(
-            "Privileged mode: /proc + sock_diag with full PID attribution"
+            by_id["SLI-B3"]["detail"] if b3_failed  # keep the reason: sock_diag failed
+            else "Privileged mode: /proc + sock_diag with full PID attribution"
             if elevated
-            else "Unprivileged mode: /proc + sock_diag (PIDs of other users' sockets need root)"
+            else "Unprivileged mode: /proc + sock_diag (sockets whose owner refused the collector are counted as hidden)"
         ),
     )
 
@@ -973,8 +1266,10 @@ LINUX_CATALOG_OVERRIDES: Dict[str, Dict[str, str]] = {
         "From a NETLINK_SOCK_DIAG inet_diag dump of every IPv4 and IPv6 TCP socket.", type_="STRING"),
     "network.persocket.process_name": _linux(
         "collector-native (/proc/<pid>/fd)", "none ( per-socket )", "Owning process name and PID",
-        "Socket inode resolved to its owning PID through /proc/<pid>/fd. Unprivileged, only this "
-        "user's processes resolve; other sockets show their owning user.", type_="STRING"),
+        "Socket inode resolved to its owning PID through /proc/<pid>/fd. A socket whose owning "
+        "process refused the collector its fd directory (another user's, or a non-dumpable one of "
+        "our own, unless running as root or with CAP_DAC_READ_SEARCH) shows its owning user and is "
+        "marked owner_hidden.", type_="STRING"),
     "network.persocket.rtt": _linux(
         "collector-native (sock_diag tcp_info)", "millisec ( per-socket )", "Smoothed TCP round-trip time",
         "tcpi_rtt from the kernel's struct tcp_info, the same SRTT that `ss -ti` reports.", type_="DOUBLE"),
@@ -1025,3 +1320,19 @@ def metric_catalog_for(os_name: str, overcommit_mode: int = 0) -> Dict[str, Dict
             catalog["mem.util.commit_pct"], display_name="mem.util.committed_AS / commitLimit"
         )
     return catalog
+
+
+_SEVERITY_RANK = {"CRIT": 0, "WARN": 1, "INFO": 2}
+
+
+def order_rules_for_display(rules: List[Dict], limit: Optional[int] = None) -> List[Dict]:
+    """Rules in display order: fired first (CRIT, WARN, INFO), then the rest in catalog order.
+
+    With ``limit`` (a surface that only has room for N rows), a fired rule can therefore never
+    be hidden behind quiet ones.
+    """
+    ordered = sorted(
+        rules,
+        key=lambda r: (0, _SEVERITY_RANK.get(r.get("severity", ""), 3)) if r.get("fired") else (1, 0),
+    )
+    return ordered[:limit] if limit is not None else ordered

@@ -12,7 +12,8 @@ Validates:
 - P50 + P99 percentiles, separate Read/Write latency modes, fixed y-axes with overflow markers, and deep-link URL state
 - Zero console errors and zero page errors
 - Per-OS vocabulary: on Linux no Windows-only term (DPC, Commit Charge, Nonpaged, windows.pmie, ...)
-  appears in either app or any App 1 popover / App 2 simulation; on Windows the original text is kept
+  appears in either app, any App 1 popover or any App 2 simulation (App 1's simulation buttons are
+  not clicked); on Windows one marker phrase of the original text must be present in each app
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
 from grafana.generate_dashboard import build_dashboard, lint_dashboard  # noqa: E402
+from host_stats.pcp_catalog import compute_psi_impact_themes  # noqa: E402
 
 EDGE_CANDIDATES = [
     r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
@@ -83,6 +85,268 @@ def _launch_browser(p):
     return p.chromium.launch(headless=True)
 
 
+# Hostile-data check: every string in /api/stats can come from an untrusted source (process command
+# lines, mount points, interface names, pmproxy replies), so a page must render it as text. The
+# payload breaks out of attributes and quotes, and would set window.__xss if it ever ran.
+XSS_PAYLOAD = "\"'><img src=x onerror=\"window.__xss=1\">"
+
+
+def _poison(value):
+    """Prefix every string in a snapshot (not the keys) with the payload."""
+    if isinstance(value, dict):
+        return {k: _poison(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_poison(v) for v in value]
+    if isinstance(value, str):
+        return XSS_PAYLOAD + value
+    return value
+
+
+def _hostile_data_check(browser, base_url: str) -> None:
+    with urllib.request.urlopen(f"{base_url}/api/stats?window=60", timeout=30) as resp:
+        body = json.dumps(_poison(json.loads(resp.read())))
+    views = (
+        ("/", ["src-io_stall", "src-mem_thrash", "src-dpc_storm", "src-live"]),
+        ("/slo", ["btn-io_stall", "btn-mem_thrash", "btn-dpc_storm", "btn-stale_unknown", "btn-live"]),
+    )
+    for path, buttons in views:
+        page = browser.new_page(viewport={"width": 2880, "height": 1620})
+        errors: list = []
+        _watch_errors(page, path, errors)
+        page.route("**/api/stats*", lambda route: route.fulfill(status=200, content_type="application/json", body=body))
+        page.goto(f"{base_url}{path}", wait_until="networkidle")
+        page.wait_for_timeout(800)
+        rendered = []
+
+        def visit() -> None:
+            # Fire every inline mouseenter handler: data placed in one would run here.
+            page.evaluate("document.querySelectorAll('[onmouseenter]').forEach(e => e.dispatchEvent(new MouseEvent('mouseenter')))")
+            page.wait_for_timeout(100)
+            rendered.append(page.inner_text("body"))
+
+        visit()
+        if path == "/":
+            for idx in range(page.locator("#pill-bar > button").count()):
+                page.locator("#pill-bar > button").nth(idx).click()
+                visit()
+        for btn in buttons:
+            page.locator(f"#{btn}").click()
+            page.wait_for_timeout(300)
+            if path == "/":
+                for idx in range(page.locator("#pill-bar > button").count()):
+                    page.locator("#pill-bar > button").nth(idx).click()
+                    visit()
+            else:
+                visit()
+        ran = page.evaluate("window.__xss")
+        injected = page.locator("img[src='x']").count()
+        shown = sum(t.count('onerror="window.__xss=1"') for t in rendered)
+        page.close()
+        assert ran is None and injected == 0, f"{path}: API strings were interpreted as HTML (ran={ran}, injected <img>={injected})"
+        assert shown > 0, f"{path}: the hostile strings never reached the page as text, so the check examined nothing"
+        assert not errors, f"{path}: errors while rendering hostile data: {errors}"
+        print(f"[hostile data {path}] payload rendered as text {shown} times across {len(rendered)} views; never executed")
+
+
+def _watch_errors(page, label: str, errors: list) -> None:
+    """Send ``page``'s uncaught errors and console errors to ``errors``.
+
+    Both apps catch a failed render and log it with console.error, so a page error alone would
+    miss a page that throws while rendering and stops part-way (R10, review finding 3).
+    """
+    page.on("pageerror", lambda exc: errors.append(f"{label} PAGEERROR: {exc}"))
+    page.on(
+        "console",
+        lambda msg: errors.append(f"{label} CONSOLE.{msg.type}: {msg.text}")
+        if msg.type == "error" and "favicon.ico" not in msg.text
+        else None,
+    )
+
+
+def _serve(body: str):
+    """A route handler serving ``body`` (bound now: Playwright passes a 2-argument handler the request)."""
+    return lambda route: route.fulfill(status=200, content_type="application/json", body=body)
+
+
+def _modelled_psi_check(browser, base_url: str) -> None:
+    """Both pages label modelled PSI as modelled, and only then (R8).
+
+    Serves the live snapshot twice, once with PSI provenance "synthesized" and once "measured",
+    and counts the MODELLED chips (their title is the provenance text) and the pill's PSI title.
+    """
+    with urllib.request.urlopen(f"{base_url}/api/stats?window=60", timeout=30) as resp:
+        live = json.loads(resp.read())
+    counts = {}
+    errors: list = []
+    for source in ("synthesized: test model", "measured: test kernel PSI"):
+        snap = json.loads(json.dumps(live))
+        snap["platform"]["provenance"]["psi"] = source
+        snap["platform"]["provenance"]["psi.irq.full"] = source
+        snap["psi_themes"] = compute_psi_impact_themes(snap)  # as the server would for this provenance
+        body = json.dumps(snap)
+        for path in ("/", "/slo"):
+            page = browser.new_page(viewport={"width": 2880, "height": 1620})
+            _watch_errors(page, f"{path} ({source})", errors)
+            page.route("**/api/stats*", _serve(body))
+            page.goto(f"{base_url}{path}", wait_until="networkidle")
+            page.wait_for_timeout(800)
+            pill = ""
+            labelled = []
+            if path == "/":
+                pill = page.inner_text("#pill-bar")
+                # Every PSI-driven flyout badge (CPU, RAM, DISK) carries the MODEL label (R9).
+                for idx in range(page.locator("#pill-bar > button").count()):
+                    page.locator("#pill-bar > button").nth(idx).click()
+                    page.wait_for_timeout(150)
+                    labelled.append("MODEL PSI" in page.inner_text("body") or "MODEL NOMINAL" in page.inner_text("body"))
+                psi_button = page.locator("#pill-bar > button", has_text="PSI").first
+                psi_button.click()
+                page.wait_for_timeout(200)
+            else:
+                # The STORAGE I/O and OVERALL HOST verdicts can come from modelled PSI (R9).
+                for title in ("STORAGE I/O", "OVERALL HOST"):
+                    tile = page.locator("#verdict-tiles > div", has_text=title).first.inner_text()
+                    labelled.append("modelled" in tile)
+            chips = page.locator(f'span[title="{source}"]').count()
+            counts[(source.split(":")[0], path)] = (chips, "PSI (MODEL)" in pill, labelled)
+            page.close()
+    assert not errors, f"modelled PSI views: {errors}"
+    for path in ("/", "/slo"):
+        modelled, measured = counts[("synthesized", path)], counts[("measured", path)]
+        assert modelled[0] > 0, f"{path}: no MODELLED chip shown for synthesized PSI"
+        assert measured[0] == 0, f"{path}: a MODELLED chip shown for measured PSI"
+        assert modelled[2] and any(modelled[2]), f"{path}: no modelled label on a PSI-driven verdict ({modelled[2]})"
+        assert not any(measured[2]), f"{path}: a modelled label shown for measured PSI ({measured[2]})"
+        if path == "/slo":
+            assert all(modelled[2]), f"/slo: STORAGE I/O and OVERALL HOST must both say modelled ({modelled[2]})"
+        print(f"[modelled PSI {path}] {modelled[0]} MODELLED chips when synthesized, {measured[0]} when measured; "
+              f"{sum(modelled[2])} of {len(modelled[2])} verdict views labelled when synthesized, 0 when measured")
+    assert counts[("synthesized", "/")][1] and not counts[("measured", "/")][1], \
+        f"pill PSI title: modelled={counts[('synthesized', '/')][1]}, measured={counts[('measured', '/')][1]}"
+    print("[modelled PSI /] pill reads 'PSI (MODEL)' only when synthesized")
+
+
+def _open(browser, base_url: str, path: str, snap: dict, errors: list):
+    """Open ``path`` with every /api/stats request answered by ``snap``; page and console errors go to ``errors``."""
+    page = browser.new_page(viewport={"width": 2880, "height": 1620})
+    _watch_errors(page, path, errors)
+    page.route("**/api/stats*", _serve(json.dumps(snap)))
+    page.goto(f"{base_url}{path}", wait_until="networkidle")
+    page.wait_for_timeout(800)
+    return page
+
+
+def _sli_good(snap: dict, ids: tuple, good) -> None:
+    for s in snap["slo"]["slis"]:
+        if s["id"] in ids:
+            s["good"] = good
+
+
+def _slo_values_check(browser, base_url: str) -> None:
+    """Rendered values that the unit suite cannot see (R9, review finding 4 and findings 2-3).
+
+    Each case serves a crafted snapshot and reads what the page shows: the Tier 1 page badge's
+    14.4x rule, the Unknown Share badge, the coverage tile's held-minutes rule, the SLI table
+    under stale telemetry, App 1's lens-card "met" rule, and a null RTT or retransmission ratio
+    rendered as n/a. Console errors fail it too: both pages log a render that throws (R10).
+    """
+    with urllib.request.urlopen(f"{base_url}/api/stats?window=60", timeout=30) as resp:
+        live = json.loads(resp.read())
+    errors: list = []
+    checked = 0
+
+    def fresh() -> dict:
+        return json.loads(json.dumps(live))
+
+    # Tier 1 page badge: bad from 14.4x, OK below, not judged without a rate.
+    for rate, expect in ((14.4, "TIER 1 PAGE (14.4x"), (14.3, "TIER 1 PAGE: OK (14.3x"), (None, "TIER 1 PAGE: NOT JUDGED")):
+        snap = fresh()
+        snap["slo"]["burn_fast_history"] = [None] * 5 + [rate]
+        page = _open(browser, base_url, "/slo", snap, errors)
+        text = page.inner_text("#panel-1c")
+        page.close()
+        assert expect in text, f"page badge at {rate}: expected {expect!r} in {text[:160]!r}"
+        checked += 1
+
+    # Unknown Share badge: the larger lens share of the whole window.
+    snap = fresh()
+    snap["slo"]["lens_a"]["unknown_pct"], snap["slo"]["lens_b"]["unknown_pct"] = 12.5, 40.0
+    page = _open(browser, base_url, "/slo", snap, errors)
+    badge = page.inner_text("#unknown-share-badge")
+    page.close()
+    assert badge.startswith("Unknown Share: 40.0%"), badge
+    checked += 1
+
+    # Coverage tile: judged on held minutes, so a young window alone is not WATCH.
+    for held, expect in ((0.0, "OK"), (5.0, "OK"), (10.0, "WATCH"), (None, "WATCH")):
+        snap = fresh()
+        _sli_good(snap, ("SLI-A2", "SLI-B1"), True)
+        for lens in ("lens_a", "lens_b"):
+            snap["slo"][lens]["unknown_pct"] = 99.9
+            snap["slo"][lens]["unknown_held_pct"] = held
+        page = _open(browser, base_url, "/slo", snap, errors)
+        tile = page.locator("#verdict-tiles > div", has_text="COVERAGE & FRESHNESS").first.inner_text()
+        page.close()
+        assert expect in tile and ("WATCH" not in tile if expect == "OK" else True), f"coverage tile, held {held}: {tile!r}"
+        checked += 1
+
+    # SLI table: stale telemetry judges nothing.
+    for stale, expect, never in ((True, "UNKNOWN", "GOOD SAMPLE"), (False, "GOOD SAMPLE", "UNKNOWN")):
+        snap = fresh()
+        _sli_good(snap, tuple(s["id"] for s in snap["slo"]["slis"]), True)
+        if stale:
+            snap["_simulated_stale"] = True
+        page = _open(browser, base_url, "/slo", snap, errors)
+        table = page.text_content("#sli-table-body") or ""  # the band may be collapsed
+        page.close()
+        assert expect in table and never not in table, f"SLI table, stale={stale}: {table[:200]!r}"
+        checked += 1
+
+    # App 1 lens card: met (green) only when judged, at or over objective, and the minute not bad.
+    for comp, minute, expect in ((99.5, True, "border-emerald-500/30"), (99.4, True, "border-rose-500/60"),
+                                 (99.9, False, "border-rose-500/60"), (None, True, "border-slate-600/50")):
+        snap = fresh()
+        lens = snap["slo"]["lens_a"]
+        lens.update({"compliance_pct": comp, "objective_pct": 99.5, "cur_minute_good": minute})
+        page = _open(browser, base_url, "/", snap, errors)
+        cls = page.locator(".glass-card", has_text=lens["name"]).first.get_attribute("class")
+        page.close()
+        assert expect in cls, f"lens card at {comp}% (minute good={minute}): {cls!r}"
+        checked += 1
+
+    # A null RTT (Linux /proc/net/tcp fallback) renders as n/a on both pages, never 0 ms or null.
+    snap = fresh()
+    snap["network"].update({"rtt_p50_ms": None, "rtt_p95_ms": None, "rtt_p99_ms": None})
+    snap["network"]["sockets"] = [{"pid": 1, "process": "probe", "owner_hidden": False, "unowned": False,
+                                   "local": "127.0.0.1:1", "remote": "127.0.0.1:2", "state": "ESTAB",
+                                   "rtt_ms": None, "sendq_kb": 0.0, "retrans": 0}]
+    page = _open(browser, base_url, "/slo", snap, errors)
+    tile = page.locator("#verdict-tiles > div", has_text="NETWORK & SOCKETS").first.inner_text()
+    body = page.inner_text("body")
+    page.close()
+    assert "RTT P50=n/a P99=n/a" in tile, tile
+    assert "nullms" not in body and "NaN" not in body, "a null RTT reached /slo as text"
+    page = _open(browser, base_url, "/", snap, errors)
+    page.locator("#pill-bar > button", has_text="NET").first.click()
+    page.wait_for_timeout(200)
+    body = page.inner_text("body")
+    page.close()
+    assert "RTT n/a" in body and "nullms" not in body, "App 1 socket row does not show RTT n/a"
+    checked += 2
+
+    # A retransmission ratio not yet measured (no earlier /proc/net/snmp reading) reads n/a (R10).
+    snap = fresh()
+    snap["network"].update({"retrans_pct": None, "out_segs_per_s": None})
+    page = _open(browser, base_url, "/slo", snap, errors)
+    text = page.text_content("body") or ""  # the Band summary is in a collapsed band
+    page.close()
+    assert "Retrans=n/a" in text and "null%" not in text, "a null retransmission ratio reached /slo as text"
+    checked += 1
+
+    assert not errors, f"page or console errors: {errors}"
+    print(f"[SLO values] {checked} rendered-value cases checked on / and /slo; 0 page or console errors")
+
+
 def main() -> None:
     # 1. Run Grafana Dashboard-as-Code CI Linter
     dash = build_dashboard()
@@ -119,13 +383,7 @@ def main() -> None:
             # =================================================================
             page1 = browser.new_page(viewport={"width": 2880, "height": 1620})
             errors1: list[str] = []
-            page1.on("pageerror", lambda exc: errors1.append(f"PAGEERROR: {exc}"))
-            page1.on(
-                "console",
-                lambda msg: errors1.append(f"CONSOLE.{msg.type}: {msg.text}")
-                if msg.type == "error" and "favicon.ico" not in msg.text
-                else None,
-            )
+            _watch_errors(page1, "App 1", errors1)
 
             page1.goto(f"{base_url}/", wait_until="networkidle")
             page1.wait_for_timeout(800)
@@ -173,13 +431,7 @@ def main() -> None:
             # =================================================================
             page2 = browser.new_page(viewport={"width": 2880, "height": 1620})
             errors2: list[str] = []
-            page2.on("pageerror", lambda exc: errors2.append(f"PAGEERROR: {exc}"))
-            page2.on(
-                "console",
-                lambda msg: errors2.append(f"CONSOLE.{msg.type}: {msg.text}")
-                if msg.type == "error" and "favicon.ico" not in msg.text
-                else None,
-            )
+            _watch_errors(page2, "App 2", errors2)
 
             page2.goto(f"{base_url}/slo", wait_until="networkidle")
             page2.wait_for_timeout(800)
@@ -252,6 +504,9 @@ def main() -> None:
             )
             assert dim2["w"] > dim2["h"], f"App 2 (/slo) must be landscape (width > height), got {dim2}"
 
+            _hostile_data_check(browser, base_url)
+            _modelled_psi_check(browser, base_url)
+            _slo_values_check(browser, base_url)
             browser.close()
             print("[VALIDATION PASS] All Grafana CI lint & Playwright 4K landscape assertions passed with 0 errors!")
     finally:

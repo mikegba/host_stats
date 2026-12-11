@@ -5,7 +5,8 @@ When a pmproxy for THIS host is reachable, a background poller reads a small set
 metrics over pmproxy's REST API (``/pmapi/context``, ``/pmapi/fetch``, ``/pmapi/indom``) and
 publishes them as the snapshot's ``pcp`` block:
 
-- ``status``: ``connected`` | ``unreachable`` | ``foreign`` | ``unverified`` | ``disabled``
+- ``status``: ``connected`` | ``unreachable`` | ``error`` | ``foreign`` | ``unverified`` |
+  ``disabled`` (``error``: a reply that could not be interpreted)
 - pmcd agent health (``pmcd.agent.status``): how many PMDAs are attached and which are not
 - real pmie activity per running pmie process (``pmcd.pmie.*``): rule count and the rate of
   true / false / unknown rule evaluations, so the UI can show pmie itself rather than only
@@ -20,6 +21,9 @@ Boundary policy. pmproxy is a network peer, so its answers are a trust boundary:
   pmproxy is used. Under WSL mirrored networking, 127.0.0.1 can reach a service on the Windows
   host, so a listening port is not evidence that the service belongs to this machine. A
   pmproxy that reports neither label is ``unverified`` and is likewise not used.
+- Values are checked, not only shapes: every metric value used must be a finite number, and
+  the rule count and PMDA status whole numbers in their PCP types' 32-bit ranges; anything
+  else rejects the reply.
 - Containment. Every failure (refused, timeout, malformed JSON, unexpected shape) is caught,
   recorded in ``status``/``error`` and retried on the next poll. The bridge never raises into
   the collector and never blocks ``sample()``: polling runs on its own daemon thread and
@@ -31,14 +35,14 @@ Configuration: ``HOST_STATS_PMPROXY`` = base URL (default ``http://127.0.0.1:443
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import socket
 import threading
 import time
-import urllib.error
+import math
 import urllib.parse
-import urllib.request
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 DEFAULT_URL = "http://127.0.0.1:44322"
@@ -46,6 +50,8 @@ POLL_INTERVAL_S = 5.0
 REQUEST_TIMEOUT_S = 2.0
 #: Re-check pmproxy's identity this often, so a pmproxy that is replaced is noticed.
 IDENTITY_RECHECK_S = 60.0
+# A connected block older than this is reported stale: the poller stopped publishing.
+STALE_AFTER_S = 3 * POLL_INTERVAL_S
 
 PMIE_COUNTERS = ("pmcd.pmie.eval.true", "pmcd.pmie.eval.false", "pmcd.pmie.eval.unknown")
 FETCH_NAMES = (
@@ -61,6 +67,10 @@ Fetcher = Callable[[str], Any]
 
 class BridgeError(Exception):
     """A pmproxy answer that cannot be used (unreachable, malformed, or the wrong shape)."""
+
+
+class BridgeReplyError(BridgeError):
+    """pmproxy answered, but a value in its reply is unusable: published as status ``error``."""
 
 
 def local_identity() -> Tuple[Optional[str], str]:
@@ -117,6 +127,27 @@ def _instance_names(indom: Dict[str, Any]) -> Dict[int, str]:
     return {int(i["instance"]): str(i["name"]) for i in instances if isinstance(i, dict) and "instance" in i and "name" in i}
 
 
+# PCP's types for the whole-number metrics used (pminfo -d): numrules is a 32-bit unsigned int,
+# agent status a 32-bit int (bit fields; 0 = the PMDA is active).
+_U32 = (0, 2**32 - 1)
+_S32 = (-(2**31), 2**31 - 1)
+
+
+def _number(metric: str, value: Any) -> float:
+    """A metric value from pmproxy as a finite number; anything else rejects the reply."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise BridgeReplyError(f"pmproxy metric {metric} has a non-numeric value: {value!r:.40}")
+    return value
+
+
+def _whole(metric: str, value: Any, bounds: Tuple[int, int]) -> int:
+    """A whole-number metric value within its PCP type's range; anything else rejects the reply."""
+    number = _number(metric, value)
+    if number != int(number) or not bounds[0] <= number <= bounds[1]:
+        raise BridgeReplyError(f"pmproxy metric {metric} is not a whole number in its type's range: {value!r:.40}")
+    return int(number)
+
+
 def summarise(
     values: Dict[str, Dict[int, Any]],
     agent_names: Dict[int, str],
@@ -129,15 +160,15 @@ def summarise(
     pmie's instance named ``primary`` aliases the primary pmie process, so it is skipped to
     avoid counting that process twice.
     """
-    status = values.get("pmcd.agent.status", {})
-    failed = sorted(agent_names.get(i, str(i)) for i, v in status.items() if v not in (0, None))
+    status = {i: _whole("pmcd.agent.status", v, _S32) for i, v in values.get("pmcd.agent.status", {}).items()}
+    failed = sorted(agent_names.get(i, str(i)) for i, v in status.items() if v != 0)
     pmie: List[Dict[str, Any]] = []
     for inst, rules in sorted(values.get("pmcd.pmie.numrules", {}).items()):
         if pmie_names.get(inst) == "primary":
             continue
         entry: Dict[str, Any] = {
             "pid": inst,
-            "rules": rules,
+            "rules": _whole("pmcd.pmie.numrules", rules, _U32),
             "configfile": values.get("pmcd.pmie.configfile", {}).get(inst),
         }
         for counter in PMIE_COUNTERS:
@@ -147,7 +178,9 @@ def summarise(
                 dt = now - previous[0]
                 cur = values.get(counter, {}).get(inst)
                 old = previous[1].get(counter, {}).get(inst)
-                if dt > 0 and isinstance(cur, (int, float)) and isinstance(old, (int, float)) and cur >= old:
+                cur = None if cur is None else _number(counter, cur)
+                old = None if old is None else _number(counter, old)
+                if dt > 0 and cur is not None and old is not None and cur >= old:
                     entry[key] = round((cur - old) / dt, 3)
         pmie.append(entry)
     return {
@@ -159,11 +192,29 @@ def summarise(
 
 
 def _http_json(url: str) -> Any:
-    """GET ``url`` and decode JSON; any failure becomes BridgeError (containment boundary)."""
+    """GET ``url`` and decode JSON; any failure becomes BridgeError (containment boundary).
+
+    Uses http.client rather than urllib: urllib always sends ``Connection: close``, and
+    pmproxy (PCP 7.1.1) then truncates a chunked reply after its first chunk (about 4 KB; see
+    docs/UPSTREAM_PCP_ISSUES.md). Without that header the whole reply arrives. Each request
+    has its own connection, closed after the body is read; ``REQUEST_TIMEOUT_S`` bounds both
+    the connect and every read.
+    """
+    parts = urllib.parse.urlsplit(url)
+    conn_cls = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
+    path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
     try:
-        with urllib.request.urlopen(url, timeout=REQUEST_TIMEOUT_S) as resp:
-            return json.loads(resp.read().decode("utf-8"))
-    except (urllib.error.URLError, OSError, ValueError, TimeoutError) as exc:
+        conn = conn_cls(parts.hostname or "127.0.0.1", parts.port, timeout=REQUEST_TIMEOUT_S)
+        try:
+            conn.request("GET", path, headers={"Accept": "application/json"})
+            resp = conn.getresponse()
+            body = resp.read()
+        finally:
+            conn.close()
+        if resp.status != 200:
+            raise BridgeError(f"HTTP {resp.status} from {parts.path}")
+        return json.loads(body.decode("utf-8"))
+    except (OSError, http.client.HTTPException, ValueError, TimeoutError) as exc:
         raise BridgeError(f"{type(exc).__name__}: {exc}") from exc
 
 
@@ -206,8 +257,11 @@ class PmproxyBridge:
         return self
 
     def stop(self) -> None:
+        """Stop polling. Safe from any thread: called on the poller thread itself (the collector
+        finalizer can run there, during a garbage collection), it only sets the flag, since a
+        thread cannot join itself; the poller exits after the current poll."""
         self._stop.set()
-        if self._thread is not None:
+        if self._thread is not None and self._thread is not threading.current_thread():
             self._thread.join(timeout=REQUEST_TIMEOUT_S * 3)
 
     def _run(self) -> None:
@@ -227,10 +281,20 @@ class PmproxyBridge:
         now = self._clock()
         try:
             block = self._poll(now)
+        except BridgeReplyError as exc:
+            self._verified_at = None
+            self._previous = None
+            block = {"status": "error", "error": str(exc)}
         except BridgeError as exc:
             self._verified_at = None
             self._previous = None
             block = {"status": "unreachable", "error": str(exc)}
+        except Exception as exc:  # noqa: BLE001 - containment: a reply we cannot interpret
+            # A malformed reply (a non-numeric instance id, a missing field) must not kill the
+            # poller thread: publish it as an error, observable in the UI, and poll again.
+            self._verified_at = None
+            self._previous = None
+            block = {"status": "error", "error": f"{type(exc).__name__}: {exc}"}
         block["url"] = self.base_url
         block.setdefault("error", None)
         with self._lock:
@@ -285,6 +349,9 @@ def describe(block: Dict[str, Any]) -> str:
         return "PCP pmproxy bridge: off (HOST_STATS_PMPROXY=off)"
     if status != "connected":
         return f"PCP pmproxy: {status} — {block.get('error') or 'no detail'}"
+    age = block.get("updated_s_ago")
+    if age is not None and age > STALE_AFTER_S:
+        return f"PCP pmproxy: stale — last poll {age:.0f}s ago (the bridge stopped publishing)"
     pmie = block.get("pmie") or []
     rules = sum(int(p.get("rules") or 0) for p in pmie)
     rates = [p.get("true_per_s") for p in pmie if p.get("true_per_s") is not None]

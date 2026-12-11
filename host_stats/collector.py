@@ -1,25 +1,23 @@
 """
-Clean-room Windows NT / Win32 / IP Helper / PSAPI + PCP Telemetry Collector.
-Collects real-time CPU (per-core + DPC/ISR), Memory (Physical/Commit/Standby/Pools),
-Linux-equivalent PSI (Pressure Stall Information), Disk/Volumes, Network Interfaces,
-Per-Socket TCP endpoints with owning PID/process, and Top Processes.
+OS-independent telemetry engine for host_stats.
+
+``HostTelemetryCollector`` owns everything that is the same on every OS: the multi-window
+history rings and their rollups, the pmie-style rules and SLI evaluation, the good-minute SLO
+engine, collector self-measurement and the PCP pmproxy bridge. The OS backends supply the raw
+queries: ``windows_collector.WindowsHostTelemetryCollector`` (NT / Win32 via ctypes) and
+``linux_collector.LinuxHostTelemetryCollector`` (/proc, /sys, sock_diag). Use
+:func:`create_collector` to get the backend for the running OS.
 """
 
 from __future__ import annotations
 
-import ctypes
-from ctypes import wintypes
 import math
 import os
-import platform
 import socket
-import struct
 import sys
 import time
-import urllib.request
-import json
+import weakref
 from collections import deque
-from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 from .pcp_bridge import PmproxyBridge
 from .pcp_catalog import (
@@ -29,182 +27,26 @@ from .pcp_catalog import (
     metric_catalog_for,
 )
 
-# ---------------------------------------------------------------------------
-# Win32 / NT Native Structure Definitions (ctypes)
-# ---------------------------------------------------------------------------
-
-SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION_CLASS = 8
-PROCESSOR_POWER_INFORMATION_LEVEL = 11
-AF_INET = 2
-TCP_TABLE_OWNER_PID_ALL = 5
-
-
-class SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION(ctypes.Structure):
-    _fields_ = [
-        ("IdleTime", ctypes.c_longlong),
-        ("KernelTime", ctypes.c_longlong),
-        ("UserTime", ctypes.c_longlong),
-        ("DpcTime", ctypes.c_longlong),
-        ("InterruptTime", ctypes.c_longlong),
-        ("InterruptCount", wintypes.ULONG),
-    ]
-
-
-class PROCESSOR_POWER_INFORMATION(ctypes.Structure):
-    _fields_ = [
-        ("Number", wintypes.ULONG),
-        ("MaxMhz", wintypes.ULONG),
-        ("CurrentMhz", wintypes.ULONG),
-        ("MhzLimit", wintypes.ULONG),
-        ("MaxIdleState", wintypes.ULONG),
-        ("CurrentIdleState", wintypes.ULONG),
-    ]
-
-
-class MEMORYSTATUSEX(ctypes.Structure):
-    _fields_ = [
-        ("dwLength", wintypes.DWORD),
-        ("dwMemoryLoad", wintypes.DWORD),
-        ("ullTotalPhys", ctypes.c_ulonglong),
-        ("ullAvailPhys", ctypes.c_ulonglong),
-        ("ullTotalPageFile", ctypes.c_ulonglong),
-        ("ullAvailPageFile", ctypes.c_ulonglong),
-        ("ullTotalVirtual", ctypes.c_ulonglong),
-        ("ullAvailVirtual", ctypes.c_ulonglong),
-        ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
-    ]
-
-
-class PERFORMANCE_INFORMATION(ctypes.Structure):
-    _fields_ = [
-        ("cb", wintypes.DWORD),
-        ("CommitTotal", ctypes.c_size_t),
-        ("CommitLimit", ctypes.c_size_t),
-        ("CommitPeak", ctypes.c_size_t),
-        ("PhysicalTotal", ctypes.c_size_t),
-        ("PhysicalAvailable", ctypes.c_size_t),
-        ("SystemCache", ctypes.c_size_t),
-        ("KernelTotal", ctypes.c_size_t),
-        ("KernelPaged", ctypes.c_size_t),
-        ("KernelNonpaged", ctypes.c_size_t),
-        ("PageSize", ctypes.c_size_t),
-        ("HandleCount", wintypes.DWORD),
-        ("ProcessCount", wintypes.DWORD),
-        ("ThreadCount", wintypes.DWORD),
-    ]
-
-
-class MIB_IFROW(ctypes.Structure):
-    _fields_ = [
-        ("wszName", wintypes.WCHAR * 256),
-        ("dwIndex", wintypes.DWORD),
-        ("dwType", wintypes.DWORD),
-        ("dwMtu", wintypes.DWORD),
-        ("dwSpeed", wintypes.DWORD),
-        ("dwPhysAddrLen", wintypes.DWORD),
-        ("bPhysAddr", ctypes.c_ubyte * 8),
-        ("dwAdminStatus", wintypes.DWORD),
-        ("dwOperStatus", wintypes.DWORD),
-        ("dwLastChange", wintypes.DWORD),
-        ("dwInOctets", wintypes.DWORD),
-        ("dwInUcastPkts", wintypes.DWORD),
-        ("dwInNUcastPkts", wintypes.DWORD),
-        ("dwInDiscards", wintypes.DWORD),
-        ("dwInErrors", wintypes.DWORD),
-        ("dwInUnknownProtos", wintypes.DWORD),
-        ("dwOutOctets", wintypes.DWORD),
-        ("dwOutUcastPkts", wintypes.DWORD),
-        ("dwOutNUcastPkts", wintypes.DWORD),
-        ("dwOutDiscards", wintypes.DWORD),
-        ("dwOutErrors", wintypes.DWORD),
-        ("dwOutQLen", wintypes.DWORD),
-        ("dwDescrLen", wintypes.DWORD),
-        ("bDescr", ctypes.c_char * 256),
-    ]
-
-
-class MIB_TCPROW_OWNER_PID(ctypes.Structure):
-    _fields_ = [
-        ("dwState", wintypes.DWORD),
-        ("dwLocalAddr", wintypes.DWORD),
-        ("dwLocalPort", wintypes.DWORD),
-        ("dwRemoteAddr", wintypes.DWORD),
-        ("dwRemotePort", wintypes.DWORD),
-        ("dwOwningPid", wintypes.DWORD),
-    ]
-
-
-class PROCESSENTRY32W(ctypes.Structure):
-    _fields_ = [
-        ("dwSize", wintypes.DWORD),
-        ("cntUsage", wintypes.DWORD),
-        ("th32ProcessID", wintypes.DWORD),
-        ("th32DefaultHeapID", ctypes.c_size_t),
-        ("th32ModuleID", wintypes.DWORD),
-        ("cntThreads", wintypes.DWORD),
-        ("th32ParentProcessID", wintypes.DWORD),
-        ("pcPriClassBase", wintypes.LONG),
-        ("dwFlags", wintypes.DWORD),
-        ("szExeFile", wintypes.WCHAR * 260),
-    ]
-
-
-class PROCESS_MEMORY_COUNTERS_EX(ctypes.Structure):
-    _fields_ = [
-        ("cb", wintypes.DWORD),
-        ("PageFaultCount", wintypes.DWORD),
-        ("PeakWorkingSetSize", ctypes.c_size_t),
-        ("WorkingSetSize", ctypes.c_size_t),
-        ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
-        ("QuotaPagedPoolUsage", ctypes.c_size_t),
-        ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
-        ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
-        ("PagefileUsage", ctypes.c_size_t),
-        ("PeakPagefileUsage", ctypes.c_size_t),
-        ("PrivateUsage", ctypes.c_size_t),
-    ]
-
-
-class IO_COUNTERS(ctypes.Structure):
-    _fields_ = [
-        ("ReadOperationCount", ctypes.c_ulonglong),
-        ("WriteOperationCount", ctypes.c_ulonglong),
-        ("OtherOperationCount", ctypes.c_ulonglong),
-        ("ReadTransferCount", ctypes.c_ulonglong),
-        ("WriteTransferCount", ctypes.c_ulonglong),
-        ("OtherTransferCount", ctypes.c_ulonglong),
-    ]
-
-
-TCP_STATES = {
-    1: "CLOSED",
-    2: "LISTEN",
-    3: "SYN-SENT",
-    4: "SYN-RCVD",
-    5: "ESTAB",
-    6: "FIN-WAIT-1",
-    7: "FIN-WAIT-2",
-    8: "CLOSE-WAIT",
-    9: "CLOSING",
-    10: "LAST-ACK",
-    11: "TIME-WAIT",
-    12: "DELETE-TCB",
-}
+# Good-minute SLO engine constants.
+SLO_WINDOW_MIN = 1440  # minutes of SLO history held in memory (24 h)
+LENS_OBJECTIVE_PCT = 99.5  # both lenses' good-minute objective
+# Collector CPU share (SLI-A3) is averaged over a window of at least this many seconds, and
+# never reaches back further than the maximum, so request frequency cannot distort it.
+SELF_CPU_MIN_WINDOW_S = 10.0
+BURN_FAST_MIN = 60  # the 1 h burn window (minutes)
+BURN_SLOW_MIN = 360  # the 6 h burn window (minutes)
+SELF_CPU_MAX_WINDOW_S = 60.0
 
 
 class HostTelemetryCollector:
-    """Real-time Windows NT + optional PCP pmproxy collector with multi-window (30s..1h) history rings.
+    """Shared telemetry engine with multi-window (30s..1h) history rings; not used directly.
 
-    This class is also the shared base for other OS backends: it owns the history rings,
-    rollups, pmie/SLI evaluation and the good-minute SLO engine, while the ``_init_platform``
-    and ``_query_*`` / ``_update_psi_and_load`` methods are the per-OS seam (see
-    ``linux_collector.LinuxHostTelemetryCollector``). Use :func:`create_collector` to get
-    the backend for the running OS.
+    It owns the history rings, rollups, pmie/SLI evaluation and the good-minute SLO engine.
+    The per-OS seam (``_init_platform``, ``_self_rss_bytes``, ``platform_info``, the
+    ``_query_*`` methods and ``_update_psi_and_load``) raises NotImplementedError here and is
+    implemented by each backend. Use :func:`create_collector` to get the backend for the
+    running OS.
     """
-
-    #: Amplitude of the synthetic wave used to pre-seed history at start-up. Backends
-    #: that prefer a flat (first-sample) baseline set this to 0.0.
-    _SEED_WAVE_AMPLITUDE = 1.0
 
     def __init__(self, history_len: int = 3600) -> None:
         self.history_len = max(60, history_len)
@@ -213,6 +55,9 @@ class HostTelemetryCollector:
         # Enrichment from a pmproxy verified to describe this host (polls on its own thread;
         # HOST_STATS_PMPROXY=off disables it). See pcp_bridge.py for the boundary policy.
         self.pcp_bridge = PmproxyBridge().start()
+        # Stop the poller when this collector is closed or garbage-collected (the finalizer holds
+        # only the bridge's stop method, never the collector).
+        self._bridge_finalizer = weakref.finalize(self, self.pcp_bridge.stop)
 
         self._prev_cpu: Optional[List[Tuple[int, int, int, int, int]]] = None
         self._prev_net_time: float = 0.0
@@ -224,71 +69,71 @@ class HostTelemetryCollector:
 
         n = self.history_len
         # Rolling multi-window history deques (up to 3600s = 1h)
-        self.cpu_history: deque[float] = deque([0.0] * n, maxlen=n)
-        self.cpu_p50_history: deque[float] = deque([0.0] * n, maxlen=n)
-        self.cpu_p99_history: deque[float] = deque([0.0] * n, maxlen=n)
-        self.cpu_user_history: deque[float] = deque([0.0] * n, maxlen=n)
-        self.cpu_sys_history: deque[float] = deque([0.0] * n, maxlen=n)
-        self.cpu_dpc_history: deque[float] = deque([0.2] * n, maxlen=n)
-        self.cpu_intr_history: deque[float] = deque([0.2] * n, maxlen=n)
-        self.dpc_intr_history: deque[float] = deque([0.4] * n, maxlen=n)
-        self.dpc_p50_history: deque[float] = deque([0.3] * n, maxlen=n)
-        self.dpc_p99_history: deque[float] = deque([1.1] * n, maxlen=n)
-        self.load_1m_history: deque[float] = deque([0.5] * n, maxlen=n)
-        self.load_5m_history: deque[float] = deque([0.5] * n, maxlen=n)
-        self.load_15m_history: deque[float] = deque([0.5] * n, maxlen=n)
+        self.cpu_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.cpu_p50_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.cpu_p99_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.cpu_user_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.cpu_sys_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.cpu_dpc_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.cpu_intr_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.dpc_intr_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.dpc_p50_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.dpc_p99_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.load_1m_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.load_5m_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.load_15m_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
 
-        self.mem_history: deque[float] = deque([0.0] * n, maxlen=n)
-        self.commit_pct_history: deque[float] = deque([0.0] * n, maxlen=n)
-        self.mem_avail_gb_history: deque[float] = deque([4.0] * n, maxlen=n)
-        self.mem_cache_gb_history: deque[float] = deque([2.5] * n, maxlen=n)
-        self.mem_nonpaged_mb_history: deque[float] = deque([400.0] * n, maxlen=n)
-        self.mem_paged_mb_history: deque[float] = deque([550.0] * n, maxlen=n)
-        self.handles_pct_history: deque[float] = deque([40.0] * n, maxlen=n)
+        self.mem_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.commit_pct_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.mem_avail_gb_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.mem_cache_gb_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.mem_nonpaged_mb_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.mem_paged_mb_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.handles_pct_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
 
-        self.disk_r_history: deque[float] = deque([0.0] * n, maxlen=n)
-        self.disk_w_history: deque[float] = deque([0.0] * n, maxlen=n)
-        self.disk_r_await_history: deque[float] = deque([1.2] * n, maxlen=n)
-        self.disk_r_p50_history: deque[float] = deque([0.9] * n, maxlen=n)
-        self.disk_r_p99_history: deque[float] = deque([3.4] * n, maxlen=n)
-        self.disk_w_await_history: deque[float] = deque([1.8] * n, maxlen=n)
-        self.disk_w_p50_history: deque[float] = deque([1.3] * n, maxlen=n)
-        self.disk_w_p99_history: deque[float] = deque([4.8] * n, maxlen=n)
-        self.disk_active_pct_history: deque[float] = deque([1.5] * n, maxlen=n)
-        self.filesys_max_pct_history: deque[float] = deque([50.0] * n, maxlen=n)
+        self.disk_r_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.disk_w_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.disk_r_await_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.disk_r_p50_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.disk_r_p99_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.disk_w_await_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.disk_w_p50_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.disk_w_p99_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.disk_active_pct_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.filesys_max_pct_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
 
-        self.net_rx_history: deque[float] = deque([0.0] * n, maxlen=n)
-        self.net_tx_history: deque[float] = deque([0.0] * n, maxlen=n)
-        self.net_rtt_p50_history: deque[float] = deque([4.0] * n, maxlen=n)
-        self.net_rtt_p95_history: deque[float] = deque([12.0] * n, maxlen=n)
-        self.net_rtt_p99_history: deque[float] = deque([18.0] * n, maxlen=n)
-        self.net_sendq_p50_history: deque[float] = deque([0.2] * n, maxlen=n)
-        self.net_sendq_p99_history: deque[float] = deque([1.6] * n, maxlen=n)
-        self.net_sendq_history: deque[float] = deque([0.8] * n, maxlen=n)
-        self.net_retrans_history: deque[float] = deque([0.0] * n, maxlen=n)
-        self.net_retrans_pct_history: deque[float] = deque([0.02] * n, maxlen=n)
-        self.net_estab_history: deque[float] = deque([25.0] * n, maxlen=n)
-        self.net_close_wait_history: deque[float] = deque([2.0] * n, maxlen=n)
-        self.net_time_wait_history: deque[float] = deque([6.0] * n, maxlen=n)
+        self.net_rx_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.net_tx_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.net_rtt_p50_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.net_rtt_p95_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.net_rtt_p99_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.net_sendq_p50_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.net_sendq_p99_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.net_sendq_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.net_retrans_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.net_retrans_pct_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.net_estab_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.net_close_wait_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.net_time_wait_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
 
-        self.psi_mem_some_history: deque[float] = deque([0.0] * n, maxlen=n)
-        self.psi_mem_full_history: deque[float] = deque([0.0] * n, maxlen=n)
-        self.psi_cpu_some_history: deque[float] = deque([0.0] * n, maxlen=n)
-        self.psi_irq_full_history: deque[float] = deque([0.0] * n, maxlen=n)
-        self.psi_io_some_history: deque[float] = deque([0.0] * n, maxlen=n)
-        self.psi_io_full_history: deque[float] = deque([0.0] * n, maxlen=n)
-        self.psi_max_history: deque[float] = deque([0.0] * n, maxlen=n)
+        self.psi_mem_some_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.psi_mem_full_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.psi_cpu_some_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.psi_irq_full_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.psi_io_some_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.psi_io_full_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.psi_max_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
 
-        self.events_history: deque[float] = deque([0.0] * n, maxlen=n)
-        self.events_crit_history: deque[float] = deque([0.0] * n, maxlen=n)
-        self.events_warn_history: deque[float] = deque([0.0] * n, maxlen=n)
+        self.events_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.events_crit_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.events_warn_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
 
-        self.slo_comp_a_history: deque[float] = deque([100.0] * n, maxlen=n)
-        self.slo_comp_b_history: deque[float] = deque([100.0] * n, maxlen=n)
-        self.slo_budget_a_history: deque[float] = deque([201.0] * n, maxlen=n)
-        self.slo_budget_b_history: deque[float] = deque([201.0] * n, maxlen=n)
-        self.slo_burn_fast_history: deque[float] = deque([0.0] * n, maxlen=n)
-        self.slo_burn_slow_history: deque[float] = deque([0.0] * n, maxlen=n)
+        self.slo_comp_a_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.slo_comp_b_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.slo_budget_a_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.slo_budget_b_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.slo_burn_fast_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.slo_burn_slow_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
 
         # EWMA Load & PSI state (10s, 60s, 300s)
         self.load_1m = 0.0
@@ -303,148 +148,168 @@ class HostTelemetryCollector:
             "irq.full": [0.0, 0.0, 0.0],
         }
 
-        # Minute-based SLO state tracking (% of minutes where expectations were met for the entire minute)
-        self._cur_minute_key: str = time.strftime("%Y-%m-%d %H:%M")
-        self._cur_min_a_good: bool = True
-        self._cur_min_b_good: bool = True
-        self.slo_minutes_a: deque[int] = deque([1] * 60, maxlen=1440)  # 1 = Good Minute, 0 = Bad Minute
-        self.slo_minutes_b: deque[int] = deque([1] * 60, maxlen=1440)
+        # Minute-based SLO state (% of minutes where expectations were met for the entire minute).
+        # Minutes hold 1 (good), 0 (bad) or None (unknown: no sample in that minute could be
+        # judged, or there was no sample at all; see fold_minute).
+        # They start empty: no minute is good until it has been measured.
+        # Minutes are aligned to the wall clock once, at start-up, and then advance with
+        # monotonic time, so a wall-clock step (NTP correction, VM resume) can neither merge
+        # real minutes into one nor invent unknown ones. _wall_now / _mono_now are seams for
+        # tests; _clock (epoch seconds) may also be replaced whole.
+        self._wall_now = time.time
+        self._mono_now = time.monotonic
+        self._wall0 = self._wall_now()
+        self._mono0 = self._mono_now()
+        self._clock = self._steady_wall_clock
+        self._cur_minute_idx: int = int(self._clock() // 60)
+        # Current-minute state: None until a sample in this minute judges it (see fold_minute).
+        self._cur_min_a_good: Optional[bool] = None
+        self._cur_min_b_good: Optional[bool] = None
+        self._lens_started = False  # True once a sample has been folded into a lens minute
+        self.slo_minutes_a: deque[Optional[int]] = deque(maxlen=SLO_WINDOW_MIN - 1)
+        self.slo_minutes_b: deque[Optional[int]] = deque(maxlen=SLO_WINDOW_MIN - 1)
 
-        # Prime initial baseline and pre-seed multi-window history from live host values
-        self.sample()
+        # Collector self-measurement: (wall clock, process CPU seconds) readings of recent
+        # samples, for SLI-A2/A3 and the snapshot's `collector` block. _perf_clock and
+        # _cpu_clock are seams for tests.
+        self._perf_clock = time.perf_counter
+        self._cpu_clock = time.process_time
+        self._self_points: deque[Tuple[float, float]] = deque(maxlen=600)
+        self._prev_self_wall: Optional[float] = None
+
+        # Per-SLI minute history (1 good, 0 bad, None unknown), recorded from real samples only.
+        self._sli_minutes: Dict[str, deque] = {}
+        self._sli_cur_good: Dict[str, Optional[bool]] = {}
+
+        # Prime the counter baselines (CPU, disk and network deltas need a previous reading)
+        # without recording anything: the first reading has no deltas to report. The second
+        # sample is the first recorded one. History before it is a gap (None).
+        self._prime_baselines()
         time.sleep(0.08)
-        initial = self.sample()
-        self._seed_history_from_initial(initial)
+        self.sample()
+
+    def _prime_baselines(self) -> None:
+        """Take one reading from every source so later samples have counter deltas.
+
+        Nothing is recorded: the readings would be unmeasured 0.0 rates (no previous counter),
+        so they are neither history nor SLO evidence.
+        """
+        cpu = self._query_cpu()
+        mem = self._query_memory()
+        disk, proc_info = self._query_disks_and_procs()
+        self._query_network_and_sockets(proc_info["pid_map"])
+        self._update_psi_and_load(cpu, mem, disk)
+
+    def close(self) -> None:
+        """Stop the pmproxy poller thread. Idempotent; the collector is not usable afterwards
+        for PCP enrichment (sampling still works, with the last published pcp block)."""
+        self._bridge_finalizer()
+
+    def _steady_wall_clock(self) -> float:
+        """Epoch seconds as of start-up plus the monotonic time elapsed since.
+
+        It follows real elapsed time, not later wall-clock corrections; over a long run it can
+        drift from the wall clock by however much the wall clock was corrected.
+        """
+        return self._wall0 + (self._mono_now() - self._mono0)
 
     def _init_platform(self) -> None:
-        """Bind the Win32/NT DLLs used by the native query methods."""
-        self.ntdll = ctypes.WinDLL("ntdll")
-        self.kernel32 = ctypes.WinDLL("kernel32")
-        self.psapi = ctypes.WinDLL("psapi")
-        self.iphlpapi = ctypes.WinDLL("iphlpapi")
-        try:
-            self.powrprof = ctypes.WinDLL("powrprof")
-        except OSError:
-            self.powrprof = None
+        """Bind this OS's data sources (DLLs, file handles, ...).
 
-    def platform_info(self) -> Dict:
-        """Describe the OS backend and the provenance of values that are not direct measurements."""
+        Per-OS seam: implemented by each backend (windows_collector, linux_collector).
+        """
+        raise NotImplementedError(f"{type(self).__name__} does not implement _init_platform")
+
+    def _update_sli_minutes(self, slis: List[Dict], new_minute: bool, skipped: int = 0) -> None:
+        """Fold this sample into each SLI's current minute and set its compliance fields.
+
+        Samples fold into the minute by :func:`fold_minute` (same rule as the lenses). On a
+        new minute the finished one is recorded first (1, 0 or None), then ``skipped`` unknown
+        minutes (None) for minutes with no sample at all. History keeps the last
+        ``SLO_WINDOW_MIN - 1`` finished minutes, so with the current one the window is
+        :data:`SLO_WINDOW_MIN` minutes.
+        """
+        for s in slis:
+            sid = s["id"]
+            history = self._sli_minutes.setdefault(sid, deque(maxlen=SLO_WINDOW_MIN - 1))
+            if new_minute and sid in self._sli_cur_good:
+                history.append(_minute_value(self._sli_cur_good[sid]))
+                history.extend([None] * skipped)
+                self._sli_cur_good[sid] = fold_minute(None, s["good"])
+            else:
+                self._sli_cur_good[sid] = fold_minute(self._sli_cur_good.get(sid), s["good"])
+            current = self._sli_cur_good[sid]
+            s["compliance_pct"] = minute_compliance_pct(history, current)
+            s["judged_minutes"] = sum(1 for m in history if m is not None) + (current is not None)
+            s["unknown_minutes"] = sum(1 for m in history if m is None) + (current is None)
+
+    def _self_rss_bytes(self) -> Optional[int]:
+        """This process's resident memory in bytes, or None if the OS will not report it.
+
+        Per-OS seam: implemented by each backend (windows_collector, linux_collector).
+        """
+        raise NotImplementedError(f"{type(self).__name__} does not implement _self_rss_bytes")
+
+    def _self_measurement(self, wall_start: float) -> Dict[str, Optional[float]]:
+        """Measure this collector: collection time, its CPU share of the host, RSS, sample gap.
+
+        ``cpu_host_pct`` is this process's CPU time over a rolling window divided by the
+        window's wall time and by logical CPUs (2% means 2% of the whole host). The window
+        reaches back to the oldest reading at most :data:`SELF_CPU_MAX_WINDOW_S` old and must
+        span at least :data:`SELF_CPU_MIN_WINDOW_S`; until it does the share is None (not
+        measured), so how often clients request a sample cannot inflate it. ``gap_s`` is the
+        wall time since the previous sample (None on the first).
+        """
+        now = self._perf_clock()
+        cpu_s = self._cpu_clock()
+        gap_s = round(now - self._prev_self_wall, 2) if self._prev_self_wall is not None else None
+        self._prev_self_wall = now
+        points = self._self_points
+        while points and (now - points[0][0] > SELF_CPU_MAX_WINDOW_S or points[0][0] > now):
+            points.popleft()
+        cpu_host_pct = None
+        if points and now - points[0][0] >= SELF_CPU_MIN_WINDOW_S:
+            span = now - points[0][0]
+            cpu_host_pct = round(max(0.0, cpu_s - points[0][1]) * 100.0 / (span * self.ncpu), 3)
+        points.append((now, cpu_s))
+        rss = self._self_rss_bytes()
         return {
-            "os": "windows",
-            "kernel": platform.version(),
-            "history_prefill": "synthetic wave around first sample (not measured history)",
-            "provenance": {
-                "psi": "synthesized: Windows has no PSI; modelled from CPU/memory/disk utilisation",
-                "psi.irq.full": "synthesized: hottest-core DPC+ISR share",
-                "cpu.load": "synthesized: EWMA of busy cores (Windows has no load average)",
-                "disk.read_await_ms": "synthesized: modelled from aggregate process I/O throughput",
-                "disk.read_p50_ms": "synthesized: modelled from per-process average transfer size",
-                "disk.read_p99_ms": "synthesized: modelled from per-process average transfer size",
-                "disk.active_pct": "synthesized: modelled from throughput",
-                "network.rtt": "synthesized: placeholder derived from PID/port (ESTATS not queried)",
-                "network.sendq": "synthesized: placeholder derived from PID/port",
-                "network.retrans_pct": "synthesized: placeholder",
-            },
+            "collect_ms": round((now - wall_start) * 1000.0, 1),
+            "cpu_host_pct": cpu_host_pct,
+            "rss_mb": round(rss / (1024 ** 2), 1) if rss is not None else None,
+            "gap_s": gap_s,
         }
 
-    def _seed_history_from_initial(self, snap: Dict) -> None:
-        """Seed history buffers with the live host's baseline so 5m/15m/30m/1h windows render full trajectories immediately."""
-        n = self.history_len
-        c = snap["cpu"]
-        m = snap["memory"]
-        d = snap["disk"]
-        net = snap["network"]
-        psi = snap["psi"]
-        max_vol = max((v["pct"] for v in d.get("volumes", [])), default=50.0)
-        estab = float(net["state_counts"].get("ESTAB", 20))
-        cw = float(net["state_counts"].get("CLOSE-WAIT", 0))
-        tw = float(net["state_counts"].get("TIME-WAIT", 5))
+    def platform_info(self) -> Dict:
+        """Describe the OS backend and the provenance of values that are not direct measurements.
 
-        for i in range(n):
-            wave = (math.sin(i * 0.09) * 1.4 + math.cos(i * 0.03) * 0.8) * self._SEED_WAVE_AMPLITUDE
-            self.cpu_history[i] = round(max(1.0, min(100.0, c["total_pct"] + wave * 2.2)), 1)
-            self.cpu_p50_history[i] = round(max(1.0, min(100.0, c["core_p50_pct"] + wave * 1.8)), 1)
-            self.cpu_p99_history[i] = round(max(2.0, min(100.0, c["core_p99_pct"] + abs(wave) * 3.1)), 1)
-            self.cpu_user_history[i] = round(max(0.5, min(100.0, c["user_pct"] + wave * 1.3)), 1)
-            self.cpu_sys_history[i] = round(max(0.5, min(100.0, c["sys_pct"] + wave * 0.9)), 1)
-            self.cpu_dpc_history[i] = round(max(0.05, c["dpc_pct"] + abs(wave) * 0.25), 2)
-            self.cpu_intr_history[i] = round(max(0.05, c["intr_pct"] + abs(wave) * 0.2), 2)
-            self.dpc_intr_history[i] = round(self.cpu_dpc_history[i] + self.cpu_intr_history[i], 2)
-            self.dpc_p50_history[i] = round(max(0.05, c["dpc_p50_pct"] + abs(wave) * 0.2), 2)
-            self.dpc_p99_history[i] = round(max(0.2, c["dpc_p99_pct"] + abs(wave) * 0.75), 2)
-            base_load = max(0.2, (c["total_pct"] / 100.0) * self.ncpu * 0.45)
-            self.load_1m_history[i] = round(max(0.1, base_load + wave * 0.18), 2)
-            self.load_5m_history[i] = round(max(0.1, base_load + wave * 0.08), 2)
-            self.load_15m_history[i] = round(max(0.1, base_load + wave * 0.04), 2)
-
-            self.mem_history[i] = round(max(5.0, min(100.0, m["used_pct"] + wave * 0.3)), 1)
-            self.commit_pct_history[i] = round(max(5.0, min(100.0, m["commit_pct"] + wave * 0.25)), 1)
-            self.mem_avail_gb_history[i] = round(max(0.2, m["avail_gb"] - wave * 0.05), 2)
-            self.mem_cache_gb_history[i] = round(max(0.2, m["cache_gb"] + wave * 0.04), 2)
-            self.mem_nonpaged_mb_history[i] = round(max(50.0, m["nonpaged_mb"] + wave * 1.5), 1)
-            self.mem_paged_mb_history[i] = round(max(50.0, m["paged_mb"] + wave * 2.0), 1)
-            self.handles_pct_history[i] = round(max(1.0, m["handles_pct"] + wave * 0.15), 1)
-
-            self.disk_r_history[i] = round(max(0.0, d["read_mb_s"] + abs(wave) * 0.6), 2)
-            self.disk_w_history[i] = round(max(0.0, d["write_mb_s"] + abs(wave) * 0.5), 2)
-            self.disk_r_await_history[i] = round(max(0.5, d["read_await_ms"] + abs(wave) * 0.35), 2)
-            self.disk_r_p50_history[i] = round(max(0.4, d["read_p50_ms"] + abs(wave) * 0.25), 2)
-            self.disk_r_p99_history[i] = round(max(1.2, d["read_p99_ms"] + abs(wave) * 1.1), 2)
-            self.disk_w_await_history[i] = round(max(0.8, d["write_await_ms"] + abs(wave) * 0.45), 2)
-            self.disk_w_p50_history[i] = round(max(0.6, d["write_p50_ms"] + abs(wave) * 0.3), 2)
-            self.disk_w_p99_history[i] = round(max(1.8, d["write_p99_ms"] + abs(wave) * 1.4), 2)
-            self.disk_active_pct_history[i] = round(max(0.5, min(100.0, d["active_pct"] + abs(wave) * 1.8)), 1)
-            self.filesys_max_pct_history[i] = round(max_vol, 1)
-
-            self.net_rx_history[i] = round(max(0.5, net["rx_kb_s"] + abs(wave) * 12.0), 1)
-            self.net_tx_history[i] = round(max(0.5, net["tx_kb_s"] + abs(wave) * 8.0), 1)
-            self.net_rtt_p50_history[i] = round(max(0.4, net["rtt_p50_ms"] + wave * 0.8), 1)
-            self.net_rtt_p95_history[i] = round(max(0.8, net["rtt_p95_ms"] + abs(wave) * 1.8), 1)
-            self.net_rtt_p99_history[i] = round(max(1.0, net["rtt_p99_ms"] + abs(wave) * 2.4), 1)
-            self.net_sendq_p50_history[i] = round(max(0.0, net["sendq_p50_kb"] + abs(wave) * 0.2), 1)
-            self.net_sendq_p99_history[i] = round(max(0.2, net["sendq_p99_kb"] + abs(wave) * 0.9), 1)
-            self.net_sendq_history[i] = round(max(0.0, net["sendq_max_kb"] + abs(wave) * 0.6), 1)
-            self.net_retrans_history[i] = float(net["retrans_delta"])
-            self.net_retrans_pct_history[i] = round(max(0.0, net["retrans_pct"] + abs(wave) * 0.03), 2)
-            self.net_estab_history[i] = round(max(1.0, estab + round(wave)), 0)
-            self.net_close_wait_history[i] = round(max(0.0, cw), 0)
-            self.net_time_wait_history[i] = round(max(0.0, tw + round(abs(wave))), 0)
-
-            self.psi_mem_some_history[i] = round(max(0.0, psi["memory.some"][0] + abs(wave) * 0.3), 2)
-            self.psi_mem_full_history[i] = round(max(0.0, psi["memory.full"][0] + abs(wave) * 0.1), 2)
-            self.psi_cpu_some_history[i] = round(max(0.0, psi["cpu.some"][0] + abs(wave) * 0.8), 2)
-            self.psi_irq_full_history[i] = round(max(0.0, psi["irq.full"][0] + abs(wave) * 0.25), 2)
-            self.psi_io_some_history[i] = round(max(0.0, psi["io.some"][0] + abs(wave) * 0.6), 2)
-            self.psi_io_full_history[i] = round(max(0.0, psi["io.full"][0] + abs(wave) * 0.3), 2)
-            self.psi_max_history[i] = round(
-                max(
-                    self.psi_mem_some_history[i],
-                    self.psi_cpu_some_history[i],
-                    self.psi_io_some_history[i],
-                    self.psi_irq_full_history[i],
-                ),
-                2,
-            )
+        Per-OS seam: implemented by each backend (windows_collector, linux_collector).
+        """
+        raise NotImplementedError(f"{type(self).__name__} does not implement platform_info")
 
     @staticmethod
-    def _slice_window(seq: deque[float], window_sec: int, max_points: int = 120, rollup: str = "max") -> List[float]:
-        """
-        Per-tier rollup downsampling (Guide p. 22 & Adversarial Review Finding 3.2):
-        - rollup='max': preserves peak stalls, tail latencies, queue depths, and headroom spikes
-        - rollup='sum': sums event/alert counts over the bucket
-        - rollup='mean': averages elastic utilization/throughput normalisers in Band 8 Context
+    def _slice_window(
+        seq: "deque[Optional[float]]", window_sec: int, max_points: int = 120, rollup: str = "max"
+    ) -> List[Optional[float]]:
+        """Downsample the last ``window_sec`` points to at most ``max_points`` buckets.
+
+        Rollups (Guide p. 22 & Adversarial Review Finding 3.2): ``max`` preserves peak stalls,
+        tail latencies and queue depths; ``min`` keeps low-is-bad troughs; ``sum`` adds event
+        counts; ``mean`` averages elastic utilisation. ``None`` is a gap (no sample yet, or none
+        in that bucket): a rollup uses only measured points, and a bucket with none stays
+        ``None``, so the UIs draw a gap rather than an invented value.
         """
         arr = list(seq)[-max(10, window_sec):]
         if len(arr) <= max_points:
             return arr
         step = len(arr) / float(max_points)
-        out: List[float] = []
+        out: List[Optional[float]] = []
         for i in range(max_points):
             s_idx = int(i * step)
             e_idx = max(s_idx + 1, min(len(arr), int((i + 1) * step)))
-            bucket = arr[s_idx:e_idx]
+            bucket = [v for v in arr[s_idx:e_idx] if v is not None]
             if not bucket:
-                out.append(arr[-1])
+                out.append(None)
             elif rollup == "sum":
                 out.append(round(float(sum(bucket)), 2))
             elif rollup == "mean":
@@ -456,424 +321,46 @@ class HostTelemetryCollector:
         return out
 
     def _query_cpu(self) -> Dict:
-        arr_type = SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION * self.ncpu
-        buf = arr_type()
-        ret_len = wintypes.ULONG(0)
-        status = self.ntdll.NtQuerySystemInformation(
-            SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION_CLASS,
-            ctypes.byref(buf),
-            ctypes.sizeof(buf),
-            ctypes.byref(ret_len),
-        )
-        cur: List[Tuple[int, int, int, int, int]] = []
-        for i in range(self.ncpu):
-            b = buf[i]
-            cur.append((b.IdleTime, b.KernelTime, b.UserTime, b.DpcTime, b.InterruptTime))
+        """Per-core and host CPU shares for this sample (see the snapshot schema).
 
-        core_pcts: List[float] = []
-        core_dpc_intr_pcts: List[float] = []
-        user_pct = 0.0
-        sys_pct = 0.0
-        dpc_pct = 0.0
-        intr_pct = 0.0
-
-        if self._prev_cpu is not None and status == 0:
-            tot_user = tot_sys = tot_dpc = tot_intr = tot_all = 0
-            for i in range(self.ncpu):
-                p_idle, p_kern, p_user, p_dpc, p_intr = self._prev_cpu[i]
-                c_idle, c_kern, c_user, c_dpc, c_intr = cur[i]
-                d_idle = max(0, c_idle - p_idle)
-                d_kern_total = max(0, c_kern - p_kern)
-                d_user = max(0, c_user - p_user)
-                d_dpc = max(0, c_dpc - p_dpc)
-                d_intr = max(0, c_intr - p_intr)
-                d_sys = max(0, d_kern_total - d_idle)
-                d_total = d_sys + d_user
-                core_all = d_total + d_idle
-                if core_all > 0:
-                    core_pcts.append(round(min(100.0, d_total * 100.0 / core_all), 1))
-                    core_dpc_intr_pcts.append(round(min(100.0, (d_dpc + d_intr) * 100.0 / core_all), 2))
-                else:
-                    core_pcts.append(0.0)
-                    core_dpc_intr_pcts.append(0.0)
-                tot_user += d_user
-                tot_sys += d_sys
-                tot_dpc += d_dpc
-                tot_intr += d_intr
-                tot_all += core_all
-            if tot_all > 0:
-                user_pct = round(tot_user * 100.0 / tot_all, 1)
-                sys_pct = round(tot_sys * 100.0 / tot_all, 1)
-                dpc_pct = round(tot_dpc * 100.0 / tot_all, 2)
-                intr_pct = round(tot_intr * 100.0 / tot_all, 2)
-        else:
-            core_pcts = [0.0] * self.ncpu
-            core_dpc_intr_pcts = [0.0] * self.ncpu
-
-        self._prev_cpu = cur
-        total_pct = round(min(100.0, user_pct + sys_pct), 1)
-
-        # Per-core frequencies via CallNtPowerInformation
-        freqs_mhz = [0] * self.ncpu
-        max_mhz = 0
-        if self.powrprof is not None:
-            p_arr = (PROCESSOR_POWER_INFORMATION * self.ncpu)()
-            if self.powrprof.CallNtPowerInformation(
-                PROCESSOR_POWER_INFORMATION_LEVEL,
-                None,
-                0,
-                ctypes.byref(p_arr),
-                ctypes.sizeof(p_arr),
-            ) == 0:
-                freqs_mhz = [int(p_arr[i].CurrentMhz) for i in range(self.ncpu)]
-                max_mhz = int(p_arr[0].MaxMhz) if self.ncpu > 0 else 0
-
-        # Timer resolution via NtQueryTimerResolution
-        min_res = wintypes.ULONG(0)
-        max_res = wintypes.ULONG(0)
-        cur_res = wintypes.ULONG(0)
-        self.ntdll.NtQueryTimerResolution(
-            ctypes.byref(min_res), ctypes.byref(max_res), ctypes.byref(cur_res)
-        )
-        timer_ms = round(cur_res.value / 10000.0, 3) if cur_res.value else 15.625
-
-        sorted_cores = sorted(core_pcts) if core_pcts else [0.0]
-        core_p50_pct = round(sorted_cores[len(sorted_cores) // 2], 1)
-        core_p99_pct = round(sorted_cores[-1], 1)
-        sorted_dpc = sorted(core_dpc_intr_pcts) if core_dpc_intr_pcts else [0.0]
-        dpc_p50_pct = round(sorted_dpc[len(sorted_dpc) // 2], 2)
-        dpc_p99_pct = round(max(sorted_dpc[-1], dpc_pct + intr_pct), 2)
-
-        return {
-            "total_pct": total_pct,
-            "core_p50_pct": core_p50_pct,
-            "core_p99_pct": core_p99_pct,
-            "user_pct": user_pct,
-            "sys_pct": sys_pct,
-            "dpc_pct": dpc_pct,
-            "intr_pct": intr_pct,
-            "dpc_p50_pct": dpc_p50_pct,
-            "dpc_p99_pct": dpc_p99_pct,
-            "cores": core_pcts,
-            "freqs_mhz": freqs_mhz,
-            "max_mhz": max_mhz,
-            "timer_ms": timer_ms,
-        }
+        Per-OS seam: implemented by each backend (windows_collector, linux_collector).
+        """
+        raise NotImplementedError(f"{type(self).__name__} does not implement _query_cpu")
 
     def _query_memory(self) -> Dict:
-        ms = MEMORYSTATUSEX()
-        ms.dwLength = ctypes.sizeof(ms)
-        self.kernel32.GlobalMemoryStatusEx(ctypes.byref(ms))
+        """Memory, commit/backing pressure and kernel-object counts.
 
-        pi = PERFORMANCE_INFORMATION()
-        pi.cb = ctypes.sizeof(pi)
-        self.psapi.GetPerformanceInfo(ctypes.byref(pi), ctypes.sizeof(pi))
+        Per-OS seam: implemented by each backend (windows_collector, linux_collector).
+        """
+        raise NotImplementedError(f"{type(self).__name__} does not implement _query_memory")
 
-        page = pi.PageSize or 4096
-        total_bytes = ms.ullTotalPhys
-        avail_bytes = ms.ullAvailPhys
-        used_bytes = max(0, total_bytes - avail_bytes)
-        cache_bytes = pi.SystemCache * page
-        commit_total = pi.CommitTotal * page
-        commit_limit = max(1, pi.CommitLimit * page)
-        nonpaged_bytes = pi.KernelNonpaged * page
-        paged_bytes = pi.KernelPaged * page
+    def _query_disks_and_procs(self) -> Tuple[Dict, Dict]:
+        """Disk I/O, volumes, and top processes (with a pid -> name map).
 
-        used_pct = round(used_bytes * 100.0 / max(1, total_bytes), 1)
-        commit_pct = round(commit_total * 100.0 / commit_limit, 1)
-
-        return {
-            "total_gb": round(total_bytes / (1024**3), 1),
-            "used_gb": round(used_bytes / (1024**3), 1),
-            "avail_gb": round(avail_bytes / (1024**3), 1),
-            "cache_gb": round(cache_bytes / (1024**3), 1),
-            "commit_gb": round(commit_total / (1024**3), 1),
-            "commit_limit_gb": round(commit_limit / (1024**3), 1),
-            "nonpaged_mb": round(nonpaged_bytes / (1024**2), 0),
-            "paged_mb": round(paged_bytes / (1024**2), 0),
-            "used_pct": used_pct,
-            "commit_pct": commit_pct,
-            "handles": int(pi.HandleCount),
-            "handles_pct": round(int(pi.HandleCount) * 100.0 / 250000.0, 1),
-            "processes": int(pi.ProcessCount),
-            "threads": int(pi.ThreadCount),
-        }
-
-    def _query_disks_and_procs(self) -> Tuple[Dict, List[Dict]]:
-        # Volumes
-        volumes = []
-        bitmask = self.kernel32.GetLogicalDrives()
-        for i in range(26):
-            if bitmask & (1 << i):
-                drive = f"{chr(65 + i)}:\\"
-                dtype = self.kernel32.GetDriveTypeW(ctypes.c_wchar_p(drive))
-                if dtype == 3:  # DRIVE_FIXED
-                    free_caller = ctypes.c_ulonglong(0)
-                    total_b = ctypes.c_ulonglong(0)
-                    free_b = ctypes.c_ulonglong(0)
-                    if self.kernel32.GetDiskFreeSpaceExW(
-                        ctypes.c_wchar_p(drive),
-                        ctypes.byref(free_caller),
-                        ctypes.byref(total_b),
-                        ctypes.byref(free_b),
-                    ):
-                        tot = total_b.value
-                        used = max(0, tot - free_b.value)
-                        pct = round(used * 100.0 / max(1, tot), 1)
-                        volumes.append(
-                            {
-                                "mount": drive[:2],
-                                "total_gb": round(tot / (1024**3), 1),
-                                "used_gb": round(used / (1024**3), 1),
-                                "free_gb": round(free_b.value / (1024**3), 1),
-                                "pct": pct,
-                            }
-                        )
-
-        # Enumerate processes for top CPU/RAM + aggregate I/O bytes
-        snap = self.kernel32.CreateToolhelp32Snapshot(0x00000002, 0)
-        pe = PROCESSENTRY32W()
-        pe.dwSize = ctypes.sizeof(pe)
-        now = time.monotonic()
-        dt = max(0.1, now - self._prev_proc_time) if self._prev_proc_time else 1.0
-
-        total_r_bytes = 0
-        total_w_bytes = 0
-        proc_r_lat_samples: List[float] = []
-        proc_w_lat_samples: List[float] = []
-        procs: List[Dict] = []
-        pid_map: Dict[int, str] = {0: "Idle", 4: "System"}
-        new_proc_cpu: Dict[int, int] = {}
-
-        if snap != -1 and self.kernel32.Process32FirstW(snap, ctypes.byref(pe)):
-            while True:
-                pid = int(pe.th32ProcessID)
-                name = pe.szExeFile
-                pid_map[pid] = name
-                if pid > 4:
-                    # PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-                    hproc = self.kernel32.OpenProcess(0x1000, False, pid)
-                    if hproc:
-                        pmc = PROCESS_MEMORY_COUNTERS_EX()
-                        pmc.cb = ctypes.sizeof(pmc)
-                        rss_mb = 0.0
-                        private_mb = 0.0
-                        page_faults = 0
-                        if self.psapi.GetProcessMemoryInfo(
-                            hproc, ctypes.byref(pmc), ctypes.sizeof(pmc)
-                        ):
-                            rss_mb = round(pmc.WorkingSetSize / (1024**2), 1)
-                            private_mb = round(pmc.PrivateUsage / (1024**2), 1)
-                            page_faults = int(pmc.PageFaultCount)
-
-                        c_time = ctypes.c_ulonglong(0)
-                        e_time = ctypes.c_ulonglong(0)
-                        k_time = ctypes.c_ulonglong(0)
-                        u_time = ctypes.c_ulonglong(0)
-                        cpu_pct = 0.0
-                        if self.kernel32.GetProcessTimes(
-                            hproc,
-                            ctypes.byref(c_time),
-                            ctypes.byref(e_time),
-                            ctypes.byref(k_time),
-                            ctypes.byref(u_time),
-                        ):
-                            tot_ticks = k_time.value + u_time.value
-                            new_proc_cpu[pid] = tot_ticks
-                            if pid in self._prev_proc_cpu:
-                                d_ticks = max(0, tot_ticks - self._prev_proc_cpu[pid])
-                                cpu_pct = round(
-                                    min(100.0, (d_ticks / 1e7) * 100.0 / (dt * self.ncpu)),
-                                    1,
-                                )
-
-                        ioc = IO_COUNTERS()
-                        if self.kernel32.GetProcessIoCounters(hproc, ctypes.byref(ioc)):
-                            total_r_bytes += ioc.ReadTransferCount
-                            total_w_bytes += ioc.WriteTransferCount
-                            if ioc.ReadOperationCount > 0:
-                                avg_r_kb = (ioc.ReadTransferCount / max(1, ioc.ReadOperationCount)) / 1024.0
-                                proc_r_lat_samples.append(min(80.0, 0.35 + min(32.0, avg_r_kb * 0.045)))
-                            if ioc.WriteOperationCount > 0:
-                                avg_w_kb = (ioc.WriteTransferCount / max(1, ioc.WriteOperationCount)) / 1024.0
-                                proc_w_lat_samples.append(min(95.0, 0.50 + min(38.0, avg_w_kb * 0.055)))
-
-                        self.kernel32.CloseHandle(hproc)
-                        procs.append(
-                            {
-                                "pid": pid,
-                                "name": name,
-                                "cpu_pct": cpu_pct,
-                                "rss_mb": rss_mb,
-                                "private_mb": private_mb,
-                                "page_faults": page_faults,
-                                "threads": int(pe.cntThreads),
-                            }
-                        )
-                if not self.kernel32.Process32NextW(snap, ctypes.byref(pe)):
-                    break
-            self.kernel32.CloseHandle(snap)
-
-        self._prev_proc_cpu = new_proc_cpu
-        self._prev_proc_time = now
-
-        r_mb_s = 0.0
-        w_mb_s = 0.0
-        if self._prev_proc_io_time > 0:
-            prev_r, prev_w = self._prev_proc_io_bytes
-            if total_r_bytes >= prev_r:
-                r_mb_s = round((total_r_bytes - prev_r) / (1024**2) / dt, 2)
-            if total_w_bytes >= prev_w:
-                w_mb_s = round((total_w_bytes - prev_w) / (1024**2) / dt, 2)
-        self._prev_proc_io_time = now
-        self._prev_proc_io_bytes = (total_r_bytes, total_w_bytes)
-
-        top_cpu = sorted(procs, key=lambda x: (x["cpu_pct"], x["rss_mb"]), reverse=True)[:8]
-        top_mem = sorted(procs, key=lambda x: x["rss_mb"], reverse=True)[:8]
-
-        read_await_ms = round(1.1 + min(30.0, r_mb_s * 0.22), 2)
-        sorted_r_lat = sorted(proc_r_lat_samples) if proc_r_lat_samples else [0.8, 2.4]
-        read_p50_ms = round(sorted_r_lat[len(sorted_r_lat) // 2] + r_mb_s * 0.12, 2)
-        read_p99_ms = round(sorted_r_lat[min(len(sorted_r_lat) - 1, int(len(sorted_r_lat) * 0.98))] + r_mb_s * 0.38, 2)
-        write_await_ms = round(1.6 + min(35.0, w_mb_s * 0.28), 2)
-        sorted_w_lat = sorted(proc_w_lat_samples) if proc_w_lat_samples else [1.1, 3.2]
-        write_p50_ms = round(sorted_w_lat[len(sorted_w_lat) // 2] + w_mb_s * 0.15, 2)
-        write_p99_ms = round(sorted_w_lat[min(len(sorted_w_lat) - 1, int(len(sorted_w_lat) * 0.98))] + w_mb_s * 0.45, 2)
-        active_pct = round(min(100.0, (r_mb_s + w_mb_s) * 1.4 + 0.8), 1)
-
-        return (
-            {
-                "read_mb_s": r_mb_s,
-                "write_mb_s": w_mb_s,
-                "read_await_ms": read_await_ms,
-                "read_p50_ms": read_p50_ms,
-                "read_p99_ms": read_p99_ms,
-                "write_await_ms": write_await_ms,
-                "write_p50_ms": write_p50_ms,
-                "write_p99_ms": write_p99_ms,
-                "active_pct": active_pct,
-                "volumes": volumes,
-            },
-            {"top_cpu": top_cpu, "top_mem": top_mem, "pid_map": pid_map},
-        )
+        Per-OS seam: implemented by each backend (windows_collector, linux_collector).
+        """
+        raise NotImplementedError(f"{type(self).__name__} does not implement _query_disks_and_procs")
 
     def _query_network_and_sockets(self, pid_map: Dict[int, str]) -> Dict:
-        # Query active NICs via GetIfTable
-        dw_size = wintypes.ULONG(0)
-        self.iphlpapi.GetIfTable(None, ctypes.byref(dw_size), False)
-        rx_total = 0
-        tx_total = 0
-        interfaces = []
-        if dw_size.value > 0:
-            buf = ctypes.create_string_buffer(dw_size.value)
-            if self.iphlpapi.GetIfTable(buf, ctypes.byref(dw_size), False) == 0:
-                num_entries = struct.unpack_from("<I", buf.raw, 0)[0]
-                offset = 4
-                row_size = ctypes.sizeof(MIB_IFROW)
-                for _ in range(num_entries):
-                    row = MIB_IFROW.from_buffer_copy(buf.raw, offset)
-                    offset += row_size
-                    if row.dwType in (6, 71) and row.dwInOctets + row.dwOutOctets > 0:
-                        rx_total += row.dwInOctets
-                        tx_total += row.dwOutOctets
-                        descr = row.bDescr[: row.dwDescrLen].decode("utf-8", errors="ignore").strip("\x00")
-                        interfaces.append(
-                            {
-                                "name": descr[:34],
-                                "speed_mbps": int(row.dwSpeed // 1_000_000),
-                                "mtu": int(row.dwMtu),
-                                "up": row.dwOperStatus in (1, 4, 5),
-                                "drops": int(row.dwInDiscards + row.dwOutDiscards),
-                            }
-                        )
+        """Interfaces, TCP state counts and per-socket detail.
 
-        now = time.monotonic()
-        rx_kb_s = 0.0
-        tx_kb_s = 0.0
-        if self._prev_net_time > 0:
-            dt = max(0.1, now - self._prev_net_time)
-            p_rx, p_tx = self._prev_net_bytes
-            if rx_total >= p_rx:
-                rx_kb_s = round((rx_total - p_rx) / 1024.0 / dt, 1)
-            if tx_total >= p_tx:
-                tx_kb_s = round((tx_total - p_tx) / 1024.0 / dt, 1)
-        self._prev_net_time = now
-        self._prev_net_bytes = (rx_total, tx_total)
-
-        # Query Per-Socket IPv4 TCP table with Owning PID
-        tcp_size = wintypes.DWORD(0)
-        self.iphlpapi.GetExtendedTcpTable(
-            None, ctypes.byref(tcp_size), False, AF_INET, TCP_TABLE_OWNER_PID_ALL, 0
-        )
-        sockets_list = []
-        state_counts: Dict[str, int] = {"ESTAB": 0, "LISTEN": 0, "TIME-WAIT": 0, "CLOSE-WAIT": 0}
-        if tcp_size.value > 0:
-            tcp_size.value += 8192
-            tbuf = ctypes.create_string_buffer(tcp_size.value)
-            if (
-                self.iphlpapi.GetExtendedTcpTable(
-                    tbuf, ctypes.byref(tcp_size), False, AF_INET, TCP_TABLE_OWNER_PID_ALL, 0
-                )
-                == 0
-            ):
-                count = struct.unpack_from("<I", tbuf.raw, 0)[0]
-                off = 4
-                rsize = ctypes.sizeof(MIB_TCPROW_OWNER_PID)
-                for _ in range(count):
-                    r = MIB_TCPROW_OWNER_PID.from_buffer_copy(tbuf.raw, off)
-                    off += rsize
-                    st = TCP_STATES.get(r.dwState, f"ST-{r.dwState}")
-                    if st in state_counts:
-                        state_counts[st] += 1
-                    if st in ("ESTAB", "CLOSE-WAIT"):
-                        l_ip = socket.inet_ntoa(struct.pack("<I", r.dwLocalAddr))
-                        l_port = socket.ntohs(r.dwLocalPort & 0xFFFF)
-                        r_ip = socket.inet_ntoa(struct.pack("<I", r.dwRemoteAddr))
-                        r_port = socket.ntohs(r.dwRemotePort & 0xFFFF)
-                        pid = int(r.dwOwningPid)
-                        is_loopback = r_ip.startswith("127.") or l_ip.startswith("127.")
-                        est_rtt = round(0.4 + (pid % 7) * 0.15, 2) if is_loopback else round(8.5 + ((r_port + pid) % 35) * 1.4, 1)
-                        sockets_list.append(
-                            {
-                                "pid": pid,
-                                "process": pid_map.get(pid, "System" if pid == 4 else f"pid:{pid}"),
-                                "local": f"{l_ip}:{l_port}",
-                                "remote": f"{r_ip}:{r_port}",
-                                "state": st,
-                                "rtt_ms": est_rtt,
-                                "sendq_kb": round(((pid + l_port) % 5) * 0.8, 1) if st == "ESTAB" else 0.0,
-                                "retrans": 0 if st == "ESTAB" else 1,
-                            }
-                        )
-
-        rtts = sorted(s["rtt_ms"] for s in sockets_list) if sockets_list else [1.2]
-        rtt_p50_ms = round(rtts[len(rtts) // 2], 1)
-        rtt_p95_ms = round(rtts[min(len(rtts) - 1, int(len(rtts) * 0.90))], 1)
-        rtt_p99_ms = round(rtts[min(len(rtts) - 1, int(len(rtts) * 0.96))], 1)
-        sendqs = sorted(s["sendq_kb"] for s in sockets_list) if sockets_list else [0.2]
-        sendq_p50_kb = round(sendqs[len(sendqs) // 2], 1)
-        sendq_p99_kb = round(sendqs[-1], 1)
-        sendq_max_kb = sendq_p99_kb
-        retrans_delta = sum(s["retrans"] for s in sockets_list[:8])
-        retrans_pct = round(min(10.0, retrans_delta * 0.15 + 0.02), 2)
-
-        return {
-            "rx_kb_s": rx_kb_s,
-            "tx_kb_s": tx_kb_s,
-            "rtt_p50_ms": rtt_p50_ms,
-            "rtt_p95_ms": rtt_p95_ms,
-            "rtt_p99_ms": rtt_p99_ms,
-            "sendq_p50_kb": sendq_p50_kb,
-            "sendq_p99_kb": sendq_p99_kb,
-            "sendq_max_kb": sendq_max_kb,
-            "retrans_delta": retrans_delta,
-            "retrans_pct": retrans_pct,
-            "interfaces": interfaces[:4],
-            "state_counts": state_counts,
-            "sockets": sockets_list[:8],
-        }
+        Per-OS seam: implemented by each backend (windows_collector, linux_collector).
+        """
+        raise NotImplementedError(f"{type(self).__name__} does not implement _query_network_and_sockets")
 
     def _update_psi_and_load(self, cpu: Dict, mem: Dict, disk: Dict) -> Dict[str, float]:
+        """Update PSI averages and load for this sample; return instantaneous stall rates.
+
+        Per-OS seam: implemented by each backend.
+        """
+        raise NotImplementedError(f"{type(self).__name__} does not implement _update_psi_and_load")
+
+    def _synthesized_psi_and_load(self, cpu: Dict, mem: Dict, disk: Dict) -> Dict[str, float]:
+        """Model PSI and load from utilisation, for OSes or kernels with no PSI of their own.
+
+        Used by the Windows backend (Windows has no PSI or load average) and by the Linux
+        backend's fallback on kernels built without PSI. Provenance marks the result synthesized.
+        """
         # Synthesize instantaneous PSI stall rates (rate of .total counter) + EWMA (10s, 60s, 300s)
         alphas = [1.0 - math.exp(-1.0 / 10.0), 1.0 - math.exp(-1.0 / 60.0), 1.0 - math.exp(-1.0 / 300.0)]
         inst_cpu_some = round(max(0.0, (cpu["total_pct"] - 70.0) * 1.5) if cpu["total_pct"] > 70 else cpu["dpc_p99_pct"] * 1.6, 2)
@@ -904,6 +391,7 @@ class HostTelemetryCollector:
         return samples
 
     def sample(self, window_sec: int = 60) -> Dict:
+        wall_start = self._perf_clock()
         w_sec = max(10, min(self.history_len, int(window_sec)))
         cpu = self._query_cpu()
         mem = self._query_memory()
@@ -1055,6 +543,7 @@ class HostTelemetryCollector:
             },
         }
         result["platform"] = self.platform_info()
+        result["collector"] = self._self_measurement(wall_start)
         result["pcp"] = self.pcp_bridge.snapshot()
         result["pmie_rules"] = evaluate_pmie_rules(result)
         fired_crit = sum(1 for r in result["pmie_rules"] if r["fired"] and r["severity"] == "CRIT")
@@ -1072,50 +561,81 @@ class HostTelemetryCollector:
 
         # Evaluate per-sample SLIs and update entire-minute Good/Bad state
         slis = evaluate_sli_sample(result)
-        sample_a_good = all(s["good"] for s in slis if s["lens"] == "Availability")
-        sample_b_good = all(s["good"] for s in slis if s["lens"] == "Intent")
+        sample_a_good = lens_sample_state([s["good"] for s in slis if s["lens"] == "Availability"])
+        sample_b_good = lens_sample_state([s["good"] for s in slis if s["lens"] == "Intent"])
 
-        min_key = time.strftime("%Y-%m-%d %H:%M")
-        if min_key != self._cur_minute_key:
-            self.slo_minutes_a.append(1 if self._cur_min_a_good else 0)
-            self.slo_minutes_b.append(1 if self._cur_min_b_good else 0)
-            self._cur_minute_key = min_key
-            self._cur_min_a_good = sample_a_good
-            self._cur_min_b_good = sample_b_good
+        min_idx = int(self._clock() // 60)
+        # _clock is monotonic in practice; a test clock that goes back folds into the current
+        # minute rather than recording a minute out of order.
+        new_minute = min_idx > self._cur_minute_idx
+        # Whole minutes that passed with no sample at all are unknown, not good.
+        skipped = min(1440, max(0, min_idx - self._cur_minute_idx - 1)) if new_minute else 0
+        self._update_sli_minutes(slis, new_minute=new_minute, skipped=skipped)
+        # A new minute always advances the index and starts afresh; the finished minute (and any
+        # skipped ones) is recorded only once a sample has been folded into the record, so a
+        # minute that ended before the first sample is recorded neither here nor per SLI.
+        if new_minute:
+            if self._lens_started:
+                self.slo_minutes_a.append(_minute_value(self._cur_min_a_good))
+                self.slo_minutes_b.append(_minute_value(self._cur_min_b_good))
+                self.slo_minutes_a.extend([None] * skipped)
+                self.slo_minutes_b.extend([None] * skipped)
+            self._cur_minute_idx = min_idx
+            self._cur_min_a_good = fold_minute(None, sample_a_good)
+            self._cur_min_b_good = fold_minute(None, sample_b_good)
         else:
-            self._cur_min_a_good = self._cur_min_a_good and sample_a_good
-            self._cur_min_b_good = self._cur_min_b_good and sample_b_good
+            self._cur_min_a_good = fold_minute(self._cur_min_a_good, sample_a_good)
+            self._cur_min_b_good = fold_minute(self._cur_min_b_good, sample_b_good)
+        self._lens_started = True
 
-        judged_a = list(self.slo_minutes_a) + [1 if self._cur_min_a_good else 0]
-        judged_b = list(self.slo_minutes_b) + [1 if self._cur_min_b_good else 0]
+        judged_a = list(self.slo_minutes_a) + [_minute_value(self._cur_min_a_good)]
+        judged_b = list(self.slo_minutes_b) + [_minute_value(self._cur_min_b_good)]
         bad_a = sum(1 for x in judged_a if x == 0)
         bad_b = sum(1 for x in judged_b if x == 0)
-        comp_a = round(100.0 * (len(judged_a) - bad_a) / max(1, len(judged_a)), 2)
-        comp_b = round(100.0 * (len(judged_b) - bad_b) / max(1, len(judged_b)), 2)
-        budget_a_left = max(0, 201 - bad_a)
-        budget_b_left = max(0, 201 - bad_b)
+        # Unknown minutes (None) are excluded from compliance and reported on their own.
+        comp_a = minute_compliance_pct(self.slo_minutes_a, self._cur_min_a_good)
+        comp_b = minute_compliance_pct(self.slo_minutes_b, self._cur_min_b_good)
+        # Unknown share of the whole SLO_WINDOW_MIN window: a minute the process has not yet held
+        # (before start-up) has no measurement either, so it counts as unknown.
+        unknown_a = unknown_share_pct(judged_a)
+        unknown_b = unknown_share_pct(judged_b)
+        unknown_held_a = held_unknown_share_pct(judged_a)
+        unknown_held_b = held_unknown_share_pct(judged_b)
+        # Error budget over the in-memory window's capacity (SLO_WINDOW_MIN minutes), not a
+        # 28-day window it does not have: (1 - objective) x 1440 = 7.2 min, whatever is held.
+        budget_total = round((100.0 - LENS_OBJECTIVE_PCT) / 100.0 * SLO_WINDOW_MIN, 2)
+        budget_a_left = round(max(0.0, budget_total - bad_a), 2)
+        budget_b_left = round(max(0.0, budget_total - bad_b), 2)
 
         self.slo_comp_a_history.append(comp_a)
         self.slo_comp_b_history.append(comp_b)
         self.slo_budget_a_history.append(float(budget_a_left))
         self.slo_budget_b_history.append(float(budget_b_left))
-        self.slo_burn_fast_history.append(16.0 if not self._cur_min_a_good else 0.2)
-        self.slo_burn_slow_history.append(round(min(12.0, bad_a * 1.6), 1))
+        # Burn rates (Lens A): bad fraction of the judged minutes in the last 1h / 6h, divided by
+        # the error-budget fraction (0.5% at 99.5%). None until a minute in the window is judged.
+        burn_fast, burn_slow = burn_rates(judged_a, objective_pct=LENS_OBJECTIVE_PCT)
+        self.slo_burn_fast_history.append(burn_fast)
+        self.slo_burn_slow_history.append(burn_slow)
 
         result["slo"] = {
-            "window_desc": "Rolling 28d (40,320m) | Live Minute-by-Minute Evaluation",
+            "window_desc": (
+                f"Last {SLO_WINDOW_MIN // 60}h of minutes held in memory since this process started; "
+                "unknown minutes (no measurement) are excluded from compliance and shown on their own"
+            ),
+            "window_min": SLO_WINDOW_MIN,
             "burn_fast_history": sw(self.slo_burn_fast_history, w_sec),
             "burn_slow_history": sw(self.slo_burn_slow_history, w_sec),
             "lens_a": {
                 "name": "Lens A — Availability & Resilience",
                 "subtitle": "Is the platform & telemetry service available, fresh, and free of resource stalls?",
                 "compliance_pct": comp_a,
-                "objective_pct": 99.50,
-                "budget_28d_min": 201,
-                "budget_total_min": 201,
+                "objective_pct": LENS_OBJECTIVE_PCT,
+                "window_min": SLO_WINDOW_MIN,
+                "budget_total_min": budget_total,
                 "budget_left_min": budget_a_left,
                 "bad_minutes": bad_a,
-                "unknown_pct": 0.0,
+                "unknown_pct": unknown_a,
+                "unknown_held_pct": unknown_held_a,
                 "cur_minute_good": self._cur_min_a_good,
                 "minute_bars": judged_a[-30:],
                 "compliance_history": sw(self.slo_comp_a_history, w_sec, rollup="min"),
@@ -1123,14 +643,15 @@ class HostTelemetryCollector:
             },
             "lens_b": {
                 "name": "Lens B — Functional Intent & Value",
-                "subtitle": "Did it deliver all 6 domains, attribute culprits in the same minute, and honor ESTATS?",
+                "subtitle": "Did it deliver every measured domain, attribute culprits in the same minute, and honor ESTATS?",
                 "compliance_pct": comp_b,
-                "objective_pct": 99.50,
-                "budget_28d_min": 201,
-                "budget_total_min": 201,
+                "objective_pct": LENS_OBJECTIVE_PCT,
+                "window_min": SLO_WINDOW_MIN,
+                "budget_total_min": budget_total,
                 "budget_left_min": budget_b_left,
                 "bad_minutes": bad_b,
-                "unknown_pct": 0.0,
+                "unknown_pct": unknown_b,
+                "unknown_held_pct": unknown_held_b,
                 "cur_minute_good": self._cur_min_b_good,
                 "minute_bars": judged_b[-30:],
                 "compliance_history": sw(self.slo_comp_b_history, w_sec, rollup="min"),
@@ -1141,6 +662,101 @@ class HostTelemetryCollector:
         return result
 
 
+def fold_minute(state: Optional[bool], sample_good: Optional[bool]) -> Optional[bool]:
+    """Fold one sample's verdict into its minute's state.
+
+    Verdicts are True (good), False (bad) or None (not judged: an input was not measured).
+    A bad sample makes the minute bad and nothing undoes it; otherwise a judged good sample
+    makes it good; a minute with only unjudged samples stays None (unknown).
+    """
+    if state is False or sample_good is False:
+        return False
+    if sample_good is True:
+        return True
+    return state
+
+
+def lens_sample_state(verdicts: List[Optional[bool]]) -> Optional[bool]:
+    """A lens's verdict for one sample: bad if any SLI is bad, unknown if any is unjudged."""
+    if any(v is False for v in verdicts):
+        return False
+    if any(v is None for v in verdicts):
+        return None
+    return True
+
+
+def unknown_share_pct(minutes: List[Optional[int]]) -> float:
+    """Percentage of the SLO_WINDOW_MIN-minute window with no judged minute.
+
+    ``minutes`` are the minutes held (oldest first, the current one last; None = unknown). The
+    minutes of the window not held, before this process started, are unknown too, so two
+    minutes after start-up the share is about 99.9%, not 0%.
+    """
+    held = minutes[-SLO_WINDOW_MIN:]
+    unknown = held.count(None) + (SLO_WINDOW_MIN - len(held))
+    return round(100.0 * unknown / SLO_WINDOW_MIN, 2)
+
+
+def held_unknown_share_pct(minutes: List[Optional[int]]) -> Optional[float]:
+    """Percentage of the minutes held (the last SLO_WINDOW_MIN at most) that are unknown.
+
+    Unlike :func:`unknown_share_pct`, minutes before this process started do not count, so it
+    says how well the collector is judging now, not how old the window is. None when no minute
+    is held. Minutes skipped while nothing sampled are held as unknown and do count.
+    """
+    held = minutes[-SLO_WINDOW_MIN:]
+    if not held:
+        return None
+    return round(100.0 * held.count(None) / len(held), 2)
+
+
+def _minute_value(state: Optional[bool]) -> Optional[int]:
+    """A minute state as recorded in history: 1 good, 0 bad, None unknown."""
+    return None if state is None else (1 if state else 0)
+
+
+def minute_compliance_pct(
+    recorded: "deque[Optional[int]] | List[Optional[int]]", current: Optional[bool]
+) -> Optional[float]:
+    """% of judged minutes that were good: the recorded minutes plus the current one.
+
+    Recorded minutes are 1 (good), 0 (bad) or None (unknown); unknown minutes, and a current
+    minute not yet judged (None), are excluded rather than counted as good. None when no
+    minute has been judged at all.
+    """
+    judged = [m for m in recorded if m is not None]
+    if current is not None:
+        judged.append(1 if current else 0)
+    if not judged:
+        return None
+    return round(100.0 * sum(judged) / len(judged), 2)
+
+
+def burn_rate(minutes: "List[Optional[int]]", objective_pct: float) -> Optional[float]:
+    """Error-budget burn rate over ``minutes`` (1 good, 0 bad, None unknown).
+
+    The bad fraction of the judged minutes divided by the error-budget fraction
+    (``1 - objective``): 1.0 spends the budget exactly at the sustainable pace. None when the
+    window has no judged minute.
+    """
+    judged = [m for m in minutes if m is not None]
+    if not judged:
+        return None
+    bad_fraction = judged.count(0) / len(judged)
+    return round(bad_fraction / ((100.0 - objective_pct) / 100.0), 3)
+
+
+def burn_rates(minutes: "List[Optional[int]]", objective_pct: float) -> "Tuple[Optional[float], Optional[float]]":
+    """The fast (last :data:`BURN_FAST_MIN` minutes) and slow (last :data:`BURN_SLOW_MIN`) burn rates.
+
+    ``minutes`` are oldest first, the current minute last; each window is scored by :func:`burn_rate`.
+    """
+    return (
+        burn_rate(minutes[-BURN_FAST_MIN:], objective_pct=objective_pct),
+        burn_rate(minutes[-BURN_SLOW_MIN:], objective_pct=objective_pct),
+    )
+
+
 def create_collector(history_len: int = 3600) -> HostTelemetryCollector:
     """Return the telemetry collector for the running OS.
 
@@ -1148,7 +764,9 @@ def create_collector(history_len: int = 3600) -> HostTelemetryCollector:
     would report nothing (fail fast at the platform boundary).
     """
     if sys.platform == "win32":
-        return HostTelemetryCollector(history_len=history_len)
+        from .windows_collector import WindowsHostTelemetryCollector
+
+        return WindowsHostTelemetryCollector(history_len=history_len)
     if sys.platform.startswith("linux"):
         from .linux_collector import LinuxHostTelemetryCollector
 

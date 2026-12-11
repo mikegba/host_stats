@@ -30,7 +30,7 @@ Windows 11 lacks a native equivalent to macOS menu-bar micro-widgets because cla
 
 ## Dual-Engine Telemetry Backend
 
-`host_stats` uses a hybrid collector (`host_stats/collector.py`):
+`host_stats` uses a hybrid collector: an OS-independent engine (`host_stats/collector.py`) with per-OS backends (`host_stats/windows_collector.py`, `host_stats/linux_collector.py`):
 - **Standalone Native Win32/NT Engine (Zero Dependencies):** Calls `NtQuerySystemInformation` (`SystemProcessorPerformanceInformation`, `SystemPerformanceInformation`), `NtQueryTimerResolution`, `GlobalMemoryStatusEx`, `GetPerformanceInfo`, `CallNtPowerInformation`, `GetDiskFreeSpaceExW`, `GetIfTable2`, and `GetExtendedTcpTable` directly via `ctypes`. Works out-of-the-box with zero external services required.
 - **PCP `pmproxy` Bridge (Enrichment):** when a `pmproxy` (default `http://127.0.0.1:44322`; set `HOST_STATS_PMPROXY` to change it, or `off`) is reachable, *and* its `machineid`/`hostname` labels show it describes this host, `host_stats` adds a `pcp` block to every snapshot: PMDA health (`pmcd.agent.status`), real `pmie` activity per pmie process (rules and evaluations per second), and whether pmdasockets is installed. Both apps and the pill show it beside `host_stats`' own pmie-style rules. A pmproxy for another host (for example the Windows side of WSL mirrored networking) is reported as `foreign` and ignored. The bridge polls on its own thread and never delays sampling.
 
@@ -48,7 +48,9 @@ python3 -m host_stats.web_server --port 8765
 
 On Linux, PSI, load average, disk await/%util, per-socket RTT, send-queue and TCP retransmissions are
 read from the kernel rather than modelled. Each snapshot's `platform.provenance` states the fidelity of every
-signal.
+signal. SLI-A7 judges NIC state, TCP retransmissions (over up to the last 60 s, and only when the host sends
+more than 50 segments/s) and CLOSE-WAIT; per-socket RTT is shown but not judged, because its P99 is in
+practice the slowest connection, so it measures the distance to one peer rather than this host.
 
 For Grafana, `python grafana/generate_dashboard.py` also writes a Linux dashboard
 (`grafana/pcp_linux_host_and_socket_health_dashboard.json`) and Linux recording/alert rules
@@ -61,7 +63,7 @@ a live pmproxy. The PMDAs they need and the Prometheus scrape config are covered
 
 ## Quick Start — Two Companion Apps in One Repository
 
-`host_stats` provides **two complementary operational UIs** sharing a single unified Windows + PCP telemetry collector (`host_stats/collector.py`), canonical PCP metric catalog (`host_stats/pcp_catalog.py`), and Good-Minute SLI/SLO engine:
+`host_stats` provides **two complementary operational UIs** sharing a single telemetry engine (`host_stats/collector.py`, with Windows and Linux backends), canonical PCP metric catalog (`host_stats/pcp_catalog.py`), and Good-Minute SLI/SLO engine:
 
 | Companion App | Target Persona & Use Case | Web Route | Standalone CLI Launcher |
 | :--- | :--- | :--- | :--- |
@@ -76,6 +78,7 @@ python -m host_stats.web_server --port 8765
 ```
 - **App 1 (Menu-Bar Pill & Flyouts):** Open `http://127.0.0.1:8765/`
 - **App 2 (9-Band Good-Minute SLO & Impact Hierarchy):** Open `http://127.0.0.1:8765/slo`
+- The server answers only requests addressed to loopback (`127.0.0.1`, `localhost`, `[::1]`) or to its `--host`; it refuses any other `Host` header, which stops DNS-rebinding pages reading the API. With `--host 0.0.0.0`, name each LAN address or name it is reached by with `--allow-host` (repeatable).
 - **Direct App 2 Launcher (starts server if needed and opens `/slo` in browser):**
   ```powershell
   python -m host_stats.slo_app --port 8765
@@ -103,13 +106,13 @@ python -m host_stats.app
 
 ### Two-Lens Good-Minute SLO Model (`% of Minutes Where Expectations Were Met for the Entire Minute`)
 
-SLO compliance is measured over a rolling 28-day window (`40,320` minutes) as the percentage of judged minutes where **every sample in the 60-second minute** met user expectations:
+SLO compliance is the percentage of judged minutes in which **no judged sample** failed user expectations. The objectives are defined over a 28-day window (`40,320` minutes); `host_stats` itself holds the last 24 hours (`1,440` minutes) in memory, so both apps report compliance and error budget over that window (at `99.50%`, a `7.2`-minute budget). Each sample's verdict is good, bad, or *not judged* when an input it needs was not measured. A minute is bad if any judged sample in it was bad, good if at least one sample was judged and none was bad, and **unknown** if no sample in it could be judged (or there was no sample at all); unknown minutes are excluded from compliance and never counted good. The Unknown Share is a share of the whole 24-hour window, so minutes before the process started count as unknown and the share reads high for the first day. App 2's COVERAGE & FRESHNESS tile judges the unknown share of the minutes held instead, so a young window alone does not make it WATCH. A 28-day view needs archived history, which is planned as PCP-native work (see the register in [`docs/LINUX_PORT.md`](docs/LINUX_PORT.md)).
 
-1. **Lens A — Availability & Resilience Lens (`99.50%` Objective = `201` Bad Minutes / 28d):**
-   - **Telemetry Service Availability (`SLI-A1..A3`, `99.90%` / `40m`):** Pipeline liveness (`pmcd.agent.status == 0`), freshness (`age <= 30s`, preventing stale green tiles), and low overhead (`<2%` host CPU, `<256 MiB` RSS).
+1. **Lens A — Availability & Resilience Lens (`99.50%` Objective = `201` Bad Minutes / 28d; `7.2` / 24h in-process):**
+   - **Telemetry Service Availability (`SLI-A1..A3`, `99.90%` / `40m`):** In the apps these measure the `host_stats` collector itself: a sample was produced (A1), it was collected within `2 s` with all rules evaluated (A2), and the collector stays under `2%` host CPU (averaged over at least `10 s`) and `256 MiB` RSS (A3). The Grafana rules currently measure the PCP pipeline instead (`pmcd`, `pmie`, PCP daemon overhead); that second definition goes with the PCP-native rework.
    - **Windows Host & Socket Platform Availability (`SLI-A4..A7`, `99.50%` / `201m`):** Freedom from CPU/IRQ/DPC stalls (`PSI-01`, `PSI-04`), Memory Commit/PTE/Pool exhaustion (`MEM-02`, `PSI-02`), Storage I/O stalls & volume exhaustion (`PSI-03`, `DSK-01`), and TCP retransmission/RTT/backoff anomalies (`NET-03`, `SCK-01..04`).
 2. **Lens B — Functional / Intent / Value Lens (`99.50%` Composite / `99.90%` Coverage):**
-   - **Complete 6-Domain Coverage (`SLI-B1`):** All 6 telemetry domains (CPU/DPC/Freq/Timer, Memory/Commit/Page Lists, PSI, Disk/Volumes, Network/Per-Socket TCP, and Process/SCM/Handles) delivered every minute with zero blind spots.
+   - **Complete Coverage of Every Measured Domain (`SLI-B1`):** Every measured telemetry domain (6; 5 where PSI is synthesized, as on stock Windows) of the 6 (CPU/DPC/Freq/Timer, Memory/Commit/Page Lists, PSI, Disk/Volumes, Network/Per-Socket TCP, and Process/SCM/Handles) delivered every minute with zero blind spots.
    - **Same-Minute Culprit Attribution (`SLI-B2`):** Every resource stall or socket anomaly is attributed within the same minute to its owning `PID`, `process_name`, `cgroup`/service tag, and `windows.pmie` rule.
    - **Dual-Privilege & RFC 4898 ESTATS Contract (`SLI-B3`):** Zero-error unprivileged baseline in non-admin mode (`pmda.elevated == 0`) and $\ge 99\%$ RFC 4898 TCP ESTATS (`round_trip.rtt`, `cwnd`, `rto`) coverage on external `ESTAB` sockets when elevated (`pmda.elevated == 1`).
 
