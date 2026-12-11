@@ -339,7 +339,7 @@
 
         <details class="panel-card border rounded-lg px-3 py-1.5">
           <summary class="cursor-pointer list-none flex items-center justify-between text-[11px] font-mono">
-            <span class="font-bold text-slate-300">Inspect All <span data-rule-count>18</span> <code class="text-sky-400">host_stats</code> Rules &amp; Expressions (Including Gates 1–7)</span>
+            <span class="font-bold text-slate-300">Inspect All <span data-rule-count>12</span> <code class="text-sky-400">host_stats</code> Rules &amp; Expressions</span>
             <span class="text-sky-400">▼ Expand Catalog</span>
           </summary>
           <div id="pmie-rules-grid" class="pt-2 mt-1.5 border-t border-slate-800 grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-48 overflow-y-auto"></div>
@@ -376,7 +376,7 @@
           PCP -T INSPECTOR
         </span>
         <span id="insp-name" class="font-mono font-bold text-slate-100">kernel.all.pressure.io.some.avg</span>
-        <span id="insp-pmid" class="font-mono text-purple-300 bg-purple-500/15 border border-purple-500/30 px-1.5 py-0.5 rounded">79.4.5</span>
+        <span id="insp-pmid" class="font-mono text-purple-300 bg-purple-500/15 border border-purple-500/30 px-1.5 py-0.5 rounded">90.6.6</span>
         <span id="insp-meta" class="font-mono text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 px-1.5 py-0.5 rounded">FLOAT • PM_SEM_INSTANT • % stall</span>
       </div>
       <div id="insp-help" class="text-slate-300 truncate max-w-3xl">
@@ -1073,7 +1073,7 @@
         ),
         { title: "STORAGE I/O", rule: "PSI-03 / FS-01", v: getVerdict(ioLevel), sub: `R P99=${rP99}ms • W P99=${wP99}ms`, spark: d.disk.r_p99_history, col: "#38bdf8", band: "band-3" },
         { title: "NETWORK & SOCKETS", rule: "SCK-04 / NET-01", v: getVerdict(netLevel), sub: `RTT P50=${rttP50}ms P99=${rttP99}ms`, spark: d.network.rtt_p99_history, col: "#fb7185", band: "band-4" },
-        { title: "COVERAGE & FRESHNESS", rule: "SLI-A2 / SLI-B1", v: isStale ? getVerdict("UNKNOWN") : getVerdict("OK"), sub: isStale ? "Low Confidence (>5%)" : "8/8 Guards • Dom 79/87/154", spark: d.events_history, col: "#34d399", band: "band-0" }
+        { title: "COVERAGE & FRESHNESS", rule: "SLI-A2 / SLI-B1", v: isStale ? getVerdict("UNKNOWN") : getVerdict("OK"), sub: isStale ? "Low Confidence (>5%)" : "6/6 Domains • 0% Unk", spark: d.events_history, col: "#34d399", band: "band-0" }
       ];
       document.getElementById("verdict-tiles").innerHTML = tiles.map(t => `
         <div onclick="jumpToBand('${t.band}')" class="p-2.5 rounded-xl border ${t.v.cls} cursor-pointer transition hover:brightness-110 flex flex-col justify-between space-y-1">
@@ -1236,10 +1236,10 @@
       const subsystems = [
         {
           key: "memory",
-          title: osText("4.1 Memory & Enterprise Workloads — Commit %, Avail/Cache GiB, Kernel Pools & SQL PLE / IIS / AD", `4.1 Memory Subsystem Impact — ${memPressureName(d.memory)} %, Available/Cache GiB & Kernel Slab`),
+          title: osText("4.1 Memory Subsystem Impact — Commit Charge %, Available/Cache GiB & Kernel Pools", `4.1 Memory Subsystem Impact — ${memPressureName(d.memory)} %, Available/Cache GiB & Kernel Slab`),
           level: memLevel,
           metric: "mem.util.commit_pct",
-          summary: osText(`Commit: ${d.memory.commit_pct.toFixed(1)}% • Avail: ${d.memory.avail_gb} GB • SQL PLE: ${d.workloads ? d.workloads.sql_min_ple_s : 4820}s • IIS Q: ${d.workloads ? d.workloads.iis_max_queue : 0} • AD: ${d.workloads ? d.workloads.ad_ldap_bind_ms : 2}ms`, `${d.memory.overcommit_mode === 2 ? "Commit" : "Backing"}: ${d.memory.commit_pct.toFixed(1)}% • Avail: ${d.memory.avail_gb} GB • Slab unreclaimable: ${d.memory.nonpaged_mb} MB`),
+          summary: osText(`Commit: ${d.memory.commit_pct.toFixed(1)}% • Avail: ${d.memory.avail_gb} GB • Nonpaged: ${d.memory.nonpaged_mb} MB`, `${d.memory.overcommit_mode === 2 ? "Commit" : "Backing"}: ${d.memory.commit_pct.toFixed(1)}% • Avail: ${d.memory.avail_gb} GB • Slab unreclaimable: ${d.memory.nonpaged_mb} MB`),
           renderBody: () => `
             <div class="grid grid-cols-1 lg:grid-cols-3 gap-3 pt-2">
               <div class="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800/90 space-y-1">
@@ -1291,10 +1291,10 @@
         },
         {
           key: "cpu",
-          title: osText("4.2 CPU, Hardware Thermal/Power & Hyper-V — DPC/ISR P50+P99, Core Busy P50+P99, RAPL Watts & VP Wait", "4.2 CPU & Interrupt Impact — Per-Core softirq+hardirq P50+P99, Core Busy P50+P99 & Run-Queue Load"),
+          title: osText("4.2 CPU & Interrupt Impact — Per-Core DPC/ISR P50+P99, Core Busy P50+P99 & Run-Queue Load", "4.2 CPU & Interrupt Impact — Per-Core softirq+hardirq P50+P99, Core Busy P50+P99 & Run-Queue Load"),
           level: cpuLevel,
           metric: "kernel.all.cpu.dpc",
-          summary: osText(`DPC+ISR P50=${dpcP50}% / P99=${dpcP99}% • Pkg=${d.hardware ? d.hardware.pkg_temp_c : 54}°C (${d.hardware ? d.hardware.pkg_watts : 65}W) • GPU=${d.hardware ? d.hardware.gpu_util_pct : 22}% • Hyper-V Wait=${d.hyperv ? d.hyperv.vp_wait_pct : 0.35}%`, `IRQ P50=${dpcP50}% / P99=${dpcP99}% • Core Busy P50=${d.cpu.core_p50_pct}% / P99=${d.cpu.core_p99_pct}%`),
+          summary: `${osText("DPC+ISR", "IRQ")} P50=${dpcP50}% / P99=${dpcP99}% • Core Busy P50=${d.cpu.core_p50_pct}% / P99=${d.cpu.core_p99_pct}%`,
           renderBody: () => `
             <div class="grid grid-cols-1 lg:grid-cols-3 gap-3 pt-2">
               <div class="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800/90 space-y-1">
@@ -1348,10 +1348,10 @@
         },
         {
           key: "storage",
-          title: "4.3 Storage, FltMgr, NVMe SMART & ETW — Separate Read/Write Latency (P50+P99), Minifilter & NVMe Health",
+          title: "4.3 Storage Subsystem Impact — Separate Read Latency (P50+P99) & Write Latency (P50+P99) (O'Shea Mode Split)",
           level: ioLevel,
           metric: "disk.all.read_bytes",
-          summary: `Read P50=${rP50}ms P99=${rP99}ms • Write P50=${wP50}ms P99=${wP99}ms • FltMgr=${d.storage_ext ? d.storage_ext.max_fltmgr_latency_us : 42}us • ETW P99=${d.etw ? d.etw.disk_p99_us : 1180}us • NVMe=${d.storage_ext ? d.storage_ext.nvme_temp_c : 41}°C`,
+          summary: `Read P50=${rP50}ms P99=${rP99}ms (mean ${d.disk.read_await_ms}ms) • Write P50=${wP50}ms P99=${wP99}ms (mean ${d.disk.write_await_ms}ms)`,
           renderBody: () => `
             <div class="grid grid-cols-1 lg:grid-cols-3 gap-3 pt-2">
               <div class="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800/90 space-y-1">

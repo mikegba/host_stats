@@ -66,14 +66,12 @@ def _minimal_snapshot(platform_os: str | None) -> dict:
 class PlatformRulesTest(unittest.TestCase):
     def test_snapshot_without_platform_keeps_windows_rule_set(self) -> None:
         rules = evaluate_pmie_rules(_minimal_snapshot(None))
-        self.assertEqual(len(rules), 18)
-        self.assertIn("WIN-TIMER", [r["id"] for r in rules])
-        self.assertEqual(rules[-1]["id"], "WKL-01")
+        self.assertEqual(len(rules), 12)
+        self.assertEqual(rules[-1]["id"], "WIN-TIMER")
 
     def test_windows_platform_keeps_windows_rule_set(self) -> None:
         ids = [r["id"] for r in evaluate_pmie_rules(_minimal_snapshot("windows"))]
-        self.assertIn("WIN-TIMER", ids)
-        self.assertEqual(ids[-1], "WKL-01")
+        self.assertEqual(ids[-1], "WIN-TIMER")
         self.assertNotIn("CPU-STEAL", ids)
 
     def test_linux_replaces_timer_rule_and_keeps_rule_floor(self) -> None:

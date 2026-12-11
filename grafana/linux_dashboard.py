@@ -337,7 +337,6 @@ PANEL_OVERRIDES: Dict[int, Dict[str, Any]] = {
                 f"100 * quantile by(host) (0.01, hinv_cpu_clock{SEL}) / on(host) max by(host) (max_over_time(hinv_cpu_clock{SEL}[1d]))",
                 "P01 Slowest CPU Clock (% of 24h Peak MHz)",
             ),
-            "C": None,
         },
     },
     22: {
@@ -379,11 +378,7 @@ PANEL_OVERRIDES: Dict[int, Dict[str, Any]] = {
             "NVMe and RAID devices serve requests in parallel, so 100% there means busy, not necessarily saturated | Bad direction: higher (>80% Watch, >95% Critical sustained, Rule DSK-03).\n"
             "PCP Metrics: disk.dev.avactive (ms counter)"
         ),
-        "targets": {
-            "A": (f"rate(disk_dev_avactive{SEL}{RI}) / 10", "Disk {{instname}} Busy (%util)"),
-            "B": None,
-            "C": None,
-        },
+        "targets": {"A": (f"rate(disk_dev_avactive{SEL}{RI}) / 10", "Disk {{instname}} Busy (%util)")},
         "axis": ("percent", 100.0, 80.0, 95.0),
     },
     26: {
@@ -560,7 +555,6 @@ PANEL_OVERRIDES: Dict[int, Dict[str, Any]] = {
                 f"({_cpu_pct('kernel_all_cpu_sys')}) + ({_cpu_pct('kernel_all_cpu_intr')})",
                 "Kernel CPU % (sys + irq + softirq)",
             ),
-            "D": None,
         },
     },
     40: {
