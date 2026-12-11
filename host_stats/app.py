@@ -77,6 +77,18 @@ def sparkline_runs(
         run.append((px, py))
     return runs
 
+
+POPOVER_BADGE_FONT = ("Consolas", 7, "bold")
+
+
+def popover_badge_width(label: str) -> int:
+    """Width in pixels of a popover's PSI badge box: 104, or wider for a longer label.
+
+    It grows by 6 px a character plus 12 px of padding, so the longer labels used where PSI is
+    modelled ("MODEL PSI CONTENTION") fit; tests/test_r10_fixes.py measures them in the badge font.
+    """
+    return max(104, 6 * len(label) + 12)
+
 class HostStatsDesktopApp:
     """Frameless menu-bar micro-widget pill + PCP-aware popover flyouts."""
 
@@ -393,10 +405,9 @@ class HostStatsDesktopApp:
 
         # Top PSI-aware header strip
         c.create_rectangle(0, 0, self.POP_W, 38, fill=th["bg"], outline="")
-        # The box grows with the label ("MODEL PSI CONTENTION" where PSI is modelled).
-        badge_w = max(104, 6 * len(th["label"]) + 12)
+        badge_w = popover_badge_width(th["label"])
         c.create_rectangle(self.POP_W - 14 - badge_w, 9, self.POP_W - 14, 29, fill=BG_PANEL, outline=th["border"])
-        c.create_text(self.POP_W - 14 - badge_w // 2, 19, text=th["label"], fill=th["fg"], font=("Consolas", 7, "bold"))
+        c.create_text(self.POP_W - 14 - badge_w // 2, 19, text=th["label"], fill=th["fg"], font=POPOVER_BADGE_FONT)
 
         if mod == "cpu":
             cpu = d["cpu"]

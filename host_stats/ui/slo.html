@@ -990,6 +990,8 @@
       const rttP99 = d.network.rtt_p99_ms ?? null;
       const rttMs = v => v == null ? "n/a" : `${v}ms`;
       const rttHigh = limit => rttP99 != null && rttP99 >= limit;
+      // Null until the collector has an earlier /proc/net/snmp reading to rate against.
+      const retransPct = d.network.retrans_pct ?? null;
       const closeWait = d.network.state_counts["CLOSE-WAIT"] || 0;
 
       function getVerdict(level) {
@@ -1016,7 +1018,7 @@
         : (ioSome >= 15 || rP99 >= 15 || wP99 >= 15) ? "WARNING"
         : (ioSome >= 5) ? "WATCH" : "OK";
       const netLevel = (closeWait >= 50 || rttHigh(150)) ? "CRITICAL"
-        : (rttHigh(100) || d.network.retrans_pct >= 1.0) ? "WARNING"
+        : (rttHigh(100) || (retransPct != null && retransPct >= 1.0)) ? "WARNING"
         : rttHigh(50) ? "WATCH" : "OK";
 
       const severityOrder = { CRITICAL: 4, WARNING: 3, WATCH: 2, OK: 1, UNKNOWN: 5 };
@@ -1528,7 +1530,7 @@
           title: "4.4 Network & Per-Socket TCP Impact — RTT (P50+P95+P99), Send-Q (P50+P99 KB) & Retransmit Ratio (%)",
           level: netLevel,
           metric: "network.persocket.rtt",
-          summary: `RTT P50=${rttMs(rttP50)} P95=${rttMs(rttP95)} P99=${rttMs(rttP99)} • Send-Q P99=${d.network.sendq_p99_kb}KB • Retrans=${d.network.retrans_pct}%`,
+          summary: `RTT P50=${rttMs(rttP50)} P95=${rttMs(rttP95)} P99=${rttMs(rttP99)} • Send-Q P99=${d.network.sendq_p99_kb}KB • Retrans=${retransPct == null ? "n/a" : `${retransPct}%`}`,
           renderBody: () => `
             <div class="grid grid-cols-1 lg:grid-cols-3 gap-3 pt-2">
               <div class="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800/90 space-y-1">

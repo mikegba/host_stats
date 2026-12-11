@@ -1,6 +1,7 @@
 """R9: fixes for the GLM-5.4 whole-PR re-review after R8.
 
-SLI-A7 judges what its metric names, and an unread RTT is null rather than 0 ms (finding 3).
+SLI-A7 judges what its metric names, and an unread RTT is null rather than 0 ms (finding 3; R10 then
+took RTT out of the judgement, see test_r10_fixes.py).
 The coverage tile's share of held minutes (finding 2). Modelled PSI on the PSI themes (finding 1).
 Tests that pin behaviours a mutation could remove unseen (finding 4). Windows IPv6 sockets (finding 5).
 """
@@ -41,10 +42,20 @@ WINDOWS_PLACEHOLDERS = {
 }
 
 
-def _a7_snapshot(rtt_p99: float | None = 20.0, retrans_pct: float = 0.1, provenance: dict | None = None) -> dict:
-    """A Linux snapshot whose other SLI-A7 terms pass (one NIC up, no CLOSE-WAIT)."""
+def _a7_snapshot(
+    rtt_p99: float | None = 20.0,
+    retrans_pct: float | None = 0.1,
+    out_segs_per_s: float | None = 500.0,
+    provenance: dict | None = None,
+) -> dict:
+    """A Linux snapshot whose other SLI-A7 terms pass (one NIC up, no CLOSE-WAIT).
+
+    The default send rate is above the 50 segs/s floor, so the retransmission ratio is judged.
+    """
     snap = _minimal_snapshot("linux")
-    snap["network"].update({"interfaces": [{"up": True}], "rtt_p99_ms": rtt_p99, "retrans_pct": retrans_pct})
+    snap["network"].update(
+        {"interfaces": [{"up": True}], "rtt_p99_ms": rtt_p99, "retrans_pct": retrans_pct, "out_segs_per_s": out_segs_per_s}
+    )
     snap["platform"]["provenance"] = dict(provenance or {})
     return snap
 
@@ -54,39 +65,53 @@ def _sli(snap: dict, sid: str) -> dict:
 
 
 class SliA7TransportTest(unittest.TestCase):
-    def test_all_four_terms_within_limits_is_good(self) -> None:
-        a7 = _sli(_a7_snapshot(rtt_p99=250.0, retrans_pct=5.0), "SLI-A7")
+    """SLI-A7 judges NICs, retransmissions above the send-rate floor and CLOSE-WAIT; RTT is shown (R10)."""
+
+    def test_retransmissions_at_the_limit_are_good(self) -> None:
+        a7 = _sli(_a7_snapshot(retrans_pct=5.0), "SLI-A7")
         self.assertIs(a7["good"], True)
-        self.assertIn("RTT P99 250.0ms (<=250ms)", a7["detail"])
-        self.assertIn("retrans 5.00% (<=5%)", a7["detail"])
+        self.assertIn("retrans 5.00% at 500 segs/s (<=5%)", a7["detail"])
 
-    def test_slow_rtt_breaches_a7(self) -> None:
-        self.assertIs(_sli(_a7_snapshot(rtt_p99=250.1), "SLI-A7")["good"], False)
+    def test_high_retransmissions_above_the_floor_breach_a7(self) -> None:
+        self.assertIs(_sli(_a7_snapshot(retrans_pct=5.01, out_segs_per_s=50.1), "SLI-A7")["good"], False)
 
-    def test_high_retransmissions_breach_a7(self) -> None:
-        self.assertIs(_sli(_a7_snapshot(retrans_pct=5.01), "SLI-A7")["good"], False)
+    def test_high_retransmissions_at_or_below_the_floor_are_good(self) -> None:
+        a7 = _sli(_a7_snapshot(retrans_pct=40.0, out_segs_per_s=50.0), "SLI-A7")
+        self.assertIs(a7["good"], True, "the design judges the ratio only above 50 segs/s")
+        self.assertIn("judged above 50 segs/s", a7["detail"])
 
-    def test_rtt_the_socket_source_could_not_read_is_not_judged(self) -> None:
-        a7 = _sli(_a7_snapshot(rtt_p99=None, provenance={"network.rtt": SOCK_FAILED}), "SLI-A7")
-        self.assertIsNone(a7["good"])
-        self.assertIn("RTT not measured", a7["detail"])
+    def test_retransmissions_not_measured_leave_a7_unjudged(self) -> None:
+        for pct, rate in ((None, 500.0), (0.1, None)):
+            with self.subTest(retrans_pct=pct, out_segs_per_s=rate):
+                a7 = _sli(_a7_snapshot(retrans_pct=pct, out_segs_per_s=rate), "SLI-A7")
+                self.assertIsNone(a7["good"])
+                self.assertIn("retrans not measured", a7["detail"])
 
-    def test_unread_rtt_does_not_hide_a_measured_breach(self) -> None:
-        snap = _a7_snapshot(rtt_p99=None, provenance={"network.rtt": SOCK_FAILED})
+    def test_unmeasured_retransmissions_do_not_hide_a_measured_breach(self) -> None:
+        snap = _a7_snapshot(retrans_pct=None)
         snap["network"]["state_counts"]["CLOSE-WAIT"] = 51
         self.assertIs(_sli(snap, "SLI-A7")["good"], False)
 
-    def test_no_established_socket_with_a_working_source_is_good(self) -> None:
-        a7 = _sli(_a7_snapshot(rtt_p99=None), "SLI-A7")
-        self.assertIs(a7["good"], True)
-        self.assertIn("no established socket", a7["detail"])
+    def test_a_slow_connection_is_shown_and_not_judged(self) -> None:
+        a7 = _sli(_a7_snapshot(rtt_p99=999.0), "SLI-A7")
+        self.assertIs(a7["good"], True, "RTT P99 is the slowest peer's distance, not this host's health")
+        self.assertIn("RTT P99 999.0ms (shown, not judged)", a7["detail"])
+        self.assertNotIn("rtt", a7["metric"])
 
-    def test_modelled_rtt_and_retrans_are_skipped_like_modelled_psi(self) -> None:
-        snap = _a7_snapshot(rtt_p99=999.0, retrans_pct=50.0, provenance=WINDOWS_PLACEHOLDERS)
+    def test_rtt_the_socket_source_could_not_read_says_so(self) -> None:
+        a7 = _sli(_a7_snapshot(rtt_p99=None, provenance={"network.rtt": SOCK_FAILED}), "SLI-A7")
+        self.assertIs(a7["good"], True)
+        self.assertIn("RTT not measured (socket source failed)", a7["detail"])
+
+    def test_no_established_socket_says_so(self) -> None:
+        self.assertIn("RTT none (no established socket)", _sli(_a7_snapshot(rtt_p99=None), "SLI-A7")["detail"])
+
+    def test_modelled_retrans_is_skipped_like_modelled_psi(self) -> None:
+        snap = _a7_snapshot(rtt_p99=999.0, retrans_pct=50.0, out_segs_per_s=None, provenance=WINDOWS_PLACEHOLDERS)
         snap["platform"]["os"] = "windows"
         a7 = _sli(snap, "SLI-A7")
         self.assertIs(a7["good"], True, "modelled values neither pass nor fail A7; NIC and CLOSE-WAIT decide")
-        self.assertIn("RTT modelled, not judged", a7["detail"])
+        self.assertIn("RTT modelled", a7["detail"])
         self.assertIn("retrans modelled, not judged", a7["detail"])
 
     def test_modelled_terms_do_not_hide_a_down_nic(self) -> None:

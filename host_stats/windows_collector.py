@@ -25,6 +25,7 @@ SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION_CLASS = 8
 PROCESSOR_POWER_INFORMATION_LEVEL = 11
 AF_INET = 2
 AF_INET6 = 23  # the Windows value (Linux uses 10)
+ERROR_INSUFFICIENT_BUFFER = 122
 TCP_TABLE_OWNER_PID_ALL = 5
 
 
@@ -203,6 +204,8 @@ class WindowsHostTelemetryCollector(HostTelemetryCollector):
         self.kernel32 = ctypes.WinDLL("kernel32")
         self.psapi = ctypes.WinDLL("psapi")
         self.iphlpapi = ctypes.WinDLL("iphlpapi")
+        # TCP tables the last sample could not read ("IPv6: GetExtendedTcpTable returned 87").
+        self._tcp_table_errors: List[str] = []
         try:
             self.powrprof = ctypes.WinDLL("powrprof")
         except OSError:
@@ -255,6 +258,11 @@ class WindowsHostTelemetryCollector(HostTelemetryCollector):
                 "network.rtt": "synthesized: placeholder derived from PID/port (ESTATS not queried)",
                 "network.sendq": "synthesized: placeholder derived from PID/port",
                 "network.retrans_pct": "synthesized: placeholder",
+                "network.sockets": (
+                    f"unavailable: {'; '.join(self._tcp_table_errors)} (those sockets are missing)"
+                    if self._tcp_table_errors
+                    else "measured: GetExtendedTcpTable, IPv4 and IPv6, with owning PID"
+                ),
             },
         }
 
@@ -564,19 +572,24 @@ class WindowsHostTelemetryCollector(HostTelemetryCollector):
         """Every TCP socket of one address family: (state, local, remote, owning PID).
 
         ``family`` is :data:`AF_INET` or :data:`AF_INET6`. Endpoints are ``addr:port``, and
-        ``[addr]:port`` for IPv6, as the Linux backend writes them. An empty list when
-        GetExtendedTcpTable cannot fill the table (contained: the sample still completes, and
-        SLI-B2 then judges the sockets that were read).
+        ``[addr]:port`` for IPv6, as the Linux backend writes them. An empty list means the table
+        was read and holds no socket.
+
+        Raises OSError when GetExtendedTcpTable cannot fill the table (the caller records it in
+        ``platform.provenance["network.sockets"]``, which fails SLI-B3).
         """
         row_cls = MIB_TCPROW_OWNER_PID if family == AF_INET else MIB_TCP6ROW_OWNER_PID
         size = wintypes.DWORD(0)
-        self.iphlpapi.GetExtendedTcpTable(None, ctypes.byref(size), False, family, TCP_TABLE_OWNER_PID_ALL, 0)
+        ret = self.iphlpapi.GetExtendedTcpTable(None, ctypes.byref(size), False, family, TCP_TABLE_OWNER_PID_ALL, 0)
+        if ret not in (0, ERROR_INSUFFICIENT_BUFFER):
+            raise OSError(ret, f"GetExtendedTcpTable returned {ret} sizing the table")
         if size.value == 0:
             return []
         size.value += 8192
         buf = ctypes.create_string_buffer(size.value)
-        if self.iphlpapi.GetExtendedTcpTable(buf, ctypes.byref(size), False, family, TCP_TABLE_OWNER_PID_ALL, 0) != 0:
-            return []
+        ret = self.iphlpapi.GetExtendedTcpTable(buf, ctypes.byref(size), False, family, TCP_TABLE_OWNER_PID_ALL, 0)
+        if ret != 0:
+            raise OSError(ret, f"GetExtendedTcpTable returned {ret}")
         count = struct.unpack_from("<I", buf.raw, 0)[0]
         rsize = ctypes.sizeof(row_cls)
         rows: List[Tuple[str, str, str, int]] = []
@@ -639,7 +652,16 @@ class WindowsHostTelemetryCollector(HostTelemetryCollector):
         # Per-socket TCP tables with owning PID, IPv4 and IPv6: SLI-B2 judges every live socket.
         sockets_list = []
         state_counts: Dict[str, int] = {"ESTAB": 0, "LISTEN": 0, "TIME-WAIT": 0, "CLOSE-WAIT": 0}
-        for st, local, remote, pid in self._tcp_table(AF_INET) + self._tcp_table(AF_INET6):
+        rows: List[Tuple[str, str, str, int]] = []
+        self._tcp_table_errors = []
+        for family, family_name in ((AF_INET, "IPv4"), (AF_INET6, "IPv6")):
+            try:
+                rows.extend(self._tcp_table(family))
+            except OSError as exc:
+                # Contained and observable: the sample completes with the other table, and the
+                # failure is in provenance, so SLI-B3 is bad and its detail names the table.
+                self._tcp_table_errors.append(f"{family_name}: {exc.strerror}")
+        for st, local, remote, pid in rows:
             if st in state_counts:
                 state_counts[st] += 1
             if st in ("ESTAB", "CLOSE-WAIT"):
@@ -684,6 +706,8 @@ class WindowsHostTelemetryCollector(HostTelemetryCollector):
             "sendq_max_kb": sendq_max_kb,
             "retrans_delta": retrans_delta,
             "retrans_pct": retrans_pct,
+            # Not measured: the placeholder ratio has no send rate behind it (SLI-A7 skips it).
+            "out_segs_per_s": None,
             "interfaces": interfaces[:4],
             "state_counts": state_counts,
             # SLI-B2 judges every live socket; the display shows the first 8.

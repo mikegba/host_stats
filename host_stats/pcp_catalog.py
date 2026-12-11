@@ -799,36 +799,49 @@ def _psi_term(snapshot: Dict, key: str, ok: bool) -> Verdict:
     return _modelled_term(snapshot, key, ok)
 
 
-def _transport_terms(snapshot: Dict, socket_source_failed: bool) -> Tuple[Verdict, Verdict, str]:
-    """SLI-A7's retransmission and RTT terms, and their detail text.
+RETRANS_LIMIT_PCT = 5.0
+RETRANS_FLOOR_SEGS_PER_S = 50.0
 
-    Retransmissions must be <= 5% of segments sent and the socket RTT P99 <= 250 ms. A modelled input
-    (the Windows placeholders) is skipped, as modelled PSI is. An RTT the socket source could not read
-    (Linux ``/proc/net/tcp`` fallback) is unmeasured, so its term is None, as is an absent
-    ``retrans_pct``. A ``rtt_p99_ms`` of None from a working socket source means no established
-    socket reported an RTT, so none is slow.
+
+def _transport_terms(snapshot: Dict, socket_source_failed: bool) -> Tuple[Verdict, str]:
+    """SLI-A7's retransmission term, and the detail text for retransmissions and RTT.
+
+    Retransmissions must be <= 5% of segments sent over the collector's window, judged only when the
+    host sends more than 50 segments/s (the design's floor: below it a few retransmits are not a
+    resilience signal, so the term is good). A modelled input (the Windows placeholder) is skipped,
+    as modelled PSI is; an absent ratio or send rate is unmeasured (None).
+
+    RTT is shown and never judged (owner decision, R10): its P99 is in practice the slowest
+    connection, so it measures the distance to one peer rather than this host's health. The text
+    says why an RTT is absent: modelled, the socket source failed, or no established socket.
     """
     net = snapshot["network"]
     retrans_pct = net.get("retrans_pct")
+    out_rate = net.get("out_segs_per_s")
     rtt_p99 = net.get("rtt_p99_ms")
-    retrans_ok = _modelled_term(snapshot, "network.retrans_pct", None if retrans_pct is None else retrans_pct <= 5.0)
-    rtt_measured: Verdict = None if socket_source_failed else (rtt_p99 is None or rtt_p99 <= 250.0)
-    rtt_ok = _modelled_term(snapshot, "network.rtt", rtt_measured)
+    retrans_measured: Verdict
+    if retrans_pct is None or out_rate is None:
+        retrans_measured = None
+    else:
+        retrans_measured = out_rate <= RETRANS_FLOOR_SEGS_PER_S or retrans_pct <= RETRANS_LIMIT_PCT
+    retrans_ok = _modelled_term(snapshot, "network.retrans_pct", retrans_measured)
     if is_modelled(snapshot, "network.retrans_pct"):
         retrans_text = "retrans modelled, not judged"
-    elif retrans_pct is None:
+    elif retrans_pct is None or out_rate is None:
         retrans_text = "retrans not measured"
+    elif out_rate <= RETRANS_FLOOR_SEGS_PER_S:
+        retrans_text = f"retrans {retrans_pct:.2f}% at {out_rate:.0f} segs/s (judged above 50 segs/s)"
     else:
-        retrans_text = f"retrans {retrans_pct:.2f}% (<=5%)"
+        retrans_text = f"retrans {retrans_pct:.2f}% at {out_rate:.0f} segs/s (<=5%)"
     if is_modelled(snapshot, "network.rtt"):
-        rtt_text = "RTT modelled, not judged"
+        rtt_text = "RTT modelled"
     elif socket_source_failed:
         rtt_text = "RTT not measured (socket source failed)"
     elif rtt_p99 is None:
         rtt_text = "RTT none (no established socket)"
     else:
-        rtt_text = f"RTT P99 {rtt_p99:.1f}ms (<=250ms)"
-    return retrans_ok, rtt_ok, f"{retrans_text}, {rtt_text}"
+        rtt_text = f"RTT P99 {rtt_p99:.1f}ms (shown, not judged)"
+    return retrans_ok, f"{retrans_text}, {rtt_text}"
 
 
 def _psi_text(snapshot: Dict, key: str, label: str, value: float, limit: str) -> str:
@@ -872,9 +885,13 @@ def evaluate_sli_sample(snapshot: Dict) -> List[Dict]:
     dom_psi_ok = all(k in psi and len(psi[k]) == 3 for k in ("cpu.some", "memory.some", "memory.full", "io.some", "io.full", "irq.full"))
     dom_disk_ok = len(disk.get("volumes", [])) > 0
     dom_net_ok = "state_counts" in net and "sockets" in net
-    rtt_src = str(snapshot.get("platform", {}).get("provenance", {}).get("network.rtt", ""))
+    provenance = snapshot.get("platform", {}).get("provenance", {})
+    rtt_src = str(provenance.get("network.rtt", ""))
     socket_source_failed = rtt_src.startswith("unavailable")
-    retrans_ok, rtt_ok, transport_text = _transport_terms(snapshot, socket_source_failed)
+    # Windows: a TCP table (IPv4 or IPv6) that GetExtendedTcpTable could not read.
+    socket_table_src = str(provenance.get("network.sockets", ""))
+    socket_table_failed = socket_table_src.startswith("unavailable")
+    retrans_ok, transport_text = _transport_terms(snapshot, socket_source_failed)
     dom_proc_ok = len(procs.get("top_cpu", [])) > 0 and mem.get("handles", 0) > 0
     measured_domains = [dom_cpu_ok, dom_mem_ok, dom_disk_ok, dom_net_ok, dom_proc_ok] + ([dom_psi_ok] if psi_measured else [])
     domains_active = sum(measured_domains)
@@ -1021,8 +1038,8 @@ def evaluate_sli_sample(snapshot: Dict) -> List[Dict]:
             "name": "Network & Per-Socket Transport Resilience",
             "lens": "Availability",
             "objective_pct": 99.5,
-            "metric": "nic.up == 1 && retrans <= 5% && rtt_p99 <= 250ms && close_wait <= 50",
-            "good": verdict(nics_up, retrans_ok, rtt_ok, close_wait <= 50),
+            "metric": "nic.up == 1 && (retrans <= 5% || out_segs <= 50/s) && close_wait <= 50",
+            "good": verdict(nics_up, retrans_ok, close_wait <= 50),
             "detail": (
                 f"NICs {'up' if nics_up else ('not measured' if nics_up is None else 'DOWN')}, "
                 f"{transport_text}, "
@@ -1065,10 +1082,11 @@ def evaluate_sli_sample(snapshot: Dict) -> List[Dict]:
             "objective_pct": 99.5,
             "metric": "pmda.privilege_mode valid && zero fallback errors",
             # A failed socket source (Linux: sock_diag refused, /proc/net/tcp fallback without
-            # tcp_info) is a fallback error, so the contract is not met.
-            "good": dom_net_ok and dom_cpu_ok and not socket_source_failed,
+            # tcp_info; Windows: a TCP table not read) is a fallback error: the contract is not met.
+            "good": dom_net_ok and dom_cpu_ok and not socket_source_failed and not socket_table_failed,
             "detail": (
                 f"Socket source fell back: {rtt_src}" if socket_source_failed
+                else f"Socket table not read: {socket_table_src}" if socket_table_failed
                 else "Dual-privilege Win32/NT + IP Helper contract satisfied"
             ),
         },

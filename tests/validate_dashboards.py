@@ -111,6 +111,8 @@ def _hostile_data_check(browser, base_url: str) -> None:
     )
     for path, buttons in views:
         page = browser.new_page(viewport={"width": 2880, "height": 1620})
+        errors: list = []
+        _watch_errors(page, path, errors)
         page.route("**/api/stats*", lambda route: route.fulfill(status=200, content_type="application/json", body=body))
         page.goto(f"{base_url}{path}", wait_until="networkidle")
         page.wait_for_timeout(800)
@@ -142,7 +144,23 @@ def _hostile_data_check(browser, base_url: str) -> None:
         page.close()
         assert ran is None and injected == 0, f"{path}: API strings were interpreted as HTML (ran={ran}, injected <img>={injected})"
         assert shown > 0, f"{path}: the hostile strings never reached the page as text, so the check examined nothing"
+        assert not errors, f"{path}: errors while rendering hostile data: {errors}"
         print(f"[hostile data {path}] payload rendered as text {shown} times across {len(rendered)} views; never executed")
+
+
+def _watch_errors(page, label: str, errors: list) -> None:
+    """Send ``page``'s uncaught errors and console errors to ``errors``.
+
+    Both apps catch a failed render and log it with console.error, so a page error alone would
+    miss a page that throws while rendering and stops part-way (R10, review finding 3).
+    """
+    page.on("pageerror", lambda exc: errors.append(f"{label} PAGEERROR: {exc}"))
+    page.on(
+        "console",
+        lambda msg: errors.append(f"{label} CONSOLE.{msg.type}: {msg.text}")
+        if msg.type == "error" and "favicon.ico" not in msg.text
+        else None,
+    )
 
 
 def _serve(body: str):
@@ -159,6 +177,7 @@ def _modelled_psi_check(browser, base_url: str) -> None:
     with urllib.request.urlopen(f"{base_url}/api/stats?window=60", timeout=30) as resp:
         live = json.loads(resp.read())
     counts = {}
+    errors: list = []
     for source in ("synthesized: test model", "measured: test kernel PSI"):
         snap = json.loads(json.dumps(live))
         snap["platform"]["provenance"]["psi"] = source
@@ -167,6 +186,7 @@ def _modelled_psi_check(browser, base_url: str) -> None:
         body = json.dumps(snap)
         for path in ("/", "/slo"):
             page = browser.new_page(viewport={"width": 2880, "height": 1620})
+            _watch_errors(page, f"{path} ({source})", errors)
             page.route("**/api/stats*", _serve(body))
             page.goto(f"{base_url}{path}", wait_until="networkidle")
             page.wait_for_timeout(800)
@@ -190,6 +210,7 @@ def _modelled_psi_check(browser, base_url: str) -> None:
             chips = page.locator(f'span[title="{source}"]').count()
             counts[(source.split(":")[0], path)] = (chips, "PSI (MODEL)" in pill, labelled)
             page.close()
+    assert not errors, f"modelled PSI views: {errors}"
     for path in ("/", "/slo"):
         modelled, measured = counts[("synthesized", path)], counts[("measured", path)]
         assert modelled[0] > 0, f"{path}: no MODELLED chip shown for synthesized PSI"
@@ -206,9 +227,9 @@ def _modelled_psi_check(browser, base_url: str) -> None:
 
 
 def _open(browser, base_url: str, path: str, snap: dict, errors: list):
-    """Open ``path`` with every /api/stats request answered by ``snap``; page errors go to ``errors``."""
+    """Open ``path`` with every /api/stats request answered by ``snap``; page and console errors go to ``errors``."""
     page = browser.new_page(viewport={"width": 2880, "height": 1620})
-    page.on("pageerror", lambda exc: errors.append(f"{path}: {exc}"))
+    _watch_errors(page, path, errors)
     page.route("**/api/stats*", _serve(json.dumps(snap)))
     page.goto(f"{base_url}{path}", wait_until="networkidle")
     page.wait_for_timeout(800)
@@ -226,7 +247,8 @@ def _slo_values_check(browser, base_url: str) -> None:
 
     Each case serves a crafted snapshot and reads what the page shows: the Tier 1 page badge's
     14.4x rule, the Unknown Share badge, the coverage tile's held-minutes rule, the SLI table
-    under stale telemetry, App 1's lens-card "met" rule, and a null RTT rendered as n/a.
+    under stale telemetry, App 1's lens-card "met" rule, and a null RTT or retransmission ratio
+    rendered as n/a. Console errors fail it too: both pages log a render that throws (R10).
     """
     with urllib.request.urlopen(f"{base_url}/api/stats?window=60", timeout=30) as resp:
         live = json.loads(resp.read())
@@ -312,8 +334,17 @@ def _slo_values_check(browser, base_url: str) -> None:
     assert "RTT n/a" in body and "nullms" not in body, "App 1 socket row does not show RTT n/a"
     checked += 2
 
-    assert not errors, f"page errors: {errors}"
-    print(f"[SLO values] {checked} rendered-value cases checked on / and /slo; 0 page errors")
+    # A retransmission ratio not yet measured (no earlier /proc/net/snmp reading) reads n/a (R10).
+    snap = fresh()
+    snap["network"].update({"retrans_pct": None, "out_segs_per_s": None})
+    page = _open(browser, base_url, "/slo", snap, errors)
+    text = page.text_content("body") or ""  # the Band summary is in a collapsed band
+    page.close()
+    assert "Retrans=n/a" in text and "null%" not in text, "a null retransmission ratio reached /slo as text"
+    checked += 1
+
+    assert not errors, f"page or console errors: {errors}"
+    print(f"[SLO values] {checked} rendered-value cases checked on / and /slo; 0 page or console errors")
 
 
 def main() -> None:
@@ -352,13 +383,7 @@ def main() -> None:
             # =================================================================
             page1 = browser.new_page(viewport={"width": 2880, "height": 1620})
             errors1: list[str] = []
-            page1.on("pageerror", lambda exc: errors1.append(f"PAGEERROR: {exc}"))
-            page1.on(
-                "console",
-                lambda msg: errors1.append(f"CONSOLE.{msg.type}: {msg.text}")
-                if msg.type == "error" and "favicon.ico" not in msg.text
-                else None,
-            )
+            _watch_errors(page1, "App 1", errors1)
 
             page1.goto(f"{base_url}/", wait_until="networkidle")
             page1.wait_for_timeout(800)
@@ -406,13 +431,7 @@ def main() -> None:
             # =================================================================
             page2 = browser.new_page(viewport={"width": 2880, "height": 1620})
             errors2: list[str] = []
-            page2.on("pageerror", lambda exc: errors2.append(f"PAGEERROR: {exc}"))
-            page2.on(
-                "console",
-                lambda msg: errors2.append(f"CONSOLE.{msg.type}: {msg.text}")
-                if msg.type == "error" and "favicon.ico" not in msg.text
-                else None,
-            )
+            _watch_errors(page2, "App 2", errors2)
 
             page2.goto(f"{base_url}/slo", wait_until="networkidle")
             page2.wait_for_timeout(800)

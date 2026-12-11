@@ -43,7 +43,8 @@ WINDOWS_SCHEMA = {
     "disk": {"read_mb_s", "write_mb_s", "read_await_ms", "read_p50_ms", "read_p99_ms", "write_await_ms",
              "write_p50_ms", "write_p99_ms", "active_pct", "volumes"},
     "network": {"rx_kb_s", "tx_kb_s", "rtt_p50_ms", "rtt_p95_ms", "rtt_p99_ms", "sendq_p50_kb", "sendq_p99_kb",
-                "sendq_max_kb", "retrans_delta", "retrans_pct", "interfaces", "state_counts", "sockets"},
+                "sendq_max_kb", "retrans_delta", "retrans_pct", "out_segs_per_s", "interfaces", "state_counts",
+                "sockets"},
 }
 
 

@@ -1199,7 +1199,10 @@
           liveData = escapeApiStrings(await res.json());
           renderDashboard(getEffectiveData());
         }
-      } catch (e) {}
+      } catch (err) {
+        // Logged, not swallowed: a render that throws must be visible (tests/validate_dashboards.py).
+        console.error("Failed to fetch or render /api/stats:", err);
+      }
     }
 
     updateWindowBadge();

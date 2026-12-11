@@ -310,6 +310,48 @@ def process_display_name(cmdline: bytes, comm: str) -> str:
     return base[:_NAME_MAX]
 
 
+RETRANS_WINDOW_S = 60.0
+
+
+@dataclass(frozen=True)
+class RetransRate:
+    """System-wide TCP retransmissions: the count since the previous sample, and the window's ratio.
+
+    ``pct`` is retransmitted segments as % of segments sent, and ``out_segs_per_s`` the send rate,
+    both over up to the last :data:`RETRANS_WINDOW_S` seconds; each is None when no earlier
+    sample falls in the window (the first sample, or the first after a gap of more than 60 s).
+    """
+
+    delta: int
+    pct: Optional[float]
+    out_segs_per_s: Optional[float]
+
+
+def windowed_retrans(window: deque[Tuple[float, int, int]], now: float, retrans: int, out: int) -> RetransRate:
+    """Add one ``/proc/net/snmp`` reading to ``window`` and rate it against the window's oldest one.
+
+    ``window`` holds (monotonic seconds, RetransSegs, OutSegs) readings, oldest first; readings older
+    than :data:`RETRANS_WINDOW_S` before ``now`` are dropped. A counter that went backwards (a
+    reset) counts as zero. With no segment sent in the window the ratio is 0.0 when none was
+    retransmitted and 100.0 when some were (every segment that left was a retransmission).
+    """
+    previous = window[-1] if window else None
+    while window and now - window[0][0] > RETRANS_WINDOW_S:
+        window.popleft()
+    base = window[0] if window else None
+    window.append((now, retrans, out))
+    delta = max(0, retrans - previous[1]) if previous is not None else 0
+    if base is None or now <= base[0]:
+        return RetransRate(delta, None, None)
+    d_retrans = max(0, retrans - base[1])
+    d_out = max(0, out - base[2])
+    if d_out:
+        pct = round(d_retrans * 100.0 / d_out, 2)
+    else:
+        pct = 100.0 if d_retrans else 0.0
+    return RetransRate(delta, pct, round(d_out / (now - base[0]), 1))
+
+
 def optional_percentile(values: Sequence[float], pct: float) -> Optional[float]:
     """Nearest-rank percentile of ``values`` rounded to 0.1, or None when there are none."""
     return round(nearest_rank_percentile(values, pct), 1) if values else None
@@ -530,7 +572,7 @@ class LinuxHostTelemetryCollector(HostTelemetryCollector):
         self._prev_cpu_times: Optional[List[CpuTimes]] = None
         self._prev_disk: Optional[Tuple[float, Dict[str, DiskCounters]]] = None
         self._prev_psi_totals: Optional[Tuple[float, Dict[str, int]]] = None
-        self._prev_tcp_snmp: Optional[Dict[str, int]] = None
+        self._tcp_snmp_window: deque[Tuple[float, int, int]] = deque()
         self._r_await_window: deque[float] = deque(maxlen=self._AWAIT_WINDOW)
         self._w_await_window: deque[float] = deque(maxlen=self._AWAIT_WINDOW)
         self._physical_disks = self._discover_physical_disks()
@@ -612,7 +654,7 @@ class LinuxHostTelemetryCollector(HostTelemetryCollector):
                     if self._sock_diag_error is None
                     else "measured: /proc/net/tcp tx_queue (sock_diag failed)"
                 ),
-                "network.retrans_pct": "measured: delta RetransSegs / delta OutSegs (/proc/net/snmp)",
+                "network.retrans_pct": f"measured: RetransSegs / OutSegs over up to the last {RETRANS_WINDOW_S:g} s (/proc/net/snmp)",
                 "network.sockets.pid": (
                     "measured: /proc/<pid>/fd (all processes)"
                     if os.geteuid() == 0
@@ -999,7 +1041,10 @@ class LinuxHostTelemetryCollector(HostTelemetryCollector):
 
         # Owners that started after the process scan get their names now (else "pid:N").
         names = resolve_late_names(sockets_list, pid_map, read_process_names)
-        retrans_delta, retrans_pct = self._tcp_retrans_rate()
+        snmp = parse_snmp_tcp(_read("/proc/net/snmp"))
+        retrans = windowed_retrans(
+            self._tcp_snmp_window, time.monotonic(), snmp.get("RetransSegs", 0), snmp.get("OutSegs", 0)
+        )
         sendq_p99 = round(nearest_rank_percentile(sendqs, 99), 1)
         return {
             # None, not 0.0, when no RTT was read: the /proc/net/tcp fallback has no RTT, and with
@@ -1010,23 +1055,14 @@ class LinuxHostTelemetryCollector(HostTelemetryCollector):
             "sendq_p50_kb": round(nearest_rank_percentile(sendqs, 50), 1),
             "sendq_p99_kb": sendq_p99,
             "sendq_max_kb": round(max(sendqs, default=0.0), 1),
-            "retrans_delta": retrans_delta,
-            "retrans_pct": retrans_pct,
+            "retrans_delta": retrans.delta,
+            # SLI-A7 judges the ratio over the window, and only above a send-rate floor.
+            "retrans_pct": retrans.pct,
+            "out_segs_per_s": retrans.out_segs_per_s,
             "state_counts": state_counts,
             "attribution": socket_attribution(sockets_list, set(names)),
             "sockets": sockets_list[:8],
         }
-
-    def _tcp_retrans_rate(self) -> Tuple[int, float]:
-        """System-wide TCP retransmitted segments since the last sample, and as % of sent."""
-        cur = parse_snmp_tcp(_read("/proc/net/snmp"))
-        prev = self._prev_tcp_snmp
-        self._prev_tcp_snmp = cur
-        if prev is None:
-            return 0, 0.0
-        d_retrans = max(0, cur.get("RetransSegs", 0) - prev.get("RetransSegs", 0))
-        d_out = max(0, cur.get("OutSegs", 0) - prev.get("OutSegs", 0))
-        return d_retrans, round(d_retrans * 100.0 / d_out, 2) if d_out else 0.0
 
     # -- PSI & load --------------------------------------------------------
 
