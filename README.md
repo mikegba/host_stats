@@ -48,7 +48,9 @@ python3 -m host_stats.web_server --port 8765
 
 On Linux, PSI, load average, disk await/%util, per-socket RTT, send-queue and TCP retransmissions are
 read from the kernel rather than modelled. Each snapshot's `platform.provenance` states the fidelity of every
-signal.
+signal. SLI-A7 judges NIC state, TCP retransmissions (over up to the last 60 s, and only when the host sends
+more than 50 segments/s) and CLOSE-WAIT; per-socket RTT is shown but not judged, because its P99 is in
+practice the slowest connection, so it measures the distance to one peer rather than this host.
 
 For Grafana, `python grafana/generate_dashboard.py` also writes a Linux dashboard
 (`grafana/pcp_linux_host_and_socket_health_dashboard.json`) and Linux recording/alert rules
