@@ -1,0 +1,32 @@
+# host_stats web server as a systemd --user service: App 1 (the pill and flyouts, /) and
+# App 2 (the SLO dashboard, /slo) on http://127.0.0.1:8765, started when the user's
+# systemd instance starts. Installing it is described in deploy/linux/README.md.
+#
+# The service runs the checkout at ~/.local/share/host-stats/app (%h is the home
+# directory), not a development tree, so a branch switch or an unfinished edit never
+# reaches the running dashboards. Python's -m puts the working directory on sys.path,
+# which is how the package is found; host_stats needs nothing outside the standard
+# library.
+#
+# History is in memory only: a restart starts the 24-hour SLO window empty, and the
+# Unknown Share reads high until the window fills.
+[Unit]
+Description=host_stats host health and SLO dashboards (127.0.0.1:8765)
+Documentation=https://github.com/mikegba/host_stats/blob/main/deploy/linux/README.md
+# A server that cannot start (the port is taken, the checkout is missing) stops after
+# 5 tries in 5 minutes instead of restarting for ever; `systemctl --user status`
+# and the journal then say why.
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.local/share/host-stats/app
+ExecStart=/usr/bin/python3 -m host_stats.web_server --host 127.0.0.1 --port 8765
+# Log lines reach the journal as they are written.
+Environment=PYTHONUNBUFFERED=1
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
