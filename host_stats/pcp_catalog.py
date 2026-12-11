@@ -692,89 +692,187 @@ def evaluate_pmie_rules(snapshot: Dict) -> List[Dict]:
             "fired": False,
             "message": "Network interface packet discard rate nominal",
         },
+    ]
+    rules.extend(_platform_rules(snapshot))
+    if _is_linux(snapshot):
+        _apply_linux_rule_wording(rules, snapshot)
+    return rules
+
+
+def _is_linux(snapshot: Dict) -> bool:
+    """True when the snapshot came from the Linux backend (no platform block means Windows)."""
+    return snapshot.get("platform", {}).get("os") == "linux"
+
+
+def _apply_linux_rule_wording(rules: List[Dict], snapshot: Dict) -> None:
+    """Replace Windows vocabulary in shared rules with the Linux equivalents, in place.
+
+    Rule ids, thresholds and fired logic are unchanged; only the operator-facing name,
+    metric, expression and message text change (see docs/LINUX_PORT.md for the mapping).
+    """
+    cpu = snapshot["cpu"]
+    mem = snapshot["memory"]
+    psi = snapshot["psi"]
+    irq_total = cpu["dpc_pct"] + cpu["intr_pct"]
+    backing = "Committed_AS / CommitLimit" if mem.get("overcommit_mode") == 2 else "RAM+swap backing pressure"
+    max_vol_pct = max((v["pct"] for v in snapshot["disk"]["volumes"]), default=0.0)
+    wording: Dict[str, Dict[str, str]] = {
+        "PSI-02": {
+            "expr": "kernel.all.pressure.memory.full.avg #'1 minute' > 10 || kernel.all.pressure.memory.some.avg > 20",
+        },
+        "PSI-04": {
+            "message": f"IRQ pressure stall (hardirq + softirq) >15% ({max(psi['irq.full']):.2f}%)",
+        },
+        "CPU-02": {
+            "name": "cpu_irq_softirq_storm",
+            "metric": "kernel.all.cpu.intr",
+            "expr": "100 * rate(kernel.all.cpu.irq.soft + kernel.all.cpu.irq.hard) / (hinv.ncpu * 1000) > 15",
+            "message": f"Elevated softirq + hardirq overhead ({irq_total:.2f}%)",
+        },
+        "MEM-02": {
+            "metric": "mem.util.committed_AS" if mem.get("overcommit_mode") == 2 else "mem.util.available",
+            "expr": f"{backing} > 85%",
+            "message": f"Memory {backing} high ({mem['commit_pct']:.1f}%)",
+        },
+        "FS-01": {
+            "message": f"Mounted local filesystem >90% full ({max_vol_pct:.1f}%)",
+        },
+    }
+    for rule in rules:
+        rule.update(wording.get(rule["id"], {}))
+
+
+#: Hypervisor CPU steal (% of CPU time) above which CPU-STEAL fires and, on Linux, SLI-A4
+#: counts the minute as bad. One constant so the alert and the SLO can never disagree.
+STEAL_BREACH_PCT = 10.0
+
+#: Clocksources that make clock_gettime() a cheap, vDSO-served read on Linux. Anything
+#: else (hpet, acpi_pm, jiffies) is the timekeeping degradation worth surfacing.
+FAST_CLOCKSOURCES = frozenset(
+    {"tsc", "kvm-clock", "hyperv_clocksource_tsc_page", "arch_sys_counter", "xen", "riscv_clocksource"}
+)
+
+
+def _platform_rules(snapshot: Dict) -> List[Dict]:
+    """OS-specific rules appended after the shared ones.
+
+    Windows keeps its kernel timer-resolution rule. Linux has no per-process timer
+    resolution knob (hrtimers give ~1ns resolution everywhere), so a literal port would
+    fire permanently; it gets the two kernel timekeeping/scheduling signals that do
+    matter on Linux hosts instead: a degraded clocksource and hypervisor CPU steal.
+    A snapshot without a ``platform`` block is treated as Windows (historic behaviour).
+    """
+    cpu = snapshot["cpu"]
+    if snapshot.get("platform", {}).get("os") != "linux":
+        return [
+            {
+                "id": "WIN-TIMER",
+                "name": "win_timer_resolution_tight",
+                "severity": "INFO",
+                "Subsystem": "cpu",
+                "metric": "kernel.windows.timer.current_ms",
+                "expr": "kernel.windows.timer.current_100ns <= 20000",
+                "value": f"{cpu['timer_ms']} ms",
+                "fired": cpu["timer_ms"] <= 2.0,
+                "message": f"High-frequency Windows kernel timer tick active ({cpu['timer_ms']} ms)",
+            },
+            {
+                "id": "STR-01",
+                "name": "fltmgr_latency_injection",
+                "severity": "WARN",
+                "Subsystem": "disk",
+                "metric": "disk.fltmgr.injected_latency_us",
+                "expr": "some_inst ( disk.fltmgr.injected_latency_us > 500 )",
+                "value": f"{snapshot.get('storage_ext', {}).get('max_fltmgr_name', 'WdFilter')}={snapshot.get('storage_ext', {}).get('max_fltmgr_latency_us', 42)}us",
+                "fired": snapshot.get("storage_ext", {}).get("max_fltmgr_latency_us", 42) > 500,
+                "message": "Filesystem minifilter driver IRP interception latency nominal (<500us)",
+            },
+            {
+                "id": "STR-02",
+                "name": "nvme_thermal_or_wear",
+                "severity": "CRIT",
+                "Subsystem": "disk",
+                "metric": "disk.nvme.temp_celsius",
+                "expr": "disk.nvme.temp_celsius > 70 || disk.nvme.avail_spare_pct < 10",
+                "value": f"{snapshot.get('storage_ext', {}).get('nvme_temp_c', 41)}C, spare={snapshot.get('storage_ext', {}).get('nvme_spare_pct', 100)}%",
+                "fired": snapshot.get("storage_ext", {}).get("nvme_temp_c", 41) > 70 or snapshot.get("storage_ext", {}).get("nvme_spare_pct", 100) < 10,
+                "message": "NVMe SMART composite temperature and spare NAND capacity healthy",
+            },
+            {
+                "id": "ETW-01",
+                "name": "etw_disk_p99_tail_stall",
+                "severity": "WARN",
+                "Subsystem": "disk",
+                "metric": "etw.disk.p99_latency_us",
+                "expr": "etw.disk.p99_latency_us > 25000",
+                "value": f"{snapshot.get('etw', {}).get('disk_p99_us', 1180) / 1000.0:.2f}ms",
+                "fired": snapshot.get("etw", {}).get("disk_p99_us", 1180) > 25000,
+                "message": "ETW kernel DiskIo P99 completion latency within 25ms SLA",
+            },
+            {
+                "id": "HDW-01",
+                "name": "cpu_thermal_headroom_low",
+                "severity": "CRIT",
+                "Subsystem": "cpu",
+                "metric": "hardware.cpu.pkg_temp_c",
+                "expr": "(hardware.cpu.tjmax_c - hardware.cpu.pkg_temp_c) < 10 || hardware.cpu.throttle_flags > 0",
+                "value": f"{snapshot.get('hardware', {}).get('pkg_temp_c', 54)}C / TjMax {snapshot.get('hardware', {}).get('tjmax_c', 100)}C",
+                "fired": (snapshot.get("hardware", {}).get("tjmax_c", 100) - snapshot.get("hardware", {}).get("pkg_temp_c", 54)) < 10,
+                "message": "CPU package thermal throttling headroom healthy (>=10C below TjMax)",
+            },
+            {
+                "id": "HYV-01",
+                "name": "hyperv_vp_cpu_steal",
+                "severity": "WARN",
+                "Subsystem": "cpu",
+                "metric": "hyperv.vm.cpu.wait_ms",
+                "expr": "100 * rate(hyperv.vm.cpu.wait_ms) / rate(hyperv.vm.cpu.run_ms) > 10",
+                "value": f"{snapshot.get('hyperv', {}).get('vp_wait_pct', 0.35):.2f}% wait",
+                "fired": snapshot.get("hyperv", {}).get("vp_wait_pct", 0.35) > 10.0,
+                "message": "Hyper-V Virtual Processor hypervisor dispatch wait ratio nominal (<10%)",
+            },
+            {
+                "id": "WKL-01",
+                "name": "enterprise_workload_sla",
+                "severity": "WARN",
+                "Subsystem": "memory",
+                "metric": "sqlserver.workload.page_life_expectancy_s",
+                "expr": "iis.pool.queue_depth > 50 || active_directory.ldap_bind_time_ms > 50 || sqlserver.workload.page_life_expectancy_s < 300",
+                "value": f"IIS_Q={snapshot.get('workloads', {}).get('iis_max_queue', 0)}, LDAP={snapshot.get('workloads', {}).get('ad_ldap_bind_ms', 2)}ms, PLE={snapshot.get('workloads', {}).get('sql_min_ple_s', 4820)}s",
+                "fired": (
+                    snapshot.get("workloads", {}).get("iis_max_queue", 0) > 50
+                    or snapshot.get("workloads", {}).get("ad_ldap_bind_ms", 2) > 50
+                    or snapshot.get("workloads", {}).get("sql_min_ple_s", 4820) < 300
+                ),
+                "message": "Enterprise workload tiers (IIS AppPools, AD NTDS, SQL Server PLE) meeting SLA",
+            },
+        ]
+    clk = cpu.get("clocksource", "unknown")
+    steal = float(cpu.get("steal_pct", 0.0))
+    return [
         {
-            "id": "WIN-TIMER",
-            "name": "win_timer_resolution_tight",
+            "id": "LNX-CLOCKSRC",
+            "name": "linux_clocksource_degraded",
             "severity": "INFO",
             "Subsystem": "cpu",
-            "metric": "kernel.windows.timer.current_ms",
-            "expr": "kernel.windows.timer.current_100ns <= 20000",
-            "value": f"{cpu['timer_ms']} ms",
-            "fired": cpu["timer_ms"] <= 2.0,
-            "message": f"High-frequency Windows kernel timer tick active ({cpu['timer_ms']} ms)",
+            "metric": "kernel.clocksource.current",
+            "expr": "current_clocksource not in {tsc, kvm-clock, hyperv_clocksource_tsc_page, arch_sys_counter}",
+            "value": clk,
+            "fired": clk not in FAST_CLOCKSOURCES and clk != "unknown",
+            "message": f"Kernel clocksource is '{clk}' (slow timekeeping reads if not TSC-class)",
         },
         {
-            "id": "STR-01",
-            "name": "fltmgr_latency_injection",
-            "severity": "WARN",
-            "Subsystem": "disk",
-            "metric": "disk.fltmgr.injected_latency_us",
-            "expr": "some_inst ( disk.fltmgr.injected_latency_us > 500 )",
-            "value": f"{snapshot.get('storage_ext', {}).get('max_fltmgr_name', 'WdFilter')}={snapshot.get('storage_ext', {}).get('max_fltmgr_latency_us', 42)}us",
-            "fired": snapshot.get("storage_ext", {}).get("max_fltmgr_latency_us", 42) > 500,
-            "message": "Filesystem minifilter driver IRP interception latency nominal (<500us)",
-        },
-        {
-            "id": "STR-02",
-            "name": "nvme_thermal_or_wear",
-            "severity": "CRIT",
-            "Subsystem": "disk",
-            "metric": "disk.nvme.temp_celsius",
-            "expr": "disk.nvme.temp_celsius > 70 || disk.nvme.avail_spare_pct < 10",
-            "value": f"{snapshot.get('storage_ext', {}).get('nvme_temp_c', 41)}C, spare={snapshot.get('storage_ext', {}).get('nvme_spare_pct', 100)}%",
-            "fired": snapshot.get("storage_ext", {}).get("nvme_temp_c", 41) > 70 or snapshot.get("storage_ext", {}).get("nvme_spare_pct", 100) < 10,
-            "message": "NVMe SMART composite temperature and spare NAND capacity healthy",
-        },
-        {
-            "id": "ETW-01",
-            "name": "etw_disk_p99_tail_stall",
-            "severity": "WARN",
-            "Subsystem": "disk",
-            "metric": "etw.disk.p99_latency_us",
-            "expr": "etw.disk.p99_latency_us > 25000",
-            "value": f"{snapshot.get('etw', {}).get('disk_p99_us', 1180) / 1000.0:.2f}ms",
-            "fired": snapshot.get("etw", {}).get("disk_p99_us", 1180) > 25000,
-            "message": "ETW kernel DiskIo P99 completion latency within 25ms SLA",
-        },
-        {
-            "id": "HDW-01",
-            "name": "cpu_thermal_headroom_low",
-            "severity": "CRIT",
-            "Subsystem": "cpu",
-            "metric": "hardware.cpu.pkg_temp_c",
-            "expr": "(hardware.cpu.tjmax_c - hardware.cpu.pkg_temp_c) < 10 || hardware.cpu.throttle_flags > 0",
-            "value": f"{snapshot.get('hardware', {}).get('pkg_temp_c', 54)}C / TjMax {snapshot.get('hardware', {}).get('tjmax_c', 100)}C",
-            "fired": (snapshot.get("hardware", {}).get("tjmax_c", 100) - snapshot.get("hardware", {}).get("pkg_temp_c", 54)) < 10,
-            "message": "CPU package thermal throttling headroom healthy (>=10C below TjMax)",
-        },
-        {
-            "id": "HYV-01",
-            "name": "hyperv_vp_cpu_steal",
+            "id": "CPU-STEAL",
+            "name": "cpu_hypervisor_steal",
             "severity": "WARN",
             "Subsystem": "cpu",
-            "metric": "hyperv.vm.cpu.wait_ms",
-            "expr": "100 * rate(hyperv.vm.cpu.wait_ms) / rate(hyperv.vm.cpu.run_ms) > 10",
-            "value": f"{snapshot.get('hyperv', {}).get('vp_wait_pct', 0.35):.2f}% wait",
-            "fired": snapshot.get("hyperv", {}).get("vp_wait_pct", 0.35) > 10.0,
-            "message": "Hyper-V Virtual Processor hypervisor dispatch wait ratio nominal (<10%)",
-        },
-        {
-            "id": "WKL-01",
-            "name": "enterprise_workload_sla",
-            "severity": "WARN",
-            "Subsystem": "memory",
-            "metric": "sqlserver.workload.page_life_expectancy_s",
-            "expr": "iis.pool.queue_depth > 50 || active_directory.ldap_bind_time_ms > 50 || sqlserver.workload.page_life_expectancy_s < 300",
-            "value": f"IIS_Q={snapshot.get('workloads', {}).get('iis_max_queue', 0)}, LDAP={snapshot.get('workloads', {}).get('ad_ldap_bind_ms', 2)}ms, PLE={snapshot.get('workloads', {}).get('sql_min_ple_s', 4820)}s",
-            "fired": (
-                snapshot.get("workloads", {}).get("iis_max_queue", 0) > 50
-                or snapshot.get("workloads", {}).get("ad_ldap_bind_ms", 2) > 50
-                or snapshot.get("workloads", {}).get("sql_min_ple_s", 4820) < 300
-            ),
-            "message": "Enterprise workload tiers (IIS AppPools, AD NTDS, SQL Server PLE) meeting SLA",
+            "metric": "kernel.all.cpu.steal",
+            "expr": f"100 * rate(kernel.all.cpu.steal) / (hinv.ncpu * 1000) > {STEAL_BREACH_PCT:g}",
+            "value": f"{steal:.2f}%",
+            "fired": steal > STEAL_BREACH_PCT,
+            "message": f"Hypervisor CPU steal {steal:.2f}% (vCPUs runnable but not scheduled)",
         },
     ]
-    return rules
 
 
 def compute_psi_impact_themes(snapshot: Dict) -> Dict[str, Dict[str, str]]:
@@ -984,7 +1082,245 @@ def evaluate_sli_sample(snapshot: Dict) -> List[Dict]:
             "detail": "Dual-privilege Win32/NT + IP Helper contract satisfied",
         },
     ]
+    if _is_linux(snapshot):
+        _apply_linux_sli_semantics(raw_slis, snapshot)
     for s in raw_slis:
         s["compliance_pct"] = 100.0 if s["good"] else 95.0
     return raw_slis
 
+
+def _apply_linux_sli_semantics(slis: List[Dict], snapshot: Dict) -> None:
+    """Linux wording for the shared SLIs, plus the one threshold that does not port.
+
+    SLI-A5's Windows handle ceiling (250k executive handles) has no Linux meaning; on Linux
+    the system-wide limit is ``fs.file-max``, so the check becomes ``handles_pct < 80``.
+    SLI-A4 additionally fails when hypervisor steal exceeds :data:`STEAL_BREACH_PCT`: on a VM
+    that is CPU capacity the host was promised and did not get (Windows guests cannot see it).
+    Every other SLI keeps its Windows pass/fail logic and only changes its text.
+    """
+    cpu = snapshot["cpu"]
+    mem = snapshot["memory"]
+    psi = snapshot["psi"]
+    elevated = bool(snapshot.get("platform", {}).get("elevated"))
+    irq_total = cpu["dpc_pct"] + cpu["intr_pct"]
+    backing_name = "Commit (strict)" if mem.get("overcommit_mode") == 2 else "Backing"
+    a5_good = mem["commit_pct"] < 92.0 and psi["memory.full"][0] <= 10.0 and mem.get("handles_pct", 0.0) < 80.0
+    by_id = {s["id"]: s for s in slis}
+    by_id["SLI-A1"].update(detail="Linux /proc + sock_diag collector online")
+    steal = float(cpu.get("steal_pct", 0.0))
+    by_id["SLI-A4"].update(
+        name="Host Compute & IRQ Responsiveness",
+        metric="pressure.cpu.some <= 25% && pressure.irq.full <= 15% && steal <= 10%",
+        good=bool(by_id["SLI-A4"]["good"]) and steal <= STEAL_BREACH_PCT,
+        detail=(
+            f"CPU PSI {psi['cpu.some'][0]:.1f}% (<=25%), softirq+hardirq {irq_total:.2f}% (<=15%), "
+            f"steal {steal:.2f}% (<={STEAL_BREACH_PCT:g}%)"
+        ),
+    )
+    by_id["SLI-A5"].update(
+        name="Memory & Backing-Store Headroom",
+        metric="mem backing pressure < 92% && pressure.memory.full <= 10% && vfs.files < 80%",
+        good=a5_good,
+        detail=f"{backing_name} {mem['commit_pct']:.1f}% (<92%), Mem Full PSI {psi['memory.full'][0]:.1f}% (<=10%)",
+    )
+    by_id["SLI-B3"].update(
+        name="Dual-Privilege & tcp_info Contract Fidelity",
+        detail=(
+            "Privileged mode: /proc + sock_diag with full PID attribution"
+            if elevated
+            else "Unprivileged mode: /proc + sock_diag (PIDs of other users' sockets need root)"
+        ),
+    )
+
+
+
+
+# ---------------------------------------------------------------------------
+# Linux catalog overrides
+# ---------------------------------------------------------------------------
+# PMIDs, units and help text below are pmdalinux's own (captured with `pminfo -dmT` on
+# PCP 7.1.1, Linux 6.6). Where the collector derives a value with no PCP metric of its own,
+# the entry names the kernel source instead of inventing a PMID. ``display_name`` is
+# shown in place of the catalog key, which keeps its Windows-era name as the UI's
+# lookup key on both OSes.
+
+def _linux(pmid: str, units: str, oneline: str, helptext: str, display_name: str = "",
+           sem: str = "PM_SEM_INSTANT", type_: str = "U64") -> Dict[str, str]:
+    entry = {"pmid": pmid, "type": type_, "sem": sem, "units": units, "oneline": oneline, "helptext": helptext}
+    if display_name:
+        entry["display_name"] = display_name
+    return entry
+
+
+_PSI_HELP = (
+    "Pressure stall information (PSI) from /proc/pressure/{res}. The ratios are tracked as "
+    "recent trends over ten second, one minute, and five minute windows."
+)
+
+LINUX_CATALOG_OVERRIDES: Dict[str, Dict[str, str]] = {
+    "kernel.all.cpu.util.total": _linux(
+        "derived (/proc/stat)", "% (0..100)",
+        "Total host CPU utilization across all logical processors",
+        "100 * (user + nice + system + irq + softirq) / all accounted time, from /proc/stat. "
+        "iowait and steal are excluded from busy time and reported separately.", type_="DOUBLE"),
+    "kernel.all.cpu.user": _linux(
+        "60.0.20", "millisec", "Total user CPU time for all CPUs",
+        "total user CPU time from /proc/stat for all CPUs, including guest CPU time", sem="PM_SEM_COUNTER"),
+    "kernel.all.cpu.sys": _linux(
+        "60.0.22", "millisec", "Total sys CPU time for all CPUs",
+        "total sys CPU time from /proc/stat for all CPUs. host_stats adds hardirq and softirq time "
+        "to its sys share, so sys covers all kernel-mode time.", sem="PM_SEM_COUNTER"),
+    "kernel.all.cpu.dpc": _linux(
+        "60.0.53", "millisec", "Total soft interrupt (softirq) CPU time",
+        "Total soft interrupt CPU time (deferred interrupt handling code, not run in the initial "
+        "interrupt handler): network receive/transmit, block completion, timers and tasklets.",
+        display_name="kernel.all.cpu.irq.soft", sem="PM_SEM_COUNTER"),
+    "kernel.all.cpu.intr": _linux(
+        "60.0.54", "millisec", "Total hard interrupt CPU time",
+        "Total hard interrupt CPU time (code run directly on receipt of the initial hardware "
+        "interrupt; excludes deferred softirq handling).",
+        display_name="kernel.all.cpu.irq.hard", sem="PM_SEM_COUNTER"),
+    "kernel.all.load": _linux(
+        "60.2.0", "none ( InDom 60.2: 1, 5, 15 minute )", "1, 5 and 15 minute load average",
+        "Kernel load average from /proc/loadavg. Counts runnable tasks and tasks in uninterruptible "
+        "(D-state) sleep, so sustained I/O waits raise it too.", type_="FLOAT"),
+    "kernel.windows.timer.current_ms": _linux(
+        "derived (clock_getres + /sys clocksource)", "millisec", "Kernel clock resolution and clocksource",
+        "Resolution of CLOCK_MONOTONIC (hrtimers: ~1 ns). There is no global tick resolution to "
+        "tune; the timekeeping signal that matters is the current clocksource "
+        "(/sys/devices/system/clocksource/clocksource0/current_clocksource).",
+        display_name="kernel.clocksource", type_="DOUBLE"),
+    "kernel.percpu.cpu.freq_mhz": _linux(
+        "60.18.0", "MHz ( InDom 60.0: per CPU )", "Clock rate in MHz for each CPU",
+        "clock rate in Mhz for each CPU, from cpufreq scaling_cur_freq or /proc/cpuinfo when "
+        "cpufreq is absent (common in VMs).", display_name="hinv.cpu.clock", sem="PM_SEM_DISCRETE",
+        type_="FLOAT"),
+    "mem.physmem": _linux("60.1.0", "Kbyte", "Total system memory", "MemTotal from /proc/meminfo."),
+    "mem.util.used": _linux(
+        "60.1.1", "Kbyte", "Memory in use (MemTotal - MemAvailable)",
+        "host_stats reports used memory as MemTotal - MemAvailable, so reclaimable page cache "
+        "counts as available, not used."),
+    "mem.util.available": _linux(
+        "60.1.58", "Kbyte", "Memory available for a new workload without swapping",
+        "The amount of memory that is available for a new workload, without pushing the system into "
+        "swap. Estimated from MemFree, Active(file), Inactive(file), and SReclaimable, as well as the "
+        "\"low\" watermarks from /proc/zoneinfo."),
+    "mem.util.cached": _linux(
+        "60.1.5", "Kbyte", "Page cache (Buffers + Cached - Shmem)",
+        "Memory used by the page cache, including buffered file data. host_stats subtracts Shmem "
+        "(tmpfs/shared memory), which sits in Cached but cannot be reclaimed."),
+    "mem.util.commit_pct": _linux(
+        "derived (/proc/meminfo)", "% (0..100)", "Memory backing-store pressure",
+        "With vm.overcommit_memory=2 (strict): 100 * Committed_AS / CommitLimit, which the kernel "
+        "enforces. Otherwise (default heuristic mode) CommitLimit is not enforced and Committed_AS "
+        "routinely exceeds it, so host_stats reports (RAM in use + swap in use) / (RAM + swap): "
+        "the demand whose exhaustion invokes the OOM killer.", display_name="mem.util.backing_pct",
+        type_="DOUBLE"),
+    "mem.pool.nonpaged_bytes": _linux(
+        "60.1.35", "Kbyte", "Unreclaimable kernel slab",
+        "Kbytes in unreclaimable slab pages, from /proc/meminfo (SUnreclaim): kernel memory that "
+        "cannot be given back under pressure. Reclaimable slab (60.1.34) is plotted alongside.",
+        display_name="mem.util.slabUnreclaimable"),
+    "kernel.windows.objects.handles": _linux(
+        "60.27.0", "count", "Number of in-use file structures",
+        "number of in-use file structures (/proc/sys/fs/file-nr), as a percentage of vfs.files.max "
+        "(60.27.2). Per-process RLIMIT_NOFILE is usually the limit that bites first.",
+        display_name="vfs.files.count", type_="32"),
+    "disk.all.read_bytes": _linux(
+        "60.0.41", "Kbyte", "Bytes read for all disk devices",
+        "count of bytes read for all disk devices. host_stats sums physical devices only "
+        "(loop, ram, zram and dm/md stacks excluded to avoid double counting).", sem="PM_SEM_COUNTER"),
+    "disk.all.write_bytes": _linux(
+        "60.0.42", "Kbyte", "Bytes written for all disk devices",
+        "count of bytes written for all disk devices (physical devices only).", sem="PM_SEM_COUNTER"),
+    "filesys.full": _linux(
+        "60.5.8", "% ( InDom 60.5: mounted filesystems )", "Percentage of filesystem in use",
+        "Percentage of filesystem in use. host_stats uses df semantics (root-reserved blocks are not "
+        "counted as free) and only local block filesystems.", type_="DOUBLE"),
+    "network.interface.in.bytes": _linux(
+        "60.3.0", "byte", "Network receive bytes", "rx_bytes from /proc/net/dev.", sem="PM_SEM_COUNTER"),
+    "network.interface.out.bytes": _linux(
+        "60.3.8", "byte", "Network send bytes", "tx_bytes from /proc/net/dev.", sem="PM_SEM_COUNTER"),
+    "network.persocket.state": _linux(
+        "collector-native (sock_diag); pmdasockets when installed", "none ( per-socket )",
+        "TCP socket state (ESTAB, LISTEN, CLOSE-WAIT, TIME-WAIT)",
+        "From a NETLINK_SOCK_DIAG inet_diag dump of every IPv4 and IPv6 TCP socket.", type_="STRING"),
+    "network.persocket.process_name": _linux(
+        "collector-native (/proc/<pid>/fd)", "none ( per-socket )", "Owning process name and PID",
+        "Socket inode resolved to its owning PID through /proc/<pid>/fd. Unprivileged, only this "
+        "user's processes resolve; other sockets show their owning user.", type_="STRING"),
+    "network.persocket.rtt": _linux(
+        "collector-native (sock_diag tcp_info)", "millisec ( per-socket )", "Smoothed TCP round-trip time",
+        "tcpi_rtt from the kernel's struct tcp_info, the same SRTT that `ss -ti` reports.", type_="DOUBLE"),
+    "kernel.all.pressure.cpu.some.avg": _linux(
+        "60.83.0", "% stall ( InDom 60.37: 10s, 1m, 5m )",
+        "Time in which at least some tasks stalled on CPU", _PSI_HELP.format(res="cpu"), type_="FLOAT"),
+    "kernel.all.pressure.memory.some.avg": _linux(
+        "60.84.0", "% stall ( InDom 60.37: 10s, 1m, 5m )",
+        "Time in which at least some tasks stalled on memory", _PSI_HELP.format(res="memory"), type_="FLOAT"),
+    "kernel.all.pressure.memory.full.avg": _linux(
+        "60.84.2", "% stall ( InDom 60.37: 10s, 1m, 5m )",
+        "Time in which all tasks stalled on memory", _PSI_HELP.format(res="memory"), type_="FLOAT"),
+    "kernel.all.pressure.io.some.avg": _linux(
+        "60.85.0", "% stall ( InDom 60.37: 10s, 1m, 5m )",
+        "Time in which at least some tasks stalled on I/O", _PSI_HELP.format(res="io"), type_="FLOAT"),
+    "kernel.all.pressure.io.full.avg": _linux(
+        "60.85.2", "% stall ( InDom 60.37: 10s, 1m, 5m )",
+        "Time in which all tasks stalled on I/O", _PSI_HELP.format(res="io"), type_="FLOAT"),
+    "kernel.all.pressure.irq.full.avg": _linux(
+        "60.93.0", "% stall ( InDom 60.37: 10s, 1m, 5m )",
+        "Time in which all tasks stalled on IRQ resources",
+        _PSI_HELP.format(res="irq") + " Requires CONFIG_IRQ_TIME_ACCOUNTING; where /proc/pressure/irq "
+        "is absent host_stats substitutes the softirq+hardirq share of CPU time (see platform.provenance).",
+        type_="FLOAT"),
+}
+
+#: Catalog entries with no meaningful Linux counterpart; omitted from the Linux catalog.
+LINUX_CATALOG_EXCLUDED = frozenset({
+    "kernel.percpu.cpu.throttle_pct",
+    "mem.windows.low_memory_notification",
+    "pmda.guard.timeouts",
+    "pmda.guard.responsive",
+    "hinv.hypervisor.vendor",
+    "disk.fltmgr.injected_latency_us",
+    "disk.s2d.read_cache_hit_pct",
+    "disk.nvme.temp_celsius",
+    "disk.nvme.wear_pct",
+    "disk.nvme.avail_spare_pct",
+    "disk.nvme.health_score",
+    "etw.disk.p99_latency_us",
+    "etw.disk.latency.bucket_count",
+    "etw.memory.proc.hard_faults",
+    "hardware.cpu.pkg_temp_c",
+    "hardware.cpu.pkg_watts",
+    "hardware.gpu.util_pct",
+    "hardware.gpu.hotspot_c",
+    "hyperv.vm.cpu.wait_ms",
+    "hyperv.vswitch.dropped_pkts",
+    "iis.pool.queue_depth",
+    "active_directory.ldap_bind_time_ms",
+    "sqlserver.workload.page_life_expectancy_s",
+    "sqlserver.workload.buffer_cache_hit_pct",
+})
+
+
+def metric_catalog_for(os_name: str, overcommit_mode: int = 0) -> Dict[str, Dict[str, str]]:
+    """Return the tooltip catalog for ``os_name`` ('windows' or 'linux').
+
+    Windows returns :data:`PCP_METRIC_CATALOG` itself. Linux returns the same keys (the UIs
+    look entries up by key) with pmdalinux metadata, minus :data:`LINUX_CATALOG_EXCLUDED`.
+    ``overcommit_mode`` (vm.overcommit_memory) names the memory-pressure metric: under
+    strict overcommit (2) it is the enforced Committed_AS / CommitLimit ratio.
+    """
+    if os_name != "linux":
+        return PCP_METRIC_CATALOG
+    catalog = {
+        key: LINUX_CATALOG_OVERRIDES.get(key, entry)
+        for key, entry in PCP_METRIC_CATALOG.items()
+        if key not in LINUX_CATALOG_EXCLUDED
+    }
+    if overcommit_mode == 2:
+        catalog["mem.util.commit_pct"] = dict(
+            catalog["mem.util.commit_pct"], display_name="mem.util.committed_AS / commitLimit"
+        )
+    return catalog

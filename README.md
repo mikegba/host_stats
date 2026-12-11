@@ -32,7 +32,30 @@ Windows 11 lacks a native equivalent to macOS menu-bar micro-widgets because cla
 
 `host_stats` uses a hybrid collector (`host_stats/collector.py`):
 - **Standalone Native Win32/NT Engine (Zero Dependencies):** Calls `NtQuerySystemInformation` (`SystemProcessorPerformanceInformation`, `SystemPerformanceInformation`), `NtQueryTimerResolution`, `GlobalMemoryStatusEx`, `GetPerformanceInfo`, `CallNtPowerInformation`, `GetDiskFreeSpaceExW`, `GetIfTable2`, and `GetExtendedTcpTable` directly via `ctypes`. Works out-of-the-box with zero external services required.
-- **PCP `pmproxy` Bridge (Automatic Enrichment):** When local PCP `pmproxy` (`http://127.0.0.1:44322`) is reachable, `host_stats` automatically enriches its dataset with `pmda_windows` (Domain 79, Clusters 0–10), `pmda_etw` (Domain 87), and `pmda_sockets` (Domain 154) metrics, including per-socket RFC 4898 TCP ESTATS, Filter Manager (`disk.fltmgr.*`), NVMe SMART (`disk.nvme.*`), Storage Spaces Direct (`disk.s2d.*`), ETW Kernel Disk P99 (`etw.disk.p99_latency_us`), RAPL/NVML Hardware (`hardware.cpu.*`, `hardware.gpu.*`), Hyper-V VP wait (`hyperv.vm.cpu.*`), Enterprise Workloads (`iis.pool.*`, `active_directory.*`, `sqlserver.workload.*`), non-blocking circuit breaker guards (`pmda.guard.*`), and 18 `windows.pmie` alert rules.
+- **PCP `pmproxy` Bridge (Automatic Enrichment):** When a `pmproxy` (default `http://127.0.0.1:44322`; set `HOST_STATS_PMPROXY` to change it, or `off`) is reachable, *and* its `machineid`/`hostname` labels show it describes this host, `host_stats` adds a `pcp` block to every snapshot: PMDA health (`pmcd.agent.status`), real `pmie` activity per pmie process (rules and evaluations per second), and whether `pmda_windows` (Domain 79, Clusters 0–10), `pmda_etw` (Domain 87), and `pmda_sockets` (Domain 154) are installed—including per-socket RFC 4898 TCP ESTATS, Filter Manager (`disk.fltmgr.*`), NVMe SMART (`disk.nvme.*`), Storage Spaces Direct (`disk.s2d.*`), ETW Kernel Disk P99 (`etw.disk.p99_latency_us`), RAPL/NVML Hardware (`hardware.cpu.*`, `hardware.gpu.*`), Hyper-V VP wait (`hyperv.vm.cpu.*`), Enterprise Workloads (`iis.pool.*`, `active_directory.*`, `sqlserver.workload.*`), and non-blocking circuit breaker guards (`pmda.guard.*`). Both apps and the pill show it beside `host_stats`' own pmie-style rules. A pmproxy for another host (for example the Windows side of WSL mirrored networking) is reported as `foreign` and ignored. The bridge polls on its own thread and never delays sampling.
+
+---
+
+## Running on Linux
+
+`host_stats` also runs natively on Linux, with no root and no extra dependencies, from the same code
+base. A Linux backend reads `/proc`, `/sys` and `NETLINK_SOCK_DIAG`, and emits the same `/api/stats` schema,
+so both apps work unchanged:
+
+```bash
+python3 -m host_stats.web_server --port 8765
+```
+
+On Linux, PSI, load average, disk await/%util, per-socket RTT, send-queue and TCP retransmissions are
+read from the kernel rather than modelled. Each snapshot's `platform.provenance` states the fidelity of every
+signal.
+
+For Grafana, `python grafana/generate_dashboard.py` also writes a Linux dashboard
+(`grafana/pcp_linux_host_and_socket_health_dashboard.json`) and Linux recording/alert rules
+(`grafana/pcp_linux_slo_recording_and_alert_rules.yml`). Both use pmdalinux metric names and were checked against
+a live pmproxy. The PMDAs they need and the Prometheus scrape config are covered in
+[`docs/LINUX_PORT.md`](docs/LINUX_PORT.md#grafana-on-linux). The Windows→Linux mapping, its reasoning and the open decisions are in
+[`docs/LINUX_PORT.md`](docs/LINUX_PORT.md).
 
 ---
 

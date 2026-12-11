@@ -1,0 +1,204 @@
+# host_stats on Linux — Windows→Linux Signal Mapping
+
+`host_stats` runs on Windows and Linux from one code base. `collector.create_collector()`
+returns the backend for the running OS:
+
+| OS | Backend | Source of truth |
+| :--- | :--- | :--- |
+| Windows 10/11 | `collector.HostTelemetryCollector` | NT/Win32 APIs via `ctypes` |
+| Linux | `linux_collector.LinuxHostTelemetryCollector` | `/proc`, `/sys`, `NETLINK_SOCK_DIAG` |
+
+Both emit the **same snapshot schema** (`/api/stats`), so the pmie rules, SLI/SLO engine,
+both web apps and the `tkinter` pill are shared. Every snapshot carries a `platform` block
+(`os`, `kernel`, and a `provenance` map) stating, per signal, whether the value is
+*measured*, an *equivalent*, a *proxy*, *derived* or *synthesized* on that OS.
+
+## Running on Linux
+
+```bash
+python3 -m host_stats.web_server --port 8765      # App 1 at /, App 2 at /slo, JSON at /api/stats
+python3 -m host_stats.slo_app                      # starts the server if needed and opens /slo
+python3 -m host_stats.app                          # native tkinter pill (needs an X11/Wayland display)
+python3 -m unittest discover -s tests -p "test_*.py"
+python3 tests/validate_dashboards.py               # needs: pip install playwright && playwright install chromium
+```
+
+No root is needed. Running as root additionally resolves the owning PID of *every* socket
+(unprivileged, sockets of other users' processes are attributed to the owning user).
+
+## Signal mapping and the reasoning behind each choice
+
+| Snapshot key | Windows source | Linux source | Fidelity on Linux |
+| :--- | :--- | :--- | :--- |
+| `cpu.user_pct` / `sys_pct` | `NtQuerySystemInformation` user / kernel−idle | `/proc/stat` user+nice / system+irq+softirq | measured; same partition (kernel time includes interrupt time on both) |
+| `cpu.dpc_pct` | DPC time | **softirq** time | equivalent: both are deferred interrupt work run at raised priority after the ISR |
+| `cpu.intr_pct` | ISR time | **hardirq** time | equivalent |
+| `cpu.iowait_pct`, `cpu.steal_pct` | — | `/proc/stat` | Linux-only additions; steal is the main VM signal Windows guests cannot see |
+| `cpu.load` | synthetic EWMA of busy cores | `/proc/loadavg` | measured (and includes D-state tasks blocked on I/O) |
+| `cpu.timer_ms` | `NtQueryTimerResolution` | `clock_getres(CLOCK_MONOTONIC)` | equivalent, but meaningless: hrtimers give ~1 ns everywhere |
+| `cpu.clocksource` | — | `/sys/.../current_clocksource` | Linux-only; the timekeeping signal that does matter |
+| `memory.avail_gb` | `ullAvailPhys` | `MemAvailable` | measured |
+| `memory.commit_pct` | Commit Charge / Commit Limit | see below | equivalent |
+| `memory.cache_gb` | System cache | `Buffers + Cached − Shmem` | measured (tmpfs/shm is not reclaimable, so it is excluded) |
+| `memory.nonpaged_mb` | Nonpaged pool | `SUnreclaim` | equivalent: kernel memory that cannot be reclaimed |
+| `memory.paged_mb` | Paged pool | `SReclaimable` | equivalent: kernel memory the kernel can give back |
+| `memory.handles` | system handle count | allocated file handles (`file-nr`) | equivalent (see open decision 3) |
+| `psi.*` | **synthesized** from utilisation | `/proc/pressure/{cpu,memory,io}` | **measured**: PSI is a native Linux signal |
+| `psi["irq.full"]` | synthesized from DPC share | `/proc/pressure/irq` if present, else irq+softirq share | measured or proxy (shown in provenance) |
+| `disk.*_mb_s` | sum of per-process I/O counters | `/proc/diskstats` on physical devices | measured (Windows also counts pipe/network I/O through processes) |
+| `disk.*_await_ms` | **synthesized** | worst device `Δticks/Δios` | measured |
+| `disk.*_p50_ms` / `*_p99_ms` | **synthesized** | temporal percentile of 1 s await over 60 s | derived (true per-I/O percentiles need eBPF; see deferred work) |
+| `disk.active_pct` | synthesized | worst device `io_ticks` (%util) | measured |
+| `disk.volumes` | `DRIVE_FIXED` letters | `statvfs` of local block filesystems, one per device | measured; `df` semantics (reserved blocks not free); 9p/network/overlay excluded |
+| `network.interfaces` | `GetIfTable` Ethernet/Wi-Fi rows | `/proc/net/dev` + `/sys/class/net` (device-backed, admin-up) | measured; admin-down NICs excluded like disabled adapters |
+| `network.rtt_*` | **synthesized** placeholder | `tcp_info.tcpi_rtt` via sock_diag | **measured** per socket |
+| `network.sendq_*` | **synthesized** placeholder | sock_diag send-queue bytes | **measured** |
+| `network.retrans_*` | **synthesized** placeholder | `Δ RetransSegs / Δ OutSegs` (`/proc/net/snmp`) | **measured** |
+| `network.sockets[].pid` | `GetExtendedTcpTable` owner PID | inode → `/proc/<pid>/fd` | measured for own processes; all when root |
+
+### Commit charge is the one mapping that would have produced false incidents
+
+Windows enforces a commit limit (RAM + page file): when commit charge reaches it,
+allocations fail. Linux enforces the equivalent **only** under strict overcommit
+(`vm.overcommit_memory=2`). In the default heuristic mode, `Committed_AS` routinely exceeds
+`CommitLimit` and nothing fails. On the development host it read 89.6%, which would have fired
+`MEM-02` and failed SLI-A5 every minute.
+
+So `commit_pct` is:
+- `overcommit_memory=2`: `Committed_AS / CommitLimit`, the exact Windows semantics.
+- otherwise: `(RAM in use + swap in use) / (RAM + swap)`. That is demand against the backing
+  store, whose exhaustion is what leads to the OOM killer on Linux.
+
+### pmie rules
+
+The rules are shared except for one. `WIN-TIMER` (high-resolution timer active) would fire
+permanently on Linux, so Linux evaluates two kernel signals that matter there instead:
+`LNX-CLOCKSRC` (INFO: clocksource fell back from TSC-class to hpet/acpi_pm) and
+`CPU-STEAL` (WARN: hypervisor steal > 10%). Linux therefore evaluates 13 rules, Windows 12.
+
+## Presentation on Linux
+
+Both web apps and the `tkinter` pill choose their wording from the snapshot's `platform.os`.
+Each OS-specific string is written `osText("<Windows literal>", "<Linux text>")` (the pill uses
+`_os_text`), so Windows renders its original literal unchanged. The Linux wording:
+
+| Windows | Linux |
+| :--- | :--- |
+| "PCP Windows Host & Per-Socket Health" | "PCP Linux Host & Per-Socket Health" |
+| DPC / DPC+ISR | softirq / softirq+hardirq ("IRQ") |
+| Commit Charge %, Commit Limit Trajectory | Backing Pressure %, RAM + Swap Backing Trajectory (Commit (strict) under `overcommit_memory=2`) |
+| Standby Cache | Page Cache |
+| Kernel Nonpaged & Paged Pool | Kernel Slab: Unreclaimable & Reclaimable |
+| Executive Handles (% of 250k) | Open File Handles (% of `fs.file-max`) |
+| `windows.pmie`, fixed "12 rules" | `linux.pmie`, the evaluated rule count |
+| `WINDOWS:x:y` PMIDs and Win32 help text | pmdalinux PMIDs and help text (`pcp_catalog.LINUX_CATALOG_OVERRIDES`) |
+
+The rule messages and SLI names and details come from `pcp_catalog.py` in Linux wording. Rule IDs,
+thresholds and pass/fail logic are shared, with two Linux exceptions:
+- SLI-A5's handle ceiling uses `handles_pct < 80` (of `fs.file-max`) instead of the Windows 250k
+  executive-handle limit.
+- SLI-A4 also fails when hypervisor steal exceeds `pcp_catalog.STEAL_BREACH_PCT` (10%), the same
+  constant the `CPU-STEAL` rule fires on, so the alert and the SLO cannot disagree at the boundary.
+  Windows guests cannot see steal.
+
+**CPU verdict (App 2, Band 2).** On Linux the verdict is PSI-led: CRITICAL at `cpu.some >= 25%` or
+`irq.full >= 15%`, WARNING at 10% / 8%, WATCH at `cpu.some >= 5%`. Per-core softirq share stays on the
+Band 4.2 charts as a diagnostic. Network receive softirq is often pinned to one core by IRQ affinity
+by design; under the Windows per-core DPC ceiling a 36 MB/s download made the tile CRITICAL while
+CPU PSI was 0.6%.
+
+### How the Windows rendering is proven unchanged
+
+The same frozen snapshot is rendered by the HEAD-of-`main` UI and the changed UI with
+`platform.os=windows`. The page text of App 2 and App 1 must be identical, across the live view,
+every simulation preset and every App 1 popover. `tests/validate_dashboards.py` checks the reverse
+on every run: on Linux no Windows-only term may appear in either app, and on Windows the original
+wording must be present. `tests/test_linux_collector.py` checks the Linux catalog, rule and SLI text
+the same way.
+
+### PCP pmproxy bridge (slice 4)
+
+`host_stats/pcp_bridge.py` enriches each snapshot with a `pcp` block from pmproxy's REST API: PMDA
+health, real pmie activity, and whether pmdasockets is present. It uses nothing from a pmproxy whose
+`machineid` (else `hostname`) label does not match this host. It never blocks `sample()`. The UIs now
+call host_stats' own Python rules "host_stats rules" (they were labelled `windows.pmie` and
+`linux.pmie`, but they are not pmie), and show the real pmie line beside them.
+
+## Grafana on Linux
+
+`python grafana/generate_dashboard.py` writes four files: the unchanged Windows dashboard, and three
+Linux files.
+
+| File | What it is |
+| :--- | :--- |
+| `pcp_linux_host_and_socket_health_dashboard.json` | The same 41-panel, 9-band layout (`uid` `pcp-linux-health-slo`), built from the Windows dashboard by the per-panel overrides in `grafana/linux_dashboard.py` |
+| `pcp_linux_slo_recording_and_alert_rules.yml` | SLI-A1..A7, SLI-B1..B3, the composites, 28d windows and burn-rate alerts, generated by `grafana/linux_rules.py` (`pcp_linux_` record names) |
+
+**How it was checked.** All 81 dashboard queries were evaluated against a throwaway Prometheus
+(v3.13.2) scraping this host's pmproxy (PCP 7.1.1, Linux 6.6) with the generated scrape config and
+rules. All were also rendered in Grafana 13.1.3.
+- 65 queries returned live data. None failed to parse or execute.
+- 13 were empty only because pmdasockets and pmdasystemd are not installed and pmdaproc does not
+  serve anonymous clients.
+- One (5C open files) is empty by design: `fs.file-max` is unbounded here.
+- The two `label_values` variable queries are Grafana functions, not PromQL.
+- Grafana reported no panel errors.
+- Every SLI and SLO produced exactly one series per host, with good + bad + unknown = 1. The live
+  verdicts matched the host: storage bad (`/` at 90.6%), coverage and attribution bad (no
+  pmdasockets, proc access withheld), overhead unknown (unmeasurable without proc data), all
+  others good.
+
+### Deploying
+
+- **PMDAs:** pmdalinux and pmcd are required. pmdaproc (per-process panels and SLI-A3/B1/B2) must
+  grant access to the scraping client; pmproxy is unauthenticated. pmdasockets (per-socket panels and
+  SLI-B3) and pmdasystemd (journal rate) are optional and are installed with their `./Install`.
+- **Scrape config:** use one Prometheus job per source and request only the metrics used, through
+  pmproxy's `names=` parameter. `linux_rules.prometheus_scrape_config(host=...)` prints the snippet.
+  Two pmproxy behaviours force this:
+  - a full `/metrics` walk took about 40 s on a 20-CPU host, against about 1.2 s for the used set;
+  - one name unknown to the running PMDAs makes pmproxy reject the whole request with HTTP 400. A
+    missing optional PMDA therefore fails only its own job, never `pcp-pmproxy`, the job SLI-A1
+    watches.
+  - Configure only the optional jobs whose PMDAs are installed. With the sockets and systemd jobs
+    failing every 15 s, the core job was up only 94.7% of a 10-minute window (observed; the cause,
+    probably concurrent failing requests in pmproxy, is not proven).
+- **`host` label:** set it as a target label, so it also lands on `up`. pmproxy itself labels hosts
+  `hostname` and instances `instname`. Prometheus reserves `instance` for the scrape target.
+
+### Linux semantics that differ from the Windows rules
+
+| Signal | Linux rule | Why |
+| :--- | :--- | :--- |
+| PSI | `rate(kernel_all_pressure_*_total) / 1e4` | The counters are microseconds (checked against `/proc/pressure/cpu`) |
+| CPU shares | `rate(kernel_all_cpu_*) / 10 / ncpu` | The counters are milliseconds |
+| SLI-A4 | `cpu.some` and `irq.full` PSI, plus hypervisor steal `<= 10%`. Where irq PSI is absent, the irq+softirq share stands in, applied with `unless` so it can never rescue a failing irq PSI | Per-core softirq pinning is a diagnostic (panel 4B.2), as in the host_stats verdict. Steal is CPU capacity a VM was promised and did not get; panel 4B.1 charts it |
+| SLI-A5 | RAM + swap backing pressure. `vfs.files.max <= 0` means no ceiling | CommitLimit is unenforced in heuristic overcommit. `vfs.files.max` is 32-bit and wraps to -1 at the LONG_MAX default |
+| SLI-A1 | No `pmcd.pdu_out.error` term | pmcd answers every no-value request with an error PDU, about 700 a minute on a healthy host |
+| SLI-A7 | Fails only on NICs that are admin-up but not running | `network.interface.up` is the admin flag. Disabled NICs (WSL mirrors them from Windows) would fail every minute |
+| SLI-B2/B3 | Socket attribution by uid/cgroup. "tcp_info fidelity" replaces "ESTATS" | pmdasockets has no PID. tcp_info is open to every user, so there is no privilege tier |
+| Host verdict (panel 2A) | The highest tier wins | The Windows sum needs watch, warn and crit together before it reads CRITICAL |
+
+## Deferred Work Register
+
+| Item | Reason deferred | Follow-up |
+| :--- | :--- | :--- |
+| History is pre-seeded at start-up (Windows: synthetic wave, Linux: flat first sample) | The UIs need full-length arrays; rendering gaps needs UI changes | Return `null` for unmeasured points and render gaps; or backfill from pmlogger |
+| Windows backend not split into its own module | Kept the Windows diff minimal because Windows cannot be exercised locally | Do it once the `windows-latest` CI job is green on the seam |
+| Windows signals marked `synthesized` in provenance (PSI, disk latency, socket RTT/send-Q/retrans) | Pre-existing; outside this slice | Real sources: ETW/PDH disk latency, `GetPerTcpConnectionEStats` |
+| Disk P50/P99 are temporal, not per-I/O | Per-I/O latency distributions need eBPF (biolatency) | Optional eBPF/PCP `bpf` PMDA source |
+| Hard-coded SLIs: A1, A3 always good; per-SLI `compliance_pct` is 100/95 | Pre-existing, shared by both OSes | Measure collector liveness and overhead |
+| ~~README's "PCP pmproxy bridge" is not implemented~~ Resolved in slice 4 (`pcp_bridge.py`); the README now describes what it does | — | Closed |
+| Two copies of the OS-specific UI text (inline `osText` pairs in each HTML file and in the pill) | Kept inline so the Windows literal stays visibly unchanged at the point of use | Move both OS vocabularies to one served table if a third OS is added |
+| Pill's pmie popover shows the first 10 rules only, so Linux's `LNX-CLOCKSRC` and `CPU-STEAL` (rules 12-13) are not visible there | Pre-existing cap (Windows' `WIN-TIMER` is hidden the same way) | Paginate the list or prioritise fired rules |
+| Process names on Linux come from `comm` (15 chars, renamable by threads, e.g. `MainThread`) | Matches Windows' image name in cost | Prefer the `/proc/<pid>/exe` basename or `cmdline[0]` |
+
+| FS-01 fires at `> 90%` but SLI-A6 fails at `>= 90%`: at exactly 90.0% the SLO burns while "What Is Wrong Now" shows 0 signals (seen live on 2026-12-10) | Pre-existing boundary mismatch in the shared catalog, same on both OSes | Align the rule and SLI boundaries (one comparison, one constant) with a boundary test at exactly 90.0 |
+| Windows rules: `* 1 or vector(0)` adds a label-less series to every SLI (Prometheus rejects it as a duplicate labelset in rules that reference another SLI), `(rate(...) <= 25) * 1` records the PSI value rather than 1, and good, unknown and bad carry different labels, so `1 - good - unknown` matches nothing | Pre-existing. Found by running the Linux port of the same structure against Prometheus | Rebuild the Windows rules on the `linux_rules.py` pattern (one 0/1 series per host). This changes Windows SLO output |
+| Windows dashboard: `<= 30` without `bool` in panels 2/7/8/9 multiplies the verdict by the sample age. Verdict tiers are summed, so CRITICAL needs every tier at once. `instance="1 minute"` and `{{instance}}` use Prometheus's scrape-target label, not pmproxy's `instname`. `filesys_full{readonly="0"}` and `state="ESTAB"` filter on labels pmproxy does not export | Pre-existing, Windows-only files | Apply the Linux fixes to the Windows overrides, after checking them on a Windows pmproxy |
+| Windows dashboard: `100 * rate(kernel_all_pressure_*_total)` is a percentage only if the Windows PMDA exports seconds. PCP's convention (pmdalinux) is microseconds | Pre-existing. Cannot verify the Windows PMDA here | Check the units on a Windows pmproxy |
+| PCP upstream: pmproxy truncates chunked `/metrics` responses after the first chunk when the client sends `Connection: close`, and `vfs.files.max` is a 32-bit metric that wraps to -1 | Upstream (performancecopilot/pcp). Prometheus keeps connections alive and is unaffected | Report upstream |
+| The host's pmie configuration has rules that evaluate to unknown, so SLI-A2 (freshness) reads bad on the reference host | Site configuration, not this project's | Review the local pmie rules, or relax SLI-A2 if unknown evaluations are acceptable |
+| Bridge: per-socket values from pmdasockets are detected (`pmdasockets: true/false`) but not merged into the socket table | pmdasockets is not installed on the reference host, so a merge could not be checked against real data | Merge `network.persocket.*` into `network.sockets` where present, checked on a host running pmdasockets |
+| Slice 4b web UI (rule rename and the PCP pmie line) is not checked in a browser: node parses both pages' scripts and the JS formatter matches the Python one in 6/6 cases, but headless Chromium rendered 1 frame/s during the session | Environment: the host was saturated by an unrelated CI runner job | Run `tests/validate_dashboards.py` (CI, or locally once Chromium renders normally) |
+

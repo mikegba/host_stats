@@ -1,0 +1,4559 @@
+{
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "#d97706",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      },
+      {
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "enable": true,
+        "expr": "changes(kernel_all_uptime{host=~\"$host\"}[5m]) > 0",
+        "iconColor": "#dc2626",
+        "name": "Host Reboot / PMCD Restart",
+        "titleFormat": "Host Reboot or PMCD Restart ({{host}})"
+      },
+      {
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "enable": true,
+        "expr": "increase(pmcd_pmie_eval_true{host=~\"$host\"}[1m]) > 0",
+        "iconColor": "#d97706",
+        "name": "linux.pmie Rule Fired",
+        "titleFormat": "windows.pmie Alert Evaluation Triggered ({{host}})"
+      }
+    ]
+  },
+  "description": "Human-Centered Windows Host & Per-Socket Health Dashboard built to Lachlan Ness's 'Host and Platform Health Dashboards: Design and Layout Guide' (Nov 2026). Features Band 1 Good-Minute SLO Compliance (Availability Lens A + Functional Intent Lens B), Band 2 Staleness-Interlocked Verdict Strip, Band 3 PSI Summary Signals, Band 4 Subsystem Impact (Memory, CPU, Storage, Network/Sockets), Band 5 Hard-Limit Headroom, Band 6 PID/Socket Attribution, Band 7 Continuous Event Timeline, and Band 8 Collapsed Context.",
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [
+    {
+      "asDropdown": false,
+      "icon": "book",
+      "includeVars": true,
+      "keepTime": true,
+      "tags": [],
+      "targetBlank": true,
+      "title": "SLI/SLO & Runbook Guide",
+      "tooltip": "Open the Linux Host & Per-Socket SLI/SLO & Runbook Design Specification",
+      "type": "link",
+      "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md"
+    },
+    {
+      "asDropdown": false,
+      "icon": "doc",
+      "includeVars": true,
+      "keepTime": true,
+      "tags": [],
+      "targetBlank": true,
+      "title": "Severity Glossary",
+      "tooltip": "Unified 4-Level Severity Scale & Term Glossary",
+      "type": "link",
+      "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#glossary-and-unified-severity-scale"
+    },
+    {
+      "asDropdown": false,
+      "icon": "external link",
+      "includeVars": false,
+      "keepTime": false,
+      "tags": [],
+      "targetBlank": true,
+      "title": "Live host_stats UI (:8765)",
+      "tooltip": "Open the companion host_stats Desktop/Web Telemetry UI",
+      "type": "link",
+      "url": "http://127.0.0.1:8765/"
+    }
+  ],
+  "panels": [
+    {
+      "gridPos": {
+        "h": 3,
+        "w": 16,
+        "x": 0,
+        "y": 0
+      },
+      "id": 1,
+      "options": {
+        "code": {
+          "language": "markdown",
+          "showLineNumbers": false,
+          "showMiniMap": false
+        },
+        "content": "### Linux Host & Per-Socket Health Dashboard (`pmdalinux` Domain 60 + `pmdaproc` + `pmdasockets` \u2022 4K 16:9 Widescreen Layout)\n**Audience:** On-call engineer, incident commander, platform/service owner \u00b7 **Question Answered:** *Are we meeting user expectations (`% of good minutes`), what is this host's verdict, which subsystem is hurting, and which process or TCP socket is causing it?* \u00b7 **Time Zone:** Local (`Australia/Melbourne` AEDT/AEST) + `UTC` \u00b7 **Native Resolution:** `10s` PCP / `1m` Incident View (`180` points over `3h`) \u00b7 **90d SLO Range:** `4h` step\n\n\ud83d\udcd6 **[Unified Severity Glossary (Critical \u00b7 Warning \u00b7 Watch \u00b7 OK \u00b7 Unknown)](https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#glossary-and-unified-severity-scale)** \u00b7 \ud83d\udcd8 **[SLI/SLO & Runbook Specification](https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md)** \u00b7 \ud83d\udda5\ufe0f **[Live `host_stats` Micro-Widget & Flyout UI](http://127.0.0.1:8765/)**",
+        "mode": "markdown"
+      },
+      "title": "0. Header \u2014 Purpose, Audience, Time Zone & Navigation",
+      "type": "text"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Subtitle: Telemetry freshness (<=30s), PSI availability, and whether per-socket tcp_info data (pmdasockets) is present | Bad direction: Stale (>30s) -> Grey Unknown; host-wide only -> Watch.\nPCP Metrics: kernel.all.uptime, network.persocket.round_trip.rtt\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-0-header-and-coverage-interlock",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "options": {
+                "0": {
+                  "color": "#6b7280",
+                  "index": 0,
+                  "text": "UNKNOWN (Stale >30s / Agent Down)"
+                }
+              },
+              "type": "value"
+            },
+            {
+              "options": {
+                "1": {
+                  "color": "#0284c7",
+                  "index": 1,
+                  "text": "REPORTING 1/1 \u00b7 HOST-WIDE ONLY (pmdasockets not installed)"
+                }
+              },
+              "type": "value"
+            },
+            {
+              "options": {
+                "2": {
+                  "color": "#059669",
+                  "index": 2,
+                  "text": "REPORTING 1/1 \u00b7 FULL (PSI + per-socket tcp_info)"
+                }
+              },
+              "type": "value"
+            }
+          ],
+          "noValue": "UNKNOWN (Stale / Missing)",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#6b7280",
+                "value": null
+              },
+              {
+                "color": "#0284c7",
+                "value": 1
+              },
+              {
+                "color": "#059669",
+                "value": 2
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 8,
+        "x": 16,
+        "y": 0
+      },
+      "id": 2,
+      "links": [
+        {
+          "title": "Evidence & Runbook",
+          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-0-header-and-coverage-interlock",
+          "targetBlank": true
+        }
+      ],
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value_and_name"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "(time() - max by(host) (timestamp(kernel_all_uptime{host=~\"$host\"})) <= bool 30) * on(host) (1 + ((count by(host) (network_persocket_round_trip_rtt{host=~\"$host\"}) > bool 0) or on(host) (0 * max by(host) (hinv_ncpu{host=~\"$host\"}))))",
+          "legendFormat": "{{host}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Coverage, Freshness & Per-Socket Mode (Reporting N of M)",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Subtitle: Good minutes as a % of judged minutes over rolling 28d (40,320m), shown over 90d at 4h step | Bad direction: Below 99.5% dashed objective line.\nLens A (Availability & Resilience): Pipeline + Host Compute/Mem/Disk + Per-Socket Transport (`slo:pcp_linux_lens_a_availability:compliance_28d_pct`).\nLens B (Functional Intent & Value): 6-Domain Completeness + Same-Minute Process/Socket Attribution + tcp_info Fidelity (`slo:pcp_linux_lens_b_intent:compliance_28d_pct`).\nNote: Fixed y-axis 98.5%..100% (documented exception to zero-based axis rule so 99.5% objective is clearly visible).\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-1-slo-compliance-and-error-budget",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": true,
+            "axisCenteredZero": false,
+            "axisLabel": "percent",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "gradientMode": "none",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            " stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "line+area"
+            }
+          },
+          "min": 98.5,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#38bdf8",
+                "value": null
+              },
+              {
+                "color": "#d97706",
+                "value": 99.5
+              },
+              {
+                "color": "#dc2626",
+                "value": 99.0
+              }
+            ]
+          },
+          "unit": "percent",
+          "max": 100.0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 7,
+        "x": 0,
+        "y": 3
+      },
+      "id": 3,
+      "links": [
+        {
+          "title": "Open Subsystem Runbook & Metric Specification",
+          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-1-slo-compliance-and-error-budget",
+          "targetBlank": true
+        }
+      ],
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "slo:pcp_linux_lens_a_availability:compliance_28d_pct{host=~\"$host\"}",
+          "legendFormat": "Lens A \u2014 Availability & Resilience (% Good Mins)",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "slo:pcp_linux_lens_b_intent:compliance_28d_pct{host=~\"$host\"}",
+          "legendFormat": "Lens B \u2014 Functional Intent & Attribution (% Good Mins)",
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "vector(99.5)",
+          "legendFormat": "SLO Objective (99.50% = max 201 bad mins / 28d)",
+          "refId": "C"
+        }
+      ],
+      "title": "1A. Are we meeting user expectations over the rolling 28-day window? (% of Good Minutes \u2014 Lens A & Lens B)",
+      "type": "timeseries",
+      "timeFrom": "90d",
+      "interval": "4h"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Subtitle: Remaining error budget in integer minutes (201m allowed at 99.5% over 40,320m; recovers as bad minutes age past 28d) | Bad direction: <= 0 minutes.\nPCP Recording Rules: slo:pcp_linux_lens_a_availability:budget_remaining_28d_min, slo:pcp_linux_lens_b_intent:budget_remaining_28d_min\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-1-slo-compliance-and-error-budget",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": true,
+            "axisCenteredZero": false,
+            "axisLabel": "m",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "gradientMode": "none",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            " stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "line+area"
+            }
+          },
+          "min": -20.0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#38bdf8",
+                "value": null
+              },
+              {
+                "color": "#d97706",
+                "value": 40.0
+              },
+              {
+                "color": "#dc2626",
+                "value": 0.0
+              }
+            ]
+          },
+          "unit": "m",
+          "max": 210.0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 6,
+        "x": 7,
+        "y": 3
+      },
+      "id": 4,
+      "links": [
+        {
+          "title": "Open Subsystem Runbook & Metric Specification",
+          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-1-slo-compliance-and-error-budget",
+          "targetBlank": true
+        }
+      ],
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "slo:pcp_linux_lens_a_availability:budget_remaining_28d_min{host=~\"$host\"}",
+          "legendFormat": "Lens A Budget Left (min / 201m)",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "slo:pcp_linux_lens_b_intent:budget_remaining_28d_min{host=~\"$host\"}",
+          "legendFormat": "Lens B Intent Budget Left (min / 201m)",
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "vector(0)",
+          "legendFormat": "Budget Exhausted Floor (0 min)",
+          "refId": "C"
+        }
+      ],
+      "title": "1B. How many minutes of 28-day error budget remain? (Integer Minutes out of 201m Budget)",
+      "type": "timeseries",
+      "timeFrom": "90d",
+      "interval": "4h"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Subtitle: Count of bad minutes per 5m bucket over the active incident window, aligned with impact graphs below | Bad direction: higher (>=1 bad min in 5m + >=4 in 1h pages Fast Burn).\nPCP Recording Rules: slo:pcp_linux_lens_a_availability:bad_min_5m, slo:pcp_linux_lens_b_intent:bad_min_5m\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#multi-window-burn-rate-alerting",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": true,
+            "axisCenteredZero": false,
+            "axisLabel": "m",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "gradientMode": "none",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            " stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "line+area"
+            }
+          },
+          "min": 0.0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#38bdf8",
+                "value": null
+              },
+              {
+                "color": "#d97706",
+                "value": 1.0
+              },
+              {
+                "color": "#dc2626",
+                "value": 4.0
+              }
+            ]
+          },
+          "unit": "m",
+          "max": 5.0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 6,
+        "x": 13,
+        "y": 3
+      },
+      "id": 5,
+      "links": [
+        {
+          "title": "Open Subsystem Runbook & Metric Specification",
+          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#multi-window-burn-rate-alerting",
+          "targetBlank": true
+        }
+      ],
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "slo:pcp_linux_lens_a_availability:bad_min_5m{host=~\"$host\"}",
+          "legendFormat": "Lens A Bad Mins / 5m (Availability & Resilience)",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "slo:pcp_linux_lens_b_intent:bad_min_5m{host=~\"$host\"}",
+          "legendFormat": "Lens B Bad Mins / 5m (Intent, Coverage & Attribution)",
+          "refId": "B"
+        }
+      ],
+      "title": "1C. Are expectations being missed right now? (Bad Minutes per 5-Minute Window, 0..5m Bars)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Subtitle: All 10 SLIs (SLI-A1..A7 Availability + SLI-B1..B3 Intent) with 28d % Good Minutes, Budget Left (min), Last-1h Bad Mins, and Unknown Share % (>5% = Low Confidence) | Bad direction: lower compliance or >5% unknown.\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#sli-and-slo-registry-table",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "inspect": false
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#059669",
+                "value": null
+              },
+              {
+                "color": "#d97706",
+                "value": 80
+              },
+              {
+                "color": "#dc2626",
+                "value": 92
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 5,
+        "x": 19,
+        "y": 3
+      },
+      "id": 6,
+      "links": [
+        {
+          "title": "Attribution & SLO Runbook",
+          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#sli-and-slo-registry-table",
+          "targetBlank": true
+        }
+      ],
+      "options": {
+        "cellHeight": "sm",
+        "footer": {
+          "countRows": false,
+          "fields": "",
+          "reducer": [
+            "sum"
+          ],
+          "show": false
+        },
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sort(100 * sum_over_time({__name__=~\"sli:pcp_linux_.*:good_min\", host=~\"$host\"}[28d]) / clamp_min(sum_over_time({__name__=~\"sli:pcp_linux_.*:good_min\", host=~\"$host\"}[28d]) + sum_over_time({__name__=~\"sli:pcp_linux_.*:bad_min\", host=~\"$host\"}[28d]), 1))",
+          "format": "table",
+          "instant": true,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "100 * sum_over_time(slo:pcp_linux_lens_a_availability:unknown_min{host=~\"$host\"}[28d]) / 40320",
+          "format": "table",
+          "instant": true,
+          "refId": "B"
+        }
+      ],
+      "title": "1D. Per-SLI Compliance, Error Budget & Unknown Minute Share (Worst-First Table)",
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Subtitle: Overall host resource impact verdict with 30s staleness interlock | Bad direction: Warning (3) or Critical (4); Grey Unknown (0) if stale >30s.\nPCP Metrics: kernel.all.pressure.{cpu,memory,io}.*.total, mem.util.available, mem.util.swap{Total,Free}, filesys.full\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-2-verdict-strip-and-staleness-interlock",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "options": {
+                "0": {
+                  "color": "#6b7280",
+                  "index": 0,
+                  "text": "UNKNOWN (Stale >30s)"
+                }
+              },
+              "type": "value"
+            },
+            {
+              "options": {
+                "1": {
+                  "color": "#059669",
+                  "index": 1,
+                  "text": "OK (Healthy)"
+                }
+              },
+              "type": "value"
+            },
+            {
+              "options": {
+                "2": {
+                  "color": "#0284c7",
+                  "index": 2,
+                  "text": "WATCH (Early Contention)"
+                }
+              },
+              "type": "value"
+            },
+            {
+              "options": {
+                "3": {
+                  "color": "#d97706",
+                  "index": 3,
+                  "text": "WARNING (Degraded)"
+                }
+              },
+              "type": "value"
+            },
+            {
+              "options": {
+                "4": {
+                  "color": "#dc2626",
+                  "index": 4,
+                  "text": "CRITICAL (Impaired / Hurting Now)"
+                }
+              },
+              "type": "value"
+            }
+          ],
+          "noValue": "UNKNOWN (Stale / Missing)",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#6b7280",
+                "value": null
+              },
+              {
+                "color": "#059669",
+                "value": 1
+              },
+              {
+                "color": "#0284c7",
+                "value": 2
+              },
+              {
+                "color": "#d97706",
+                "value": 3
+              },
+              {
+                "color": "#dc2626",
+                "value": 4
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 5,
+        "x": 0,
+        "y": 8
+      },
+      "id": 7,
+      "links": [
+        {
+          "title": "Evidence & Runbook",
+          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-2-verdict-strip-and-staleness-interlock",
+          "targetBlank": true
+        }
+      ],
+      "options": {
+        "colorMode": "background",
+        "graphMode": "area",
+        "justifyMode": "center",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value_and_name"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "(time() - max by(host) (timestamp(kernel_all_uptime{host=~\"$host\"})) <= bool 30) * on(host) (1 + clamp_max(clamp_max((max by(host) (rate(kernel_all_pressure_cpu_some_total{host=~\"$host\"}[$__rate_interval])) / 1e4 > bool 10) + on(host) ((100 * ((max by(host) (mem_physmem{host=~\"$host\"}) - max by(host) (mem_util_available{host=~\"$host\"})) + (max by(host) (mem_util_swapTotal{host=~\"$host\"}) - max by(host) (mem_util_swapFree{host=~\"$host\"}))) / clamp_min(max by(host) (mem_physmem{host=~\"$host\"}) + max by(host) (mem_util_swapTotal{host=~\"$host\"}), 1)) > bool 80), 1) + on(host) clamp_max((max by(host) (rate(kernel_all_pressure_cpu_some_total{host=~\"$host\"}[$__rate_interval])) / 1e4 > bool 25) + on(host) (max by(host) (rate(kernel_all_pressure_io_some_total{host=~\"$host\"}[$__rate_interval])) / 1e4 > bool 40) + on(host) ((100 * ((max by(host) (mem_physmem{host=~\"$host\"}) - max by(host) (mem_util_available{host=~\"$host\"})) + (max by(host) (mem_util_swapTotal{host=~\"$host\"}) - max by(host) (mem_util_swapFree{host=~\"$host\"}))) / clamp_min(max by(host) (mem_physmem{host=~\"$host\"}) + max by(host) (mem_util_swapTotal{host=~\"$host\"}), 1)) > bool 85), 1) + on(host) clamp_max((max by(host) (rate(kernel_all_pressure_memory_full_total{host=~\"$host\"}[$__rate_interval])) / 1e4 > bool 10) + on(host) ((100 * ((max by(host) (mem_physmem{host=~\"$host\"}) - max by(host) (mem_util_available{host=~\"$host\"})) + (max by(host) (mem_util_swapTotal{host=~\"$host\"}) - max by(host) (mem_util_swapFree{host=~\"$host\"}))) / clamp_min(max by(host) (mem_physmem{host=~\"$host\"}) + max by(host) (mem_util_swapTotal{host=~\"$host\"}), 1)) >= bool 92) + on(host) (max by(host) (filesys_full{host=~\"$host\"}) >= bool 90), 1), 1) + clamp_max(clamp_max((max by(host) (rate(kernel_all_pressure_cpu_some_total{host=~\"$host\"}[$__rate_interval])) / 1e4 > bool 25) + on(host) (max by(host) (rate(kernel_all_pressure_io_some_total{host=~\"$host\"}[$__rate_interval])) / 1e4 > bool 40) + on(host) ((100 * ((max by(host) (mem_physmem{host=~\"$host\"}) - max by(host) (mem_util_available{host=~\"$host\"})) + (max by(host) (mem_util_swapTotal{host=~\"$host\"}) - max by(host) (mem_util_swapFree{host=~\"$host\"}))) / clamp_min(max by(host) (mem_physmem{host=~\"$host\"}) + max by(host) (mem_util_swapTotal{host=~\"$host\"}), 1)) > bool 85), 1) + on(host) clamp_max((max by(host) (rate(kernel_all_pressure_memory_full_total{host=~\"$host\"}[$__rate_interval])) / 1e4 > bool 10) + on(host) ((100 * ((max by(host) (mem_physmem{host=~\"$host\"}) - max by(host) (mem_util_available{host=~\"$host\"})) + (max by(host) (mem_util_swapTotal{host=~\"$host\"}) - max by(host) (mem_util_swapFree{host=~\"$host\"}))) / clamp_min(max by(host) (mem_physmem{host=~\"$host\"}) + max by(host) (mem_util_swapTotal{host=~\"$host\"}), 1)) >= bool 92) + on(host) (max by(host) (filesys_full{host=~\"$host\"}) >= bool 90), 1), 1) + clamp_max(clamp_max((max by(host) (rate(kernel_all_pressure_memory_full_total{host=~\"$host\"}[$__rate_interval])) / 1e4 > bool 10) + on(host) ((100 * ((max by(host) (mem_physmem{host=~\"$host\"}) - max by(host) (mem_util_available{host=~\"$host\"})) + (max by(host) (mem_util_swapTotal{host=~\"$host\"}) - max by(host) (mem_util_swapFree{host=~\"$host\"}))) / clamp_min(max by(host) (mem_physmem{host=~\"$host\"}) + max by(host) (mem_util_swapTotal{host=~\"$host\"}), 1)) >= bool 92) + on(host) (max by(host) (filesys_full{host=~\"$host\"}) >= bool 90), 1), 1))",
+          "legendFormat": "Host Impact Verdict",
+          "refId": "A"
+        }
+      ],
+      "title": "2A. Host Verdict: Hurting Now? (Resource Impact)",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Subtitle: Is the observability service (pmcd, pmdalinux, pmdaproc, pmdasockets, pmie, host_stats) alive, fresh, and <2% CPU overhead? | Bad direction: Warning/Critical.\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#lens-a-availability-and-resilience-slis",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "options": {
+                "0": {
+                  "color": "#6b7280",
+                  "index": 0,
+                  "text": "UNKNOWN (Stale >30s)"
+                }
+              },
+              "type": "value"
+            },
+            {
+              "options": {
+                "1": {
+                  "color": "#059669",
+                  "index": 1,
+                  "text": "OK (Healthy)"
+                }
+              },
+              "type": "value"
+            },
+            {
+              "options": {
+                "2": {
+                  "color": "#0284c7",
+                  "index": 2,
+                  "text": "WATCH (Early Contention)"
+                }
+              },
+              "type": "value"
+            },
+            {
+              "options": {
+                "3": {
+                  "color": "#d97706",
+                  "index": 3,
+                  "text": "WARNING (Degraded)"
+                }
+              },
+              "type": "value"
+            },
+            {
+              "options": {
+                "4": {
+                  "color": "#dc2626",
+                  "index": 4,
+                  "text": "CRITICAL (Impaired / Hurting Now)"
+                }
+              },
+              "type": "value"
+            }
+          ],
+          "noValue": "UNKNOWN (Stale / Missing)",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#6b7280",
+                "value": null
+              },
+              {
+                "color": "#059669",
+                "value": 1
+              },
+              {
+                "color": "#0284c7",
+                "value": 2
+              },
+              {
+                "color": "#d97706",
+                "value": 3
+              },
+              {
+                "color": "#dc2626",
+                "value": 4
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 5,
+        "x": 5,
+        "y": 8
+      },
+      "id": 8,
+      "links": [
+        {
+          "title": "Evidence & Runbook",
+          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#lens-a-availability-and-resilience-slis",
+          "targetBlank": true
+        }
+      ],
+      "options": {
+        "colorMode": "background",
+        "graphMode": "area",
+        "justifyMode": "center",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value_and_name"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "(time() - max by(host) (timestamp(kernel_all_uptime{host=~\"$host\"})) <= bool 30) * on(host) (1 + 3 * (1 - (sli:pcp_linux_avail_pipeline:good_min{host=~\"$host\"} * on(host) sli:pcp_linux_avail_freshness:good_min{host=~\"$host\"} * on(host) sli:pcp_linux_avail_overhead:good_min{host=~\"$host\"})))",
+          "legendFormat": "Availability Lens (SLI-A1..A3)",
+          "refId": "A"
+        }
+      ],
+      "title": "2B. Availability Lens: Telemetry & Rule Engine",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Subtitle: Did the system deliver all 6 domains, attribute culprit processes/sockets in the same minute, and carry a measured RTT on established sockets? | Bad direction: Warning/Critical.\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#lens-b-functional-intent-and-value-slis",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "options": {
+                "0": {
+                  "color": "#6b7280",
+                  "index": 0,
+                  "text": "UNKNOWN (Stale >30s)"
+                }
+              },
+              "type": "value"
+            },
+            {
+              "options": {
+                "1": {
+                  "color": "#059669",
+                  "index": 1,
+                  "text": "OK (Healthy)"
+                }
+              },
+              "type": "value"
+            },
+            {
+              "options": {
+                "2": {
+                  "color": "#0284c7",
+                  "index": 2,
+                  "text": "WATCH (Early Contention)"
+                }
+              },
+              "type": "value"
+            },
+            {
+              "options": {
+                "3": {
+                  "color": "#d97706",
+                  "index": 3,
+                  "text": "WARNING (Degraded)"
+                }
+              },
+              "type": "value"
+            },
+            {
+              "options": {
+                "4": {
+                  "color": "#dc2626",
+                  "index": 4,
+                  "text": "CRITICAL (Impaired / Hurting Now)"
+                }
+              },
+              "type": "value"
+            }
+          ],
+          "noValue": "UNKNOWN (Stale / Missing)",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#6b7280",
+                "value": null
+              },
+              {
+                "color": "#059669",
+                "value": 1
+              },
+              {
+                "color": "#0284c7",
+                "value": 2
+              },
+              {
+                "color": "#d97706",
+                "value": 3
+              },
+              {
+                "color": "#dc2626",
+                "value": 4
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 5,
+        "x": 10,
+        "y": 8
+      },
+      "id": 9,
+      "links": [
+        {
+          "title": "Evidence & Runbook",
+          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#lens-b-functional-intent-and-value-slis",
+          "targetBlank": true
+        }
+      ],
+      "options": {
+        "colorMode": "background",
+        "graphMode": "area",
+        "justifyMode": "center",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value_and_name"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "(time() - max by(host) (timestamp(kernel_all_uptime{host=~\"$host\"})) <= bool 30) * on(host) (1 + 3 * (1 - (sli:pcp_linux_intent_coverage:good_min{host=~\"$host\"} * on(host) sli:pcp_linux_intent_attribution:good_min{host=~\"$host\"} * on(host) sli:pcp_linux_intent_tcpinfo:good_min{host=~\"$host\"})))",
+          "legendFormat": "Functional Intent Lens (SLI-B1..B3)",
+          "refId": "A"
+        }
+      ],
+      "title": "2C. Intent Lens: 6-Domain Coverage, Attribution & tcp_info",
+      "type": "stat"
+    },
+    {
+      "gridPos": {
+        "h": 3,
+        "w": 9,
+        "x": 15,
+        "y": 8
+      },
+      "id": 10,
+      "options": {
+        "code": {
+          "language": "markdown",
+          "showLineNumbers": false,
+          "showMiniMap": false
+        },
+        "content": "#### 2D. What Is Wrong & Cause Hypothesis (Neutral Text \u2014 Never Colored as a Status Tile)\n- **Worst Subsystem Summary:** Inspect **Band 3 (Summary Signals / Pressure)** below to see whether **Memory**, **CPU/IRQ**, **Storage I/O**, or **Network/Sockets** crossed its dark-amber threshold first.\n- **Cause Class Hypothesis (with Confidence & Evidence Link):**\n  - *Hypothesis 1 \u2014 Unsupportable Workload (Demand Spike):* High stall pressure (`PSI > threshold`) accompanied by a proportional surge in process CPU/I/O or outbound TCP segments \u2192 **[Verify in Band 6 Attribution Tables](#)**\n  - *Hypothesis 2 \u2014 Insufficient Resource / Hard-Limit Exhaustion:* Stall or allocation failure (memory backing pressure `> 92%` of RAM+swap, `filesys.full > 90%`, `vfs.files.count > 80%` of max) at normal workload volume \u2192 **[Verify in Band 5 Hard-Limit Headroom](#)**\n  - *Hypothesis 3 \u2014 Transient Fault / Driver or Peer Anomaly:* Sudden softirq/hardirq storm (`CPU-02`), NIC error burst (`NET-01`), or per-socket RTO backoff (`SCK-03`) correlated with a service/event transition \u2192 **[Verify in Band 7 Events](#)**",
+        "mode": "markdown"
+      },
+      "title": "2D. What Is Wrong & Cause Class Hypothesis (With Evidence Links)",
+      "type": "text"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Subtitle: Rate of kernel.all.pressure.memory.{some,full}.total as % of wall time | Bad direction: higher (Watch >=1% some, Critical >=10% some or any non-zero full).\nPCP Metrics: kernel.all.pressure.memory.some.total, kernel.all.pressure.memory.full.total (microsecond counters: % = rate / 1e4)\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-3-summary-signals-and-psi-pressure",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": true,
+            "axisCenteredZero": false,
+            "axisLabel": "percent",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "gradientMode": "none",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            " stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "line+area"
+            }
+          },
+          "min": 0.0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#38bdf8",
+                "value": null
+              },
+              {
+                "color": "#d97706",
+                "value": 1.0
+              },
+              {
+                "color": "#dc2626",
+                "value": 10.0
+              }
+            ]
+          },
+          "unit": "percent",
+          "max": 25.0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 8,
+        "x": 0,
+        "y": 11
+      },
+      "id": 11,
+      "links": [
+        {
+          "title": "Open Subsystem Runbook & Metric Specification",
+          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-3-summary-signals-and-psi-pressure",
+          "targetBlank": true
+        }
+      ],
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by(host) (rate(kernel_all_pressure_memory_some_total{host=~\"$host\"}[$__rate_interval])) / 1e4",
+          "legendFormat": "Memory Pressure \u2014 some (% wall time stalled)",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by(host) (rate(kernel_all_pressure_memory_full_total{host=~\"$host\"}[$__rate_interval])) / 1e4",
+          "legendFormat": "Memory Pressure \u2014 full (% wall time all tasks thrashing)",
+          "refId": "B"
+        }
+      ],
+      "title": "3A. Are tasks stalling for memory? (Memory Pressure: some & full % of wall time)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Subtitle: Rate of kernel.all.pressure.cpu.some.total and kernel.all.pressure.irq.full.total as % of wall time (irq+softirq share of CPU where /proc/pressure/irq is absent) | Bad direction: higher (Warning >=5%, Critical >=25% CPU some or >=15% IRQ full).\nPCP Metrics: kernel.all.pressure.cpu.some.total, kernel.all.pressure.irq.full.total, kernel.all.cpu.intr (Rules: PSI-01, PSI-04)\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-3-summary-signals-and-psi-pressure",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": true,
+            "axisCenteredZero": false,
+            "axisLabel": "percent",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "gradientMode": "none",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            " stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "line+area"
+            }
+          },
+          "min": 0.0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#38bdf8",
+                "value": null
+              },
+              {
+                "color": "#d97706",
+                "value": 5.0
+              },
+              {
+                "color": "#dc2626",
+                "value": 25.0
+              }
+            ]
+          },
+          "unit": "percent",
+          "max": 40.0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 8,
+        "x": 8,
+        "y": 11
+      },
+      "id": 12,
+      "links": [
+        {
+          "title": "Open Subsystem Runbook & Metric Specification",
+          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-3-summary-signals-and-psi-pressure",
+          "targetBlank": true
+        }
+      ],
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by(host) (rate(kernel_all_pressure_cpu_some_total{host=~\"$host\"}[$__rate_interval])) / 1e4",
+          "legendFormat": "CPU Pressure \u2014 some (% wall time runnable tasks delayed)",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "((max by(host) (rate(kernel_all_pressure_irq_full_total{host=~\"$host\"}[$__rate_interval])) / 1e4) or on(host) (max by(host) (rate(kernel_all_cpu_intr{host=~\"$host\"}[$__rate_interval])) / 10 / on(host) max by(host) (hinv_ncpu{host=~\"$host\"})))",
+          "legendFormat": "IRQ Pressure \u2014 full (% wall time in hardirq + softirq)",
+          "refId": "B"
+        }
+      ],
+      "title": "3B. Are runnable tasks stalling for a CPU or preempted by IRQ handling? (CPU & IRQ Pressure %)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Subtitle: Rate of kernel.all.pressure.io.{some,full}.total as % of wall time | Bad direction: higher (Warning >=10% some, Critical >=40% some or >=20% full).\nPCP Metrics: kernel.all.pressure.io.some.total, kernel.all.pressure.io.full.total (Rule: PSI-03)\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-3-summary-signals-and-psi-pressure",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": true,
+            "axisCenteredZero": false,
+            "axisLabel": "percent",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "gradientMode": "none",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            " stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "line+area"
+            }
+          },
+          "min": 0.0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#38bdf8",
+                "value": null
+              },
+              {
+                "color": "#d97706",
+                "value": 10.0
+              },
+              {
+                "color": "#dc2626",
+                "value": 40.0
+              }
+            ]
+          },
+          "unit": "percent",
+          "max": 50.0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 8,
+        "x": 16,
+        "y": 11
+      },
+      "id": 13,
+      "links": [
+        {
+          "title": "Open Subsystem Runbook & Metric Specification",
+          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-3-summary-signals-and-psi-pressure",
+          "targetBlank": true
+        }
+      ],
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by(host) (rate(kernel_all_pressure_io_some_total{host=~\"$host\"}[$__rate_interval])) / 1e4",
+          "legendFormat": "I/O Pressure \u2014 some (% wall time >=1 task blocked on disk)",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by(host) (rate(kernel_all_pressure_io_full_total{host=~\"$host\"}[$__rate_interval])) / 1e4",
+          "legendFormat": "I/O Pressure \u2014 full (% wall time host I/O-bound)",
+          "refId": "B"
+        }
+      ],
+      "title": "3C. Are threads blocked waiting on disk I/O completion? (Storage I/O Pressure: some & full %)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Subtitle: Major page faults (pages read from disk to satisfy a fault) and swap-in pages per second | Bad direction: higher (Warning >=50 pages/s, Critical >=250 pages/s under memory pressure, Rule MEM-03).\nPCP Metrics: mem.vmstat.pgmajfault, mem.vmstat.pswpin\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4a-memory-impact",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": true,
+            "axisCenteredZero": false,
+            "axisLabel": "ops",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "gradientMode": "none",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            " stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "line+area"
+            }
+          },
+          "min": 0.0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#38bdf8",
+                "value": null
+              },
+              {
+                "color": "#d97706",
+                "value": 50.0
+              },
+              {
+                "color": "#dc2626",
+                "value": 250.0
+              }
+            ]
+          },
+          "unit": "ops",
+          "max": 400.0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 6,
+        "x": 0,
+        "y": 16
+      },
+      "id": 14,
+      "links": [
+        {
+          "title": "Open Subsystem Runbook & Metric Specification",
+          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4a-memory-impact",
+          "targetBlank": true
+        }
+      ],
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "rate(mem_vmstat_pgmajfault{host=~\"$host\"}[$__rate_interval])",
+          "legendFormat": "Major Page Faults / sec (mem.vmstat.pgmajfault)",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "rate(mem_vmstat_pswpin{host=~\"$host\"}[$__rate_interval])",
+          "legendFormat": "Swap Pages In / sec (mem.vmstat.pswpin)",
+          "refId": "B"
+        }
+      ],
+      "title": "4A.1 Are tasks stalling on major page faults or swap-in? (Pages/sec)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Subtitle: Dirty pages waiting to be written back, and pages under active writeback, as % of RAM | Bad direction: higher (Warning >=10% of RAM, Critical >=15% of RAM, Rule MEM-06).\nPCP Metrics: mem.util.dirty, mem.util.writeback, mem.physmem\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4a-memory-impact",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": true,
+            "axisCenteredZero": false,
+            "axisLabel": "percent",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "gradientMode": "none",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            " stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "line+area"
+            }
+          },
+          "min": 0.0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#38bdf8",
+                "value": null
+              },
+              {
+                "color": "#d97706",
+                "value": 10.0
+              },
+              {
+                "color": "#dc2626",
+                "value": 15.0
+              }
+            ]
+          },
+          "unit": "percent",
+          "max": 30.0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 6,
+        "x": 6,
+        "y": 16
+      },
+      "id": 15,
+      "links": [
+        {
+          "title": "Open Subsystem Runbook & Metric Specification",
+          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4a-memory-impact",
+          "targetBlank": true
+        }
+      ],
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "100 * max by(host) (mem_util_dirty{host=~\"$host\"}) / clamp_min(max by(host) (mem_physmem{host=~\"$host\"}), 1)",
+          "legendFormat": "Dirty Pages (% of RAM)",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "100 * max by(host) (mem_util_writeback{host=~\"$host\"}) / clamp_min(max by(host) (mem_physmem{host=~\"$host\"}), 1)",
+          "legendFormat": "Under Writeback (% of RAM)",
+          "refId": "B"
+        }
+      ],
+      "title": "4A.2 Is dirty page cache building a writeback backlog? (Dirty & Writeback % of RAM)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Subtitle: Allocation stalls per second \u2014 tasks forced to reclaim memory themselves because kswapd could not keep up (the Linux signal of working-set trimming under pressure) | Bad direction: higher (Warning >=1/s, Critical >=10/s, Rule PSI-02).\nPCP Metrics: mem.vmstat.allocstall_{normal,movable,dma32}\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4a-memory-impact",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": true,
+            "axisCenteredZero": false,
+            "axisLabel": "short",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "bars",
+            "fillOpacity": 70,
+            "gradientMode": "none",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            " stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "line+area"
+            }
+          },
+          "min": 0.0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#38bdf8",
+                "value": null
+              },
+              {
+                "color": "#d97706",
+                "value": 1.0
+              },
+              {
+                "color": "#dc2626",
+                "value": 10.0
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 6,
+        "x": 12,
+        "y": 16
+      },
+      "id": 16,
+      "links": [
+        {
+          "title": "Open Subsystem Runbook & Metric Specification",
+          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4a-memory-impact",
+          "targetBlank": true
+        }
+      ],
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "rate((sum by(host) ({__name__=~\"mem_vmstat_allocstall_.*\", host=~\"$host\"}))[$__rate_interval:])",
+          "legendFormat": "Allocation Stalls / sec (direct reclaim)",
+          "refId": "A"
+        }
+      ],
+      "title": "4A.3 Are tasks entering direct reclaim? (Allocation Stalls / sec)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Subtitle: Unreclaimable and reclaimable kernel slab as % of RAM | Bad direction: higher or steady upward slope of unreclaimable slab (Warning >=10% RAM, Critical >=15% RAM, Rule MEM-04).\nPCP Metrics: mem.util.slabUnreclaimable, mem.util.slabReclaimable, mem.physmem\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4a-memory-impact",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": true,
+            "axisCenteredZero": false,
+            "axisLabel": "percent",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "gradientMode": "none",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            " stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "line+area"
+            }
+          },
+          "min": 0.0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#38bdf8",
+                "value": null
+              },
+              {
+                "color": "#d97706",
+                "value": 10.0
+              },
+              {
+                "color": "#dc2626",
+                "value": 15.0
+              }
+            ]
+          },
+          "unit": "percent",
+          "max": 25.0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 6,
+        "x": 18,
+        "y": 16
+      },
+      "id": 17,
+      "links": [
+        {
+          "title": "Open Subsystem Runbook & Metric Specification",
+          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4a-memory-impact",
+          "targetBlank": true
+        }
+      ],
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "100 * max by(host) (mem_util_slabUnreclaimable{host=~\"$host\"}) / clamp_min(max by(host) (mem_physmem{host=~\"$host\"}), 1)",
+          "legendFormat": "Unreclaimable Slab (% of RAM)",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "100 * max by(host) (mem_util_slabReclaimable{host=~\"$host\"}) / clamp_min(max by(host) (mem_physmem{host=~\"$host\"}), 1)",
+          "legendFormat": "Reclaimable Slab (% of RAM)",
+          "refId": "B"
+        }
+      ],
+      "title": "4A.4 Is the kernel leaking slab memory? (Unreclaimable Slab % of RAM)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Subtitle: Host-wide softirq (deferred interrupt work), hardirq and hypervisor steal (vCPU runnable but not scheduled) as % of total CPU capacity | Bad direction: higher (interrupts: Warning >=8%, Critical >=15%, Rule CPU-02; steal: >10% breaches SLI-A4, Rule CPU-STEAL).\nPCP Metrics: kernel.all.cpu.irq.soft, kernel.all.cpu.irq.hard, kernel.all.cpu.steal (millisecond counters)\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4b-cpu-impact",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": true,
+            "axisCenteredZero": false,
+            "axisLabel": "percent",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "gradientMode": "none",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            " stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "line+area"
+            }
+          },
+          "min": 0.0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#38bdf8",
+                "value": null
+              },
+              {
+                "color": "#d97706",
+                "value": 8.0
+              },
+              {
+                "color": "#dc2626",
+                "value": 15.0
+              }
+            ]
+          },
+          "unit": "percent",
+          "max": 30.0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 6,
+        "x": 0,
+        "y": 21
+      },
+      "id": 18,
+      "links": [
+        {
+          "title": "Open Subsystem Runbook & Metric Specification",
+          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4b-cpu-impact",
+          "targetBlank": true
+        }
+      ],
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by(host) (rate(kernel_all_cpu_irq_soft{host=~\"$host\"}[$__rate_interval])) / 10 / on(host) max by(host) (hinv_ncpu{host=~\"$host\"})",
+          "legendFormat": "Softirq Time % (kernel.all.cpu.irq.soft)",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by(host) (rate(kernel_all_cpu_irq_hard{host=~\"$host\"}[$__rate_interval])) / 10 / on(host) max by(host) (hinv_ncpu{host=~\"$host\"})",
+          "legendFormat": "Hardirq Time % (kernel.all.cpu.irq.hard)",
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by(host) (rate(kernel_all_cpu_steal{host=~\"$host\"}[$__rate_interval])) / 10 / on(host) max by(host) (hinv_ncpu{host=~\"$host\"})",
+          "legendFormat": "Hypervisor Steal % (kernel.all.cpu.steal, SLI-A4 >10%)",
+          "refId": "C"
+        }
+      ],
+      "title": "4B.1 Are interrupts or the hypervisor stealing CPU time? (softirq, hardirq & steal %)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Subtitle: Per-CPU softirq + hardirq % for the top CPUs vs the median CPU. Diagnostic only: IRQ affinity often pins NIC receive softirq to one CPU by design, so the CPU verdict is PSI-led | Bad direction: any single CPU >=40% sustained (Rule CPU-02).\nPCP Metrics: kernel.percpu.cpu.irq.soft, kernel.percpu.cpu.irq.hard\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4b-cpu-impact",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": true,
+            "axisCenteredZero": false,
+            "axisLabel": "percent",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "gradientMode": "none",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            " stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "line+area"
+            }
+          },
+          "min": 0.0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#38bdf8",
+                "value": null
+              },
+              {
+                "color": "#d97706",
+                "value": 20.0
+              },
+              {
+                "color": "#dc2626",
+                "value": 40.0
+              }
+            ]
+          },
+          "unit": "percent",
+          "max": 60.0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 6,
+        "x": 6,
+        "y": 21
+      },
+      "id": 19,
+      "links": [
+        {
+          "title": "Open Subsystem Runbook & Metric Specification",
+          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4b-cpu-impact",
+          "targetBlank": true
+        }
+      ],
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "topk(8, (rate(kernel_percpu_cpu_irq_soft{host=~\"$host\"}[$__rate_interval]) + rate(kernel_percpu_cpu_irq_hard{host=~\"$host\"}[$__rate_interval])) / 10)",
+          "legendFormat": "CPU {{instname}} (softirq + hardirq %)",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "quantile by(host) (0.50, (rate(kernel_percpu_cpu_irq_soft{host=~\"$host\"}[$__rate_interval]) + rate(kernel_percpu_cpu_irq_hard{host=~\"$host\"}[$__rate_interval])) / 10)",
+          "legendFormat": "Median CPU (P50 softirq + hardirq %)",
+          "refId": "B"
+        }
+      ],
+      "title": "4B.2 Is a single CPU pinned by softirq or hardirq handling? (Top CPUs + Median %)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Subtitle: Runnable tasks divided by logical CPUs + 1m load per CPU (Linux load also counts uninterruptible D-state tasks) | Bad direction: higher (Warning >=1.0/CPU, Critical >=2.0/CPU, Rule CPU-05).\nPCP Metrics: kernel.all.runnable, hinv.ncpu, kernel.all.load\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4b-cpu-impact",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": true,
+            "axisCenteredZero": false,
+            "axisLabel": "short",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "gradientMode": "none",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            " stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "line+area"
+            }
+          },
+          "min": 0.0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#38bdf8",
+                "value": null
+              },
+              {
+                "color": "#d97706",
+                "value": 1.0
+              },
+              {
+                "color": "#dc2626",
+                "value": 2.0
+              }
+            ]
+          },
+          "unit": "short",
+          "max": 4.0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 6,
+        "x": 12,
+        "y": 21
+      },
+      "id": 20,
+      "links": [
+        {
+          "title": "Open Subsystem Runbook & Metric Specification",
+          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4b-cpu-impact",
+          "targetBlank": true
+        }
+      ],
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by(host) (kernel_all_runnable{host=~\"$host\"}) / clamp_min(max by(host) (hinv_ncpu{host=~\"$host\"}), 1)",
+          "legendFormat": "Runnable Tasks / Logical CPU (kernel.all.runnable / ncpu)",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by(host) (kernel_all_load{host=~\"$host\", instname=\"1 minute\"}) / clamp_min(max by(host) (hinv_ncpu{host=~\"$host\"}), 1)",
+          "legendFormat": "1m Load Average / Logical CPU",
+          "refId": "B"
+        }
+      ],
+      "title": "4B.3 Are runnable threads queuing for a processor? (Queue Length Divided by Logical CPUs)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Subtitle: P50 (median) and P01 (slowest) CPU clock as % of the highest clock seen in 24h. PCP has no nominal-max metric; on VMs /proc/cpuinfo MHz is static, so this stays at 100% | Bad direction: lower (<85% Watch, <75% Critical under load, Rule CPU-06).\nPCP Metrics: hinv.cpu.clock\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4b-cpu-impact",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": true,
+            "axisCenteredZero": false,
+            "axisLabel": "percent",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "gradientMode": "none",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            " stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "line+area"
+            }
+          },
+          "min": 0.0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#38bdf8",
+                "value": null
+              },
+              {
+                "color": "#d97706",
+                "value": 85.0
+              },
+              {
+                "color": "#dc2626",
+                "value": 75.0
+              }
+            ]
+          },
+          "unit": "percent",
+          "max": 110.0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 6,
+        "x": 18,
+        "y": 21
+      },
+      "id": 21,
+      "links": [
+        {
+          "title": "Open Subsystem Runbook & Metric Specification",
+          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4b-cpu-impact",
+          "targetBlank": true
+        }
+      ],
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "100 * quantile by(host) (0.50, hinv_cpu_clock{host=~\"$host\"}) / on(host) max by(host) (max_over_time(hinv_cpu_clock{host=~\"$host\"}[1d]))",
+          "legendFormat": "P50 CPU Clock (% of 24h Peak MHz)",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "100 * quantile by(host) (0.01, hinv_cpu_clock{host=~\"$host\"}) / on(host) max by(host) (max_over_time(hinv_cpu_clock{host=~\"$host\"}[1d]))",
+          "legendFormat": "P01 Slowest CPU Clock (% of 24h Peak MHz)",
+          "refId": "B"
+        }
+      ],
+      "title": "4B.4 Are CPUs running below their observed peak clock? (P50 vs P01 Core MHz % of 24h Peak)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Subtitle: Separate Read mode \u2014 P50 (median) and P99 (tail) of per-device mean read latency alongside each device's counter-derived mean (explicitly labelled 'mean' per Guide p.5) | Bad direction: higher (Warning >=15ms, Critical >=35ms).\nPCP Metrics: disk.dev.read_rawactive (ms counter), disk.dev.read\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4c-storage-impact",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": true,
+            "axisCenteredZero": false,
+            "axisLabel": "ms",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "gradientMode": "none",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            " stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "line+area"
+            }
+          },
+          "min": 0.0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#38bdf8",
+                "value": null
+              },
+              {
+                "color": "#d97706",
+                "value": 15.0
+              },
+              {
+                "color": "#dc2626",
+                "value": 35.0
+              }
+            ]
+          },
+          "unit": "ms",
+          "max": 60.0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 6,
+        "x": 0,
+        "y": 26
+      },
+      "id": 22,
+      "links": [
+        {
+          "title": "Open Subsystem Runbook & Metric Specification",
+          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4c-storage-impact",
+          "targetBlank": true
+        }
+      ],
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "quantile by(host) (0.50, rate(disk_dev_read_rawactive{host=~\"$host\"}[$__rate_interval]) / clamp_min(rate(disk_dev_read{host=~\"$host\"}[$__rate_interval]), 1))",
+          "legendFormat": "Read Latency P50 (Median ms)",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "quantile by(host) (0.99, rate(disk_dev_read_rawactive{host=~\"$host\"}[$__rate_interval]) / clamp_min(rate(disk_dev_read{host=~\"$host\"}[$__rate_interval]), 1))",
+          "legendFormat": "Read Latency P99 (Tail ms)",
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "rate(disk_dev_read_rawactive{host=~\"$host\"}[$__rate_interval]) / clamp_min(rate(disk_dev_read{host=~\"$host\"}[$__rate_interval]), 1)",
+          "legendFormat": "Disk {{instname}} Read Await (counter mean ms)",
+          "refId": "C"
+        }
+      ],
+      "title": "4C.1 How long do disk reads wait? (Read Latency: P50, P99 & Device Mean in ms)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Subtitle: Separate Write mode \u2014 P50 (median) and P99 (tail) of per-device mean write latency alongside each device's counter-derived mean (explicitly labelled 'mean' per Guide p.5) | Bad direction: higher (Warning >=15ms, Critical >=35ms).\nPCP Metrics: disk.dev.write_rawactive (ms counter), disk.dev.write\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4c-storage-impact",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": true,
+            "axisCenteredZero": false,
+            "axisLabel": "ms",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "gradientMode": "none",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            " stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "line+area"
+            }
+          },
+          "min": 0.0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#38bdf8",
+                "value": null
+              },
+              {
+                "color": "#d97706",
+                "value": 15.0
+              },
+              {
+                "color": "#dc2626",
+                "value": 35.0
+              }
+            ]
+          },
+          "unit": "ms",
+          "max": 60.0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 6,
+        "x": 6,
+        "y": 26
+      },
+      "id": 23,
+      "links": [
+        {
+          "title": "Open Subsystem Runbook & Metric Specification",
+          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4c-storage-impact",
+          "targetBlank": true
+        }
+      ],
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "quantile by(host) (0.50, rate(disk_dev_write_rawactive{host=~\"$host\"}[$__rate_interval]) / clamp_min(rate(disk_dev_write{host=~\"$host\"}[$__rate_interval]), 1))",
+          "legendFormat": "Write Latency P50 (Median ms)",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "quantile by(host) (0.99, rate(disk_dev_write_rawactive{host=~\"$host\"}[$__rate_interval]) / clamp_min(rate(disk_dev_write{host=~\"$host\"}[$__rate_interval]), 1))",
+          "legendFormat": "Write Latency P99 (Tail ms)",
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "rate(disk_dev_write_rawactive{host=~\"$host\"}[$__rate_interval]) / clamp_min(rate(disk_dev_write{host=~\"$host\"}[$__rate_interval]), 1)",
+          "legendFormat": "Disk {{instname}} Write Await (counter mean ms)",
+          "refId": "C"
+        }
+      ],
+      "title": "4C.2 How long do disk writes wait? (Write Latency: P50, P99 & Device Mean in ms)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Subtitle: Time-weighted mean request queue depth per device (disk.dev.aveq is a millisecond counter: rate / 1000 = mean depth) | Bad direction: higher (Warning >=2, Critical >4 sustained, Rule DSK-02).\nPCP Metrics: disk.dev.aveq\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4c-storage-impact",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": true,
+            "axisCenteredZero": false,
+            "axisLabel": "short",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "gradientMode": "none",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            " stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "line+area"
+            }
+          },
+          "min": 0.0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#38bdf8",
+                "value": null
+              },
+              {
+                "color": "#d97706",
+                "value": 2.0
+              },
+              {
+                "color": "#dc2626",
+                "value": 4.0
+              }
+            ]
+          },
+          "unit": "short",
+          "max": 10.0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 6,
+        "x": 12,
+        "y": 26
+      },
+      "id": 24,
+      "links": [
+        {
+          "title": "Open Subsystem Runbook & Metric Specification",
+          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4c-storage-impact",
+          "targetBlank": true
+        }
+      ],
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "rate(disk_dev_aveq{host=~\"$host\"}[$__rate_interval]) / 1000",
+          "legendFormat": "Disk {{instname}} Mean Queue Depth",
+          "refId": "A"
+        }
+      ],
+      "title": "4C.3 Are storage request queues backing up? (Per-Device Mean Queue Depth)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Subtitle: Share of wall time each device had I/O in flight (%util). Linux has no split-I/O counter; %util is the saturation signal it does expose. NVMe and RAID devices serve requests in parallel, so 100% there means busy, not necessarily saturated | Bad direction: higher (>80% Watch, >95% Critical sustained, Rule DSK-03).\nPCP Metrics: disk.dev.avactive (ms counter)\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4c-storage-impact",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": true,
+            "axisCenteredZero": false,
+            "axisLabel": "percent",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "gradientMode": "none",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            " stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "line+area"
+            }
+          },
+          "min": 0.0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#38bdf8",
+                "value": null
+              },
+              {
+                "color": "#d97706",
+                "value": 80.0
+              },
+              {
+                "color": "#dc2626",
+                "value": 95.0
+              }
+            ]
+          },
+          "unit": "percent",
+          "max": 100.0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 6,
+        "x": 18,
+        "y": 26
+      },
+      "id": 25,
+      "links": [
+        {
+          "title": "Open Subsystem Runbook & Metric Specification",
+          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4c-storage-impact",
+          "targetBlank": true
+        }
+      ],
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "rate(disk_dev_avactive{host=~\"$host\"}[$__rate_interval]) / 10",
+          "legendFormat": "Disk {{instname}} Busy (%util)",
+          "refId": "A"
+        }
+      ],
+      "title": "4C.4 Is a storage device saturated? (Per-Device Busy % / %util)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Subtitle: P50 (median) and P99 (tail) per-socket smoothed RTT across connected sockets (RTT > 0) from the kernel's tcp_info (Guide p.5: P50 & P99 together) | Bad direction: higher (Warning >=100ms, Critical >250ms, Rule SCK-01).\nPCP Metrics: network.persocket.round_trip.rtt (pmdasockets)\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4d-network-and-socket-impact",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": true,
+            "axisCenteredZero": false,
+            "axisLabel": "ms",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "gradientMode": "none",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            " stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "line+area"
+            }
+          },
+          "min": 0.0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#38bdf8",
+                "value": null
+              },
+              {
+                "color": "#d97706",
+                "value": 100.0
+              },
+              {
+                "color": "#dc2626",
+                "value": 250.0
+              }
+            ]
+          },
+          "unit": "ms",
+          "max": 350.0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 6,
+        "x": 0,
+        "y": 31
+      },
+      "id": 26,
+      "links": [
+        {
+          "title": "Open Subsystem Runbook & Metric Specification",
+          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4d-network-and-socket-impact",
+          "targetBlank": true
+        }
+      ],
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "quantile by(host) (0.50, network_persocket_round_trip_rtt{host=~\"$host\"} > 0)",
+          "legendFormat": "P50 Socket RTT (Typical Customer / Peer)",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "quantile by(host) (0.99, network_persocket_round_trip_rtt{host=~\"$host\"} > 0)",
+          "legendFormat": "P99 Socket RTT (Tail Customer / Peer)",
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by(host) (network_persocket_round_trip_rtt{host=~\"$host\"})",
+          "legendFormat": "Max Single-Socket RTT",
+          "refId": "C"
+        }
+      ],
+      "title": "4D.1 What is the per-socket TCP Round-Trip Time? (P50 Typical vs P99 Tail RTT in ms)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Subtitle: Rate of network.tcp.retranssegs / network.tcp.outsegs as % (Linux's Tcp counters cover IPv4 and IPv6 together) | Bad direction: higher (Warning >=0.5%, Critical >5% when outsegs >50/s, Rule NET-03).\nPCP Metrics: network.tcp.retranssegs, network.tcp.outsegs\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4d-network-and-socket-impact",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": true,
+            "axisCenteredZero": false,
+            "axisLabel": "percent",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "gradientMode": "none",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            " stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "line+area"
+            }
+          },
+          "min": 0.0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#38bdf8",
+                "value": null
+              },
+              {
+                "color": "#d97706",
+                "value": 0.5
+              },
+              {
+                "color": "#dc2626",
+                "value": 5.0
+              }
+            ]
+          },
+          "unit": "percent",
+          "max": 10.0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 6,
+        "x": 6,
+        "y": 31
+      },
+      "id": 27,
+      "links": [
+        {
+          "title": "Open Subsystem Runbook & Metric Specification",
+          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4d-network-and-socket-impact",
+          "targetBlank": true
+        }
+      ],
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "100 * rate(network_tcp_retranssegs{host=~\"$host\"}[$__rate_interval]) / clamp_min(rate(network_tcp_outsegs{host=~\"$host\"}[$__rate_interval]), 1)",
+          "legendFormat": "Host TCP Retransmit Ratio (%, IPv4 + IPv6)",
+          "refId": "A"
+        }
+      ],
+      "title": "4D.2 What percentage of outbound TCP segments are retransmitted? (Retransmit Ratio %)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Subtitle: TCP connection attempt failures + established resets per second (NET-04) and sockets with >=3 unrecovered retransmit timeouts (SCK-03) | Bad direction: higher (Warning >=5/s, Critical >25/s or any socket >=3 timeouts).\nPCP Metrics: network.tcp.attemptfails, network.tcp.estabresets, network.persocket.timer.retrans\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4d-network-and-socket-impact",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": true,
+            "axisCenteredZero": false,
+            "axisLabel": "ops",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "gradientMode": "none",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            " stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "line+area"
+            }
+          },
+          "min": 0.0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#38bdf8",
+                "value": null
+              },
+              {
+                "color": "#d97706",
+                "value": 5.0
+              },
+              {
+                "color": "#dc2626",
+                "value": 25.0
+              }
+            ]
+          },
+          "unit": "ops",
+          "max": 40.0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 6,
+        "x": 12,
+        "y": 31
+      },
+      "id": 28,
+      "links": [
+        {
+          "title": "Open Subsystem Runbook & Metric Specification",
+          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4d-network-and-socket-impact",
+          "targetBlank": true
+        }
+      ],
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "rate(network_tcp_attemptfails{host=~\"$host\"}[$__rate_interval]) + rate(network_tcp_estabresets{host=~\"$host\"}[$__rate_interval])",
+          "legendFormat": "TCP Attempt Fails + Estab Resets / sec (NET-04)",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "count by(host) (network_persocket_timer_retrans{host=~\"$host\"} >= 3) or on(host) (0 * max by(host) (hinv_ncpu{host=~\"$host\"}))",
+          "legendFormat": "Sockets With >=3 Retransmit Timeouts (SCK-03)",
+          "refId": "B"
+        }
+      ],
+      "title": "4D.3 Are TCP connections failing, resetting, or stuck in repeated retransmit timeouts?",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Subtitle: P50 (median) and P99 (tail) per-socket Send-Q and Recv-Q buffer backlog in KiB (single unit: KiB, Rule SCK-02) | Bad direction: higher (Warning >=256 KiB, Critical >=1024 KiB).\nPCP Metrics: network.persocket.sendq, network.persocket.recvq\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4d-network-and-socket-impact",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": true,
+            "axisCenteredZero": false,
+            "axisLabel": "kbytes",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "gradientMode": "none",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            " stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "line+area"
+            }
+          },
+          "min": 0.0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#38bdf8",
+                "value": null
+              },
+              {
+                "color": "#d97706",
+                "value": 256.0
+              },
+              {
+                "color": "#dc2626",
+                "value": 1024.0
+              }
+            ]
+          },
+          "unit": "kbytes",
+          "max": 1536.0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 6,
+        "x": 18,
+        "y": 31
+      },
+      "id": 29,
+      "links": [
+        {
+          "title": "Open Subsystem Runbook & Metric Specification",
+          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4d-network-and-socket-impact",
+          "targetBlank": true
+        }
+      ],
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "quantile by(host) (0.50, network_persocket_sendq{host=~\"$host\"}) / 1024",
+          "legendFormat": "P50 Socket Send-Q Backlog (KiB)",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "quantile by(host) (0.99, network_persocket_sendq{host=~\"$host\"}) / 1024",
+          "legendFormat": "P99 Socket Send-Q Backlog (KiB, SCK-02)",
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "quantile by(host) (0.99, network_persocket_recvq{host=~\"$host\"}) / 1024",
+          "legendFormat": "P99 Socket Recv-Q Backlog (KiB)",
+          "refId": "C"
+        }
+      ],
+      "title": "4D.4 Are sockets stalled in Send-Q or Recv-Q Buffer Backlog? (P50 & P99 Socket Backlog in KiB)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Subtitle: (RAM in use + swap in use) / (RAM + swap), and swap used %. Under the default heuristic overcommit the kernel does not enforce CommitLimit, so committed_AS / commitLimit is not an exhaustion signal; with vm.overcommit_memory=2 also chart mem.util.committed_AS / mem.util.commitLimit | Bad direction: higher (Warning >=85%, Critical >=92% -> OOM killer risk, Rule MEM-02).\nPCP Metrics: mem.physmem, mem.util.available, mem.util.swapTotal, mem.util.swapFree\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-5-hard-limit-headroom",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": true,
+            "axisCenteredZero": false,
+            "axisLabel": "percent",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "gradientMode": "none",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            " stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "line+area"
+            }
+          },
+          "min": 0.0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#38bdf8",
+                "value": null
+              },
+              {
+                "color": "#d97706",
+                "value": 85.0
+              },
+              {
+                "color": "#dc2626",
+                "value": 92.0
+              }
+            ]
+          },
+          "unit": "percent",
+          "max": 100.0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 6,
+        "x": 0,
+        "y": 36
+      },
+      "id": 30,
+      "links": [
+        {
+          "title": "Open Subsystem Runbook & Metric Specification",
+          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-5-hard-limit-headroom",
+          "targetBlank": true
+        }
+      ],
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "100 * ((max by(host) (mem_physmem{host=~\"$host\"}) - max by(host) (mem_util_available{host=~\"$host\"})) + (max by(host) (mem_util_swapTotal{host=~\"$host\"}) - max by(host) (mem_util_swapFree{host=~\"$host\"}))) / clamp_min(max by(host) (mem_physmem{host=~\"$host\"}) + max by(host) (mem_util_swapTotal{host=~\"$host\"}), 1)",
+          "legendFormat": "Memory Backing Pressure (% of RAM + Swap)",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "100 * (max by(host) (mem_util_swapTotal{host=~\"$host\"}) - max by(host) (mem_util_swapFree{host=~\"$host\"})) / clamp_min(max by(host) (mem_util_swapTotal{host=~\"$host\"}), 1)",
+          "legendFormat": "Swap Used (% of Swap)",
+          "refId": "B"
+        }
+      ],
+      "title": "5A. Is RAM + swap running out? (Memory Backing Pressure % \u2014 OOM Risk)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Subtitle: Percentage of capacity used on each writable local filesystem (read-only filesystems excluded) | Bad direction: higher (Warning >=80%, Critical >=90%, Rule DSK-01 / FS-01).\nPCP Metrics: filesys.full, filesys.readonly, filesys.avail, filesys.capacity\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-5-hard-limit-headroom",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": true,
+            "axisCenteredZero": false,
+            "axisLabel": "percent",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "gradientMode": "none",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            " stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "line+area"
+            }
+          },
+          "min": 0.0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#38bdf8",
+                "value": null
+              },
+              {
+                "color": "#d97706",
+                "value": 80.0
+              },
+              {
+                "color": "#dc2626",
+                "value": 90.0
+              }
+            ]
+          },
+          "unit": "percent",
+          "max": 100.0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 6,
+        "x": 6,
+        "y": 36
+      },
+      "id": 31,
+      "links": [
+        {
+          "title": "Open Subsystem Runbook & Metric Specification",
+          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-5-hard-limit-headroom",
+          "targetBlank": true
+        }
+      ],
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "filesys_full{host=~\"$host\"} unless on(host, instname) (filesys_readonly{host=~\"$host\"} == 1)",
+          "legendFormat": "Filesystem {{instname}} Used (%)",
+          "refId": "A"
+        }
+      ],
+      "title": "5B. Are local filesystems running out of space? (Filesystem Capacity Used %)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Subtitle: Open file handles as % of fs.file-max (PRC-01; no series when fs.file-max is unbounded) and tasks (processes + threads, which consume PIDs) as % of kernel.pid_max (PRC-03). Per-process RLIMIT_NOFILE usually bites first; see Band 6 | Bad direction: higher (>=80% Watch, >=95% Critical).\nPCP Metrics: vfs.files.count, vfs.files.max, kernel.all.nprocs, kernel.all.pid_max\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-5-hard-limit-headroom",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": true,
+            "axisCenteredZero": false,
+            "axisLabel": "percent",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "gradientMode": "none",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            " stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "line+area"
+            }
+          },
+          "min": 0.0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#38bdf8",
+                "value": null
+              },
+              {
+                "color": "#d97706",
+                "value": 80.0
+              },
+              {
+                "color": "#dc2626",
+                "value": 95.0
+              }
+            ]
+          },
+          "unit": "percent",
+          "max": 100.0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 6,
+        "x": 12,
+        "y": 36
+      },
+      "id": 32,
+      "links": [
+        {
+          "title": "Open Subsystem Runbook & Metric Specification",
+          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-5-hard-limit-headroom",
+          "targetBlank": true
+        }
+      ],
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "100 * max by(host) (vfs_files_count{host=~\"$host\"}) / (max by(host) (vfs_files_max{host=~\"$host\"}) > 0)",
+          "legendFormat": "Open File Handles (% of fs.file-max, PRC-01)",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "100 * max by(host) (kernel_all_nprocs{host=~\"$host\"}) / clamp_min(max by(host) (kernel_all_pid_max{host=~\"$host\"}), 1)",
+          "legendFormat": "Tasks (% of kernel.pid_max, PRC-03)",
+          "refId": "B"
+        }
+      ],
+      "title": "5C. Are open files or tasks approaching kernel limits?",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Subtitle: Count of TCP connections in CLOSE-WAIT (threshold 50, Rule SCK-04 / SOCK-04) and non-listening TCP connections as % of the default 28,232-port ephemeral range (net.ipv4.ip_local_port_range 32768-60999; adjust if tuned) | Bad direction: higher.\nPCP Metrics: network.tcpconn.*\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-5-hard-limit-headroom",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": true,
+            "axisCenteredZero": false,
+            "axisLabel": "short",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "gradientMode": "none",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            " stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "line+area"
+            }
+          },
+          "min": 0.0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#38bdf8",
+                "value": null
+              },
+              {
+                "color": "#d97706",
+                "value": 25.0
+              },
+              {
+                "color": "#dc2626",
+                "value": 50.0
+              }
+            ]
+          },
+          "unit": "short",
+          "max": 100.0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 6,
+        "x": 18,
+        "y": 36
+      },
+      "id": 33,
+      "links": [
+        {
+          "title": "Open Subsystem Runbook & Metric Specification",
+          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-5-hard-limit-headroom",
+          "targetBlank": true
+        }
+      ],
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "network_tcpconn_close_wait{host=~\"$host\"}",
+          "legendFormat": "CLOSE-WAIT Sockets (Count, SCK-04 >50)",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "100 * (max by(host) (network_tcpconn_established{host=~\"$host\"}) + max by(host) (network_tcpconn_syn_sent{host=~\"$host\"}) + max by(host) (network_tcpconn_syn_recv{host=~\"$host\"}) + max by(host) (network_tcpconn_fin_wait1{host=~\"$host\"}) + max by(host) (network_tcpconn_fin_wait2{host=~\"$host\"}) + max by(host) (network_tcpconn_time_wait{host=~\"$host\"}) + max by(host) (network_tcpconn_close_wait{host=~\"$host\"}) + max by(host) (network_tcpconn_last_ack{host=~\"$host\"}) + max by(host) (network_tcpconn_closing{host=~\"$host\"})) / 28232",
+          "legendFormat": "Active TCP Connections (% of 28,232 Ephemeral Ports)",
+          "refId": "B"
+        }
+      ],
+      "title": "5D. Are CLOSE-WAIT socket leaks or Ephemeral Port exhaustion accumulating?",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Subtitle: Top 10 processes by CPU % of host and page fault rate. Needs pmdaproc access for the scraping client (pmproxy is unauthenticated) | Delivers Intent SLI-B2.\nPCP Metrics: proc.psinfo.{utime,stime,maj_flt,minflt}\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-6-attribution-who-is-causing-it",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "inspect": false
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#059669",
+                "value": null
+              },
+              {
+                "color": "#d97706",
+                "value": 80
+              },
+              {
+                "color": "#dc2626",
+                "value": 92
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 8,
+        "x": 0,
+        "y": 41
+      },
+      "id": 34,
+      "links": [
+        {
+          "title": "Attribution & SLO Runbook",
+          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-6-attribution-who-is-causing-it",
+          "targetBlank": true
+        }
+      ],
+      "options": {
+        "cellHeight": "sm",
+        "footer": {
+          "countRows": false,
+          "fields": "",
+          "reducer": [
+            "sum"
+          ],
+          "show": false
+        },
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "topk(10, (rate(proc_psinfo_utime{host=~\"$host\"}[$__rate_interval]) + rate(proc_psinfo_stime{host=~\"$host\"}[$__rate_interval])) / 10 / on(host) group_left max by(host) (hinv_ncpu{host=~\"$host\"}))",
+          "format": "table",
+          "instant": true,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "topk(10, rate(proc_psinfo_maj_flt{host=~\"$host\"}[$__rate_interval]) + rate(proc_psinfo_minflt{host=~\"$host\"}[$__rate_interval]))",
+          "format": "table",
+          "instant": true,
+          "refId": "B"
+        }
+      ],
+      "title": "6A. Which processes are driving CPU time and page faults? (Top 10 by CPU & Faults)",
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Subtitle: Top 10 processes by resident set size and read+write I/O throughput. Needs pmdaproc access for the scraping client | Delivers Intent SLI-B2.\nPCP Metrics: proc.memory.rss (Kbyte), proc.io.{read_bytes,write_bytes}\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-6-attribution-who-is-causing-it",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "inspect": false
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#059669",
+                "value": null
+              },
+              {
+                "color": "#d97706",
+                "value": 80
+              },
+              {
+                "color": "#dc2626",
+                "value": 92
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 8,
+        "x": 8,
+        "y": 41
+      },
+      "id": 35,
+      "links": [
+        {
+          "title": "Attribution & SLO Runbook",
+          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-6-attribution-who-is-causing-it",
+          "targetBlank": true
+        }
+      ],
+      "options": {
+        "cellHeight": "sm",
+        "footer": {
+          "countRows": false,
+          "fields": "",
+          "reducer": [
+            "sum"
+          ],
+          "show": false
+        },
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "topk(10, proc_memory_rss{host=~\"$host\"} * 1024)",
+          "format": "table",
+          "instant": true,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "topk(10, rate(proc_io_read_bytes{host=~\"$host\"}[$__rate_interval]) + rate(proc_io_write_bytes{host=~\"$host\"}[$__rate_interval]))",
+          "format": "table",
+          "instant": true,
+          "refId": "B"
+        }
+      ],
+      "title": "6B. Which processes are driving resident memory (RSS) and disk I/O? (Top 10)",
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Subtitle: Per-socket TCP endpoints with owning uid, cgroup and inode, smoothed RTT (ms) and Send-Q bytes from tcp_info. pmdasockets attributes sockets to a uid/cgroup; PID-level attribution is in the host_stats UI (/proc/<pid>/fd) | Delivers Intent SLI-B2 & SLI-B3.\nPCP Metrics: network.persocket.{src,dst,state,uid,cgroup,inode,round_trip.rtt,sendq,timer.retrans,cwnd}\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-6-attribution-who-is-causing-it",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "inspect": false
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#059669",
+                "value": null
+              },
+              {
+                "color": "#d97706",
+                "value": 80
+              },
+              {
+                "color": "#dc2626",
+                "value": 92
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 8,
+        "x": 16,
+        "y": 41
+      },
+      "id": 36,
+      "links": [
+        {
+          "title": "Attribution & SLO Runbook",
+          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-6-attribution-who-is-causing-it",
+          "targetBlank": true
+        }
+      ],
+      "options": {
+        "cellHeight": "sm",
+        "footer": {
+          "countRows": false,
+          "fields": "",
+          "reducer": [
+            "sum"
+          ],
+          "show": false
+        },
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "topk(10, network_persocket_round_trip_rtt{host=~\"$host\"})",
+          "format": "table",
+          "instant": true,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "topk(10, network_persocket_sendq{host=~\"$host\"})",
+          "format": "table",
+          "instant": true,
+          "refId": "B"
+        }
+      ],
+      "title": "6C. Which TCP sockets have the highest RTT or Send-Q? (Top 10 Worst Sockets)",
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Subtitle: Rate of systemd journal entries and fired linux.pmie rule evaluations (a gap = missing telemetry; no zero-fill). No PCP metric reports failed systemd units, so unit state is not charted here | Bad direction: higher.\nPCP Metrics: systemd.journal.count (pmdasystemd), pmcd.pmie.eval.true (Rule EVT-01)\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-7-events-and-pmie-alert-timeline",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": true,
+            "axisCenteredZero": false,
+            "axisLabel": "ops",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "gradientMode": "none",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            " stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "line+area"
+            }
+          },
+          "min": 0.0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#38bdf8",
+                "value": null
+              },
+              {
+                "color": "#d97706",
+                "value": 10.0
+              },
+              {
+                "color": "#dc2626",
+                "value": 20.0
+              }
+            ]
+          },
+          "unit": "ops",
+          "max": 60.0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 24,
+        "x": 0,
+        "y": 47
+      },
+      "id": 37,
+      "links": [
+        {
+          "title": "Open Subsystem Runbook & Metric Specification",
+          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-7-events-and-pmie-alert-timeline",
+          "targetBlank": true
+        }
+      ],
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "rate(systemd_journal_count{host=~\"$host\"}[$__rate_interval])",
+          "legendFormat": "Journal Entries / sec (systemd.journal.count)",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "rate(pmcd_pmie_eval_true{host=~\"$host\"}[$__rate_interval])",
+          "legendFormat": "Fired linux.pmie Alert Evaluations / sec",
+          "refId": "D"
+        }
+      ],
+      "title": "7. Did journal bursts or linux.pmie alerts fire? (Event Rate)",
+      "type": "timeseries"
+    },
+    {
+      "collapsed": true,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 52
+      },
+      "id": 38,
+      "panels": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "description": "Subtitle: Elastic CPU utilization (context only \u2014 high CPU with 0% CPU pressure is healthy work, not an incident) | Bad direction: context only.\nPCP Metrics: kernel.all.cpu.{user,nice,sys,intr} (millisecond counters)\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-8-collapsed-context-elastic-utilization",
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "axisBorderShow": true,
+                "axisCenteredZero": false,
+                "axisLabel": "percent",
+                "axisPlacement": "auto",
+                "barAlignment": 0,
+                "drawStyle": "line",
+                "fillOpacity": 12,
+                "gradientMode": "none",
+                "lineInterpolation": "linear",
+                "lineWidth": 2,
+                "pointSize": 4,
+                "scaleDistribution": {
+                  "type": "linear"
+                },
+                "showPoints": "never",
+                "spanNulls": false,
+                " stacking": {
+                  "group": "A",
+                  "mode": "none"
+                },
+                "thresholdsStyle": {
+                  "mode": "off"
+                }
+              },
+              "min": 0.0,
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "#38bdf8",
+                    "value": null
+                  }
+                ]
+              },
+              "unit": "percent",
+              "max": 100.0
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 5,
+            "w": 6,
+            "x": 0,
+            "y": 53
+          },
+          "id": 39,
+          "links": [
+            {
+              "title": "Open Subsystem Runbook & Metric Specification",
+              "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-8-collapsed-context-elastic-utilization",
+              "targetBlank": true
+            }
+          ],
+          "options": {
+            "legend": {
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "displayMode": "table",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "expr": "(max by(host) (rate(kernel_all_cpu_user{host=~\"$host\"}[$__rate_interval])) / 10 / on(host) max by(host) (hinv_ncpu{host=~\"$host\"})) + (max by(host) (rate(kernel_all_cpu_nice{host=~\"$host\"}[$__rate_interval])) / 10 / on(host) max by(host) (hinv_ncpu{host=~\"$host\"})) + (max by(host) (rate(kernel_all_cpu_sys{host=~\"$host\"}[$__rate_interval])) / 10 / on(host) max by(host) (hinv_ncpu{host=~\"$host\"})) + (max by(host) (rate(kernel_all_cpu_intr{host=~\"$host\"}[$__rate_interval])) / 10 / on(host) max by(host) (hinv_ncpu{host=~\"$host\"}))",
+              "legendFormat": "Total CPU Busy %",
+              "refId": "A"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "expr": "(max by(host) (rate(kernel_all_cpu_user{host=~\"$host\"}[$__rate_interval])) / 10 / on(host) max by(host) (hinv_ncpu{host=~\"$host\"})) + (max by(host) (rate(kernel_all_cpu_nice{host=~\"$host\"}[$__rate_interval])) / 10 / on(host) max by(host) (hinv_ncpu{host=~\"$host\"}))",
+              "legendFormat": "User Mode CPU % (incl. nice)",
+              "refId": "B"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "expr": "(max by(host) (rate(kernel_all_cpu_sys{host=~\"$host\"}[$__rate_interval])) / 10 / on(host) max by(host) (hinv_ncpu{host=~\"$host\"})) + (max by(host) (rate(kernel_all_cpu_intr{host=~\"$host\"}[$__rate_interval])) / 10 / on(host) max by(host) (hinv_ncpu{host=~\"$host\"}))",
+              "legendFormat": "Kernel CPU % (sys + irq + softirq)",
+              "refId": "C"
+            }
+          ],
+          "title": "8A. Context \u2014 Host CPU Utilization Breakdown (User, Kernel, Total %)",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "description": "Subtitle: Elastic RAM allocation (used = MemTotal - MemAvailable, page cache, available) | Bad direction: context only.\nPCP Metrics: mem.physmem, mem.util.cached, mem.util.available\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-8-collapsed-context-elastic-utilization",
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "axisBorderShow": true,
+                "axisCenteredZero": false,
+                "axisLabel": "bytes",
+                "axisPlacement": "auto",
+                "barAlignment": 0,
+                "drawStyle": "line",
+                "fillOpacity": 12,
+                "gradientMode": "none",
+                "lineInterpolation": "linear",
+                "lineWidth": 2,
+                "pointSize": 4,
+                "scaleDistribution": {
+                  "type": "linear"
+                },
+                "showPoints": "never",
+                "spanNulls": false,
+                " stacking": {
+                  "group": "A",
+                  "mode": "none"
+                },
+                "thresholdsStyle": {
+                  "mode": "off"
+                }
+              },
+              "min": 0.0,
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "#38bdf8",
+                    "value": null
+                  }
+                ]
+              },
+              "unit": "bytes"
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 5,
+            "w": 6,
+            "x": 6,
+            "y": 53
+          },
+          "id": 40,
+          "links": [
+            {
+              "title": "Open Subsystem Runbook & Metric Specification",
+              "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-8-collapsed-context-elastic-utilization",
+              "targetBlank": true
+            }
+          ],
+          "options": {
+            "legend": {
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "displayMode": "table",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "expr": "(max by(host) (mem_physmem{host=~\"$host\"}) - max by(host) (mem_util_available{host=~\"$host\"})) * 1024",
+              "legendFormat": "Used RAM (MemTotal - MemAvailable)",
+              "refId": "A"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "expr": "mem_util_cached{host=~\"$host\"} * 1024",
+              "legendFormat": "Page Cache (mem.util.cached)",
+              "refId": "B"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "expr": "mem_util_available{host=~\"$host\"} * 1024",
+              "legendFormat": "Available RAM (MemAvailable)",
+              "refId": "C"
+            }
+          ],
+          "title": "8B. Context \u2014 Physical Memory Breakdown (Used, Page Cache, Available)",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "description": "Subtitle: Aggregate storage read and write throughput (demand normaliser for storage latency) | Bad direction: context only.\nPCP Metrics: disk.all.read_bytes, disk.all.write_bytes\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-8-collapsed-context-elastic-utilization",
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "axisBorderShow": true,
+                "axisCenteredZero": false,
+                "axisLabel": "Bps",
+                "axisPlacement": "auto",
+                "barAlignment": 0,
+                "drawStyle": "line",
+                "fillOpacity": 12,
+                "gradientMode": "none",
+                "lineInterpolation": "linear",
+                "lineWidth": 2,
+                "pointSize": 4,
+                "scaleDistribution": {
+                  "type": "linear"
+                },
+                "showPoints": "never",
+                "spanNulls": false,
+                " stacking": {
+                  "group": "A",
+                  "mode": "none"
+                },
+                "thresholdsStyle": {
+                  "mode": "off"
+                }
+              },
+              "min": 0.0,
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "#38bdf8",
+                    "value": null
+                  }
+                ]
+              },
+              "unit": "Bps"
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 5,
+            "w": 6,
+            "x": 12,
+            "y": 53
+          },
+          "id": 41,
+          "links": [
+            {
+              "title": "Open Subsystem Runbook & Metric Specification",
+              "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-8-collapsed-context-elastic-utilization",
+              "targetBlank": true
+            }
+          ],
+          "options": {
+            "legend": {
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "displayMode": "table",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "expr": "rate(disk_all_read_bytes{host=~\"$host\"}[$__rate_interval]) * 1024",
+              "legendFormat": "Disk Read Throughput (B/s)",
+              "refId": "A"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "expr": "rate(disk_all_write_bytes{host=~\"$host\"}[$__rate_interval]) * 1024",
+              "legendFormat": "Disk Write Throughput (B/s)",
+              "refId": "B"
+            }
+          ],
+          "title": "8C. Context \u2014 Physical Disk Read & Write Throughput (Bytes/sec)",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "description": "Subtitle: Physical NIC byte throughput (loopback, veth, docker and bridge interfaces excluded) \u2014 demand normaliser for the retransmit ratio | Bad direction: context only.\nPCP Metrics: network.interface.in.bytes, network.interface.out.bytes\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-8-collapsed-context-elastic-utilization",
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "axisBorderShow": true,
+                "axisCenteredZero": false,
+                "axisLabel": "Bps",
+                "axisPlacement": "auto",
+                "barAlignment": 0,
+                "drawStyle": "line",
+                "fillOpacity": 12,
+                "gradientMode": "none",
+                "lineInterpolation": "linear",
+                "lineWidth": 2,
+                "pointSize": 4,
+                "scaleDistribution": {
+                  "type": "linear"
+                },
+                "showPoints": "never",
+                "spanNulls": false,
+                " stacking": {
+                  "group": "A",
+                  "mode": "none"
+                },
+                "thresholdsStyle": {
+                  "mode": "off"
+                }
+              },
+              "min": 0.0,
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "#38bdf8",
+                    "value": null
+                  }
+                ]
+              },
+              "unit": "Bps"
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 5,
+            "w": 6,
+            "x": 18,
+            "y": 53
+          },
+          "id": 42,
+          "links": [
+            {
+              "title": "Open Subsystem Runbook & Metric Specification",
+              "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-8-collapsed-context-elastic-utilization",
+              "targetBlank": true
+            }
+          ],
+          "options": {
+            "legend": {
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "displayMode": "table",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "expr": "sum by(host) (rate(network_interface_in_bytes{host=~\"$host\", instname!~\"lo|veth.*|docker.*|br-.*|virbr.*\"}[$__rate_interval]))",
+              "legendFormat": "NIC RX Throughput (B/s)",
+              "refId": "A"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "expr": "sum by(host) (rate(network_interface_out_bytes{host=~\"$host\", instname!~\"lo|veth.*|docker.*|br-.*|virbr.*\"}[$__rate_interval]))",
+              "legendFormat": "NIC TX Throughput (B/s)",
+              "refId": "B"
+            }
+          ],
+          "title": "8D. Context \u2014 Network Interface RX/TX Throughput & Per-Socket Segment Rate",
+          "type": "timeseries"
+        }
+      ],
+      "title": "8. Context (Collapsed by Default \u2014 Elastic CPU, Memory, Disk & Network Throughput Demand Normalisers)",
+      "type": "row"
+    }
+  ],
+  "refresh": "10s",
+  "schemaVersion": 39,
+  "tags": [
+    "pcp",
+    "linux",
+    "linux_sockets",
+    "host_stats",
+    "slo",
+    "sli",
+    "psi",
+    "human-centered-design"
+  ],
+  "templating": {
+    "list": [
+      {
+        "current": {
+          "selected": true,
+          "text": "VictoriaMetrics",
+          "value": "victoriametrics-ds"
+        },
+        "hide": 0,
+        "includeAll": false,
+        "label": "Datasource",
+        "multi": false,
+        "name": "datasource",
+        "options": [],
+        "query": "prometheus",
+        "refresh": 1,
+        "regex": "",
+        "type": "datasource"
+      },
+      {
+        "current": {
+          "selected": true,
+          "text": "All",
+          "value": "$__all"
+        },
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "definition": "label_values(kernel_all_uptime, host)",
+        "hide": 0,
+        "includeAll": true,
+        "label": "Linux Host",
+        "multi": false,
+        "name": "host",
+        "options": [],
+        "query": {
+          "query": "label_values(kernel_all_uptime, host)",
+          "refId": "StandardVariableQuery"
+        },
+        "refresh": 2,
+        "sort": 1,
+        "type": "query"
+      },
+      {
+        "current": {
+          "selected": true,
+          "text": "All",
+          "value": "$__all"
+        },
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "definition": "label_values(sli:pcp_linux_avail_pipeline:good_min, service)",
+        "hide": 0,
+        "includeAll": true,
+        "label": "Service / Lens Scope",
+        "multi": true,
+        "name": "service",
+        "options": [],
+        "query": {
+          "query": "label_values(sli:pcp_linux_avail_pipeline:good_min, service)",
+          "refId": "StandardVariableQuery"
+        },
+        "refresh": 2,
+        "sort": 1,
+        "type": "query"
+      }
+    ]
+  },
+  "time": {
+    "from": "now-3h",
+    "to": "now"
+  },
+  "timepicker": {
+    "refresh_intervals": [
+      "10s",
+      "30s",
+      "1m",
+      "5m"
+    ],
+    "time_options": [
+      "30m",
+      "3h",
+      "24h",
+      "7d",
+      "28d",
+      "90d"
+    ]
+  },
+  "timezone": "browser",
+  "title": "PCP Linux Host & Per-Socket Health (Good-Minute SLOs & Impact-First Triage)",
+  "uid": "pcp-linux-health-slo",
+  "version": 1
+}
