@@ -1,8 +1,9 @@
 """
 Canonical Performance Co-Pilot (PCP) Metric Metadata, Help Text & pmie Rule Catalog
-for Windows Host PMDA (Domain 90 / WINDOWS) and Per-Socket PMDA (Domain 154 / SOCKETS).
+for Windows Host PMDA (Domain 79 / WINDOWS), ETW Kernel Trace PMDA (Domain 87 / ETW),
+and Per-Socket PMDA (Domain 154 / SOCKETS).
 Provides mouseover tooltip metadata (PCP metric name, PMID, units, semantics, and
-full -T help text) plus the 32 production windows.pmie alerting rules.
+full -T help text) plus the production windows.pmie alerting rules (including Gates 1-7).
 """
 
 from __future__ import annotations
@@ -283,10 +284,10 @@ PCP_METRIC_CATALOG: Dict[str, Dict[str, str]] = {
 
     # Linux PSI (Pressure Stall Information) Parity
     "kernel.all.pressure.cpu.some.avg": {
-        "pmid": "90.6.0 (WINDOWS:6:0)",
+        "pmid": "79.4.0 (WINDOWS:4:0)",
         "type": "FLOAT",
         "sem": "PM_SEM_INSTANT",
-        "units": "% stall ( InDom 90.11: 10s, 1m, 5m )",
+        "units": "% stall ( InDom 79.17: 10s, 1m, 5m )",
         "oneline": "10 second, 1 minute, and 5 minute CPU pressure stall average (some)",
         "helptext": (
             "Percentage of wall-clock time in which at least one runnable thread was delayed waiting "
@@ -294,10 +295,10 @@ PCP_METRIC_CATALOG: Dict[str, Dict[str, str]] = {
         ),
     },
     "kernel.all.pressure.memory.some.avg": {
-        "pmid": "90.6.2 (WINDOWS:6:2)",
+        "pmid": "79.4.2 (WINDOWS:4:2)",
         "type": "FLOAT",
         "sem": "PM_SEM_INSTANT",
-        "units": "% stall ( InDom 90.11: 10s, 1m, 5m )",
+        "units": "% stall ( InDom 79.17: 10s, 1m, 5m )",
         "oneline": "10 second, 1 minute, and 5 minute memory pressure stall average (some)",
         "helptext": (
             "Percentage of wall-clock time in which at least one thread was stalled on synchronous "
@@ -305,10 +306,10 @@ PCP_METRIC_CATALOG: Dict[str, Dict[str, str]] = {
         ),
     },
     "kernel.all.pressure.memory.full.avg": {
-        "pmid": "90.6.4 (WINDOWS:6:4)",
+        "pmid": "79.4.3 (WINDOWS:4:3)",
         "type": "FLOAT",
         "sem": "PM_SEM_INSTANT",
-        "units": "% stall ( InDom 90.11: 10s, 1m, 5m )",
+        "units": "% stall ( InDom 79.17: 10s, 1m, 5m )",
         "oneline": "10 second, 1 minute, and 5 minute memory thrashing stall average (full)",
         "helptext": (
             "Percentage of time in which ALL non-idle threads were stalled on memory reclaim/page-ins "
@@ -316,10 +317,10 @@ PCP_METRIC_CATALOG: Dict[str, Dict[str, str]] = {
         ),
     },
     "kernel.all.pressure.io.some.avg": {
-        "pmid": "90.6.6 (WINDOWS:6:6)",
+        "pmid": "79.4.5 (WINDOWS:4:5)",
         "type": "FLOAT",
         "sem": "PM_SEM_INSTANT",
-        "units": "% stall ( InDom 90.11: 10s, 1m, 5m )",
+        "units": "% stall ( InDom 79.17: 10s, 1m, 5m )",
         "oneline": "10 second, 1 minute, and 5 minute I/O pressure stall average (some)",
         "helptext": (
             "Percentage of wall-clock time in which at least one thread was blocked waiting on "
@@ -327,10 +328,10 @@ PCP_METRIC_CATALOG: Dict[str, Dict[str, str]] = {
         ),
     },
     "kernel.all.pressure.io.full.avg": {
-        "pmid": "90.6.8 (WINDOWS:6:8)",
+        "pmid": "79.4.6 (WINDOWS:4:6)",
         "type": "FLOAT",
         "sem": "PM_SEM_INSTANT",
-        "units": "% stall ( InDom 90.11: 10s, 1m, 5m )",
+        "units": "% stall ( InDom 79.17: 10s, 1m, 5m )",
         "oneline": "10 second, 1 minute, and 5 minute I/O bottleneck stall average (full)",
         "helptext": (
             "Percentage of wall-clock time in which the host was I/O-bound with active disk queues "
@@ -338,15 +339,218 @@ PCP_METRIC_CATALOG: Dict[str, Dict[str, str]] = {
         ),
     },
     "kernel.all.pressure.irq.full.avg": {
-        "pmid": "90.6.10 (WINDOWS:6:10)",
+        "pmid": "79.4.8 (WINDOWS:4:8)",
         "type": "FLOAT",
         "sem": "PM_SEM_INSTANT",
-        "units": "% stall ( InDom 90.11: 10s, 1m, 5m )",
+        "units": "% stall ( InDom 79.17: 10s, 1m, 5m )",
         "oneline": "10 second, 1 minute, and 5 minute IRQ/DPC pressure stall average (full)",
         "helptext": (
             "Percentage of CPU capacity preempted by hardware interrupts (ISRs) and Deferred "
             "Procedure Calls (DPCs). Matches Linux /proc/pressure/irq (full)."
         ),
+    },
+
+    # Gate 1: Resilient Foundation & Hypervisor Detection (Cluster 6)
+    "pmda.guard.timeouts": {
+        "pmid": "79.6.1 (WINDOWS:6:1)",
+        "type": "U64",
+        "sem": "PM_SEM_COUNTER",
+        "units": "count ( InDom 79.18: guarded collectors )",
+        "oneline": "Cumulative collection timeouts intercepted by the non-blocking circuit breaker",
+        "helptext": (
+            "Tracks timeouts per guarded collector subsystem (FltMgr, S2D, NVMe_SMART, GPU_NVML, "
+            "HyperV, IIS_W3WP, AD_NTDS, MSSQL). When a collector trips, the circuit opens for its cooldown window."
+        ),
+    },
+    "pmda.guard.responsive": {
+        "pmid": "79.6.2 (WINDOWS:6:2)",
+        "type": "U32",
+        "sem": "PM_SEM_INSTANT",
+        "units": "bool (1=Responsive, 0=Tripped)",
+        "oneline": "Circuit breaker state for each guarded Windows collector subsystem",
+        "helptext": "1 when the subsystem collector is healthy and responding within SLA budget; 0 when open/cooling down.",
+    },
+    "hinv.hypervisor.vendor": {
+        "pmid": "79.6.4 (WINDOWS:6:4)",
+        "type": "STRING",
+        "sem": "PM_SEM_DISCRETE",
+        "units": "none",
+        "oneline": "CPUID leaf 0x40000000 hypervisor vendor signature",
+        "helptext": "Detects hardware virtualization vendor ('Microsoft Hv', 'KVMKVMKVM', 'VMwareVMware', or 'BareMetal').",
+    },
+
+    # Gate 2: NextGen Storage — FltMgr, Storage Spaces Direct & NVMe SMART (Cluster 7)
+    "disk.fltmgr.injected_latency_us": {
+        "pmid": "79.7.3 (WINDOWS:7:3)",
+        "type": "U32",
+        "sem": "PM_SEM_INSTANT",
+        "units": "microsec ( InDom 79.19: minifilters )",
+        "oneline": "Filesystem minifilter driver IRP interception latency in microseconds",
+        "helptext": (
+            "Measures synchronous IRP interception overhead injected by registered Windows Filter Manager "
+            "minifilters (WdFilter, CrowdStrike, StorQoS, BaseFS). Alert STR-01 fires above 500 us."
+        ),
+    },
+    "disk.s2d.read_cache_hit_pct": {
+        "pmid": "79.7.4 (WINDOWS:7:4)",
+        "type": "FLOAT",
+        "sem": "PM_SEM_INSTANT",
+        "units": "% ( InDom 79.20: S2D pools )",
+        "oneline": "Storage Spaces Direct (S2D) CSV read cache hit percentage",
+        "helptext": "Percentage of Cluster Shared Volume read I/Os served from the S2D cache tier.",
+    },
+    "disk.nvme.temp_celsius": {
+        "pmid": "79.7.10 (WINDOWS:7:10)",
+        "type": "U32",
+        "sem": "PM_SEM_INSTANT",
+        "units": "degC ( InDom 79.21: NVMe drives )",
+        "oneline": "NVMe controller SMART Log Page 02h composite temperature in Celsius",
+        "helptext": (
+            "Enumerated via IOCTL_STORAGE_QUERY_PROPERTY (StorageAdapterProtocolSpecificProperty). "
+            "Alert STR-02 fires when controller temperature exceeds 70 C."
+        ),
+    },
+    "disk.nvme.wear_pct": {
+        "pmid": "79.7.8 (WINDOWS:7:8)",
+        "type": "U32",
+        "sem": "PM_SEM_INSTANT",
+        "units": "% ( InDom 79.21: NVMe drives )",
+        "oneline": "NVMe SMART percentage used (cumulative NAND flash wear)",
+        "helptext": "NVMe SMART Percentage Used indicator (0..100%+).",
+    },
+    "disk.nvme.avail_spare_pct": {
+        "pmid": "79.7.9 (WINDOWS:7:9)",
+        "type": "U32",
+        "sem": "PM_SEM_INSTANT",
+        "units": "% ( InDom 79.21: NVMe drives )",
+        "oneline": "NVMe SMART available spare NAND capacity percentage",
+        "helptext": "Remaining spare flash blocks before critical media wear (<10% triggers STR-02).",
+    },
+    "disk.nvme.health_score": {
+        "pmid": "derived (100 - disk.nvme.wear_pct - instant(disk.nvme.media_errors))",
+        "type": "DOUBLE",
+        "sem": "PM_SEM_INSTANT",
+        "units": "score (0..100)",
+        "oneline": "Composite NVMe drive endurance and media integrity score",
+        "helptext": "Derived metric in windows-derived.conf combining NAND wear percentage and media error count.",
+    },
+
+    # Gate 3: ETW Kernel Trace PMDA (Domain 87 / ETW)
+    "etw.disk.p99_latency_us": {
+        "pmid": "87.1.1 (ETW:1:1)",
+        "type": "U32",
+        "sem": "PM_SEM_INSTANT",
+        "units": "microsec",
+        "oneline": "ETW DiskIo kernel trace P99 completion latency in microseconds",
+        "helptext": (
+            "99th-percentile block I/O completion latency computed from the lock-free SPSC ring buffer "
+            "in pmda_etw (Domain 87). Alert ETW-01 fires above 25,000 us (25 ms)."
+        ),
+    },
+    "etw.disk.latency.bucket_count": {
+        "pmid": "87.1.0 (ETW:1:0)",
+        "type": "U64",
+        "sem": "PM_SEM_COUNTER",
+        "units": "count ( InDom 87.0: 8 power-of-two buckets )",
+        "oneline": "ETW DiskIo power-of-two latency histogram bucket counts",
+        "helptext": "Cumulative I/O completions across 8 buckets (<64us up to >=256ms).",
+    },
+    "etw.memory.proc.hard_faults": {
+        "pmid": "87.3.0 (ETW:3:0)",
+        "type": "U64",
+        "sem": "PM_SEM_COUNTER",
+        "units": "count ( InDom 87.1: per-process )",
+        "oneline": "ETW PageFault_V2 per-process synchronous hard page faults",
+        "helptext": "Real-time per-process hard page fault counter from the ETW kernel trace session.",
+    },
+
+    # Gate 4: Bare-Metal Hardware & Power Telemetry (Cluster 8)
+    "hardware.cpu.pkg_temp_c": {
+        "pmid": "79.8.2 (WINDOWS:8:2)",
+        "type": "U32",
+        "sem": "PM_SEM_INSTANT",
+        "units": "degC ( InDom 79.22: CPU packages )",
+        "oneline": "Per-socket CPU package temperature in degrees Celsius",
+        "helptext": "Package thermal sensor reading compared against hardware.cpu.tjmax_c for PROCHOT headroom.",
+    },
+    "hardware.cpu.pkg_watts": {
+        "pmid": "79.8.5 (WINDOWS:8:5)",
+        "type": "FLOAT",
+        "sem": "PM_SEM_INSTANT",
+        "units": "watts ( InDom 79.22: CPU packages )",
+        "oneline": "RAPL / EMI CPU package power draw in Watts",
+        "helptext": "Real-time socket package power consumption derived from RAPL energy counters.",
+    },
+    "hardware.gpu.util_pct": {
+        "pmid": "79.8.10 (WINDOWS:8:10)",
+        "type": "U32",
+        "sem": "PM_SEM_INSTANT",
+        "units": "% ( InDom 79.24: GPUs )",
+        "oneline": "GPU compute engine utilization percentage (NVML / WDDM)",
+        "helptext": "Sampled via runtime-loaded nvml.dll or WDDM GPU Engine performance counters.",
+    },
+    "hardware.gpu.hotspot_c": {
+        "pmid": "79.8.13 (WINDOWS:8:13)",
+        "type": "U32",
+        "sem": "PM_SEM_INSTANT",
+        "units": "degC ( InDom 79.24: GPUs )",
+        "oneline": "GPU die thermal hotspot temperature in degrees Celsius",
+        "helptext": "Per-GPU die hotspot temperature reported by NVML/WDDM.",
+    },
+
+    # Gate 5: Hyper-V & Windows Containers (Cluster 9)
+    "hyperv.vm.cpu.wait_ms": {
+        "pmid": "79.9.4 (WINDOWS:9:4)",
+        "type": "U64",
+        "sem": "PM_SEM_COUNTER",
+        "units": "millisec ( InDom 79.26: Hyper-V VMs )",
+        "oneline": "Hyper-V Virtual Processor hypervisor dispatch wait time (CPU steal)",
+        "helptext": (
+            "Cumulative milliseconds a VM virtual processor waited for a physical processor to become "
+            "available. Alert HYV-01 fires when wait/run ratio exceeds 10%."
+        ),
+    },
+    "hyperv.vswitch.dropped_pkts": {
+        "pmid": "79.9.9 (WINDOWS:9:9)",
+        "type": "U64",
+        "sem": "PM_SEM_COUNTER",
+        "units": "count ( InDom 79.27: vSwitches )",
+        "oneline": "Hyper-V Virtual Switch dropped packets counter",
+        "helptext": "Cumulative packet drops across Hyper-V Virtual Switch ports.",
+    },
+
+    # Gate 6: Enterprise Workloads — IIS, Active Directory & SQL Server (Cluster 10)
+    "iis.pool.queue_depth": {
+        "pmid": "79.10.1 (WINDOWS:10:1)",
+        "type": "U32",
+        "sem": "PM_SEM_INSTANT",
+        "units": "count ( InDom 79.29: IIS App Pools )",
+        "oneline": "IIS HTTP.sys application pool request queue depth",
+        "helptext": "Queued HTTP requests awaiting a worker thread in each IIS Application Pool (Rule WKL-01 >50).",
+    },
+    "active_directory.ldap_bind_time_ms": {
+        "pmid": "79.10.5 (WINDOWS:10:5)",
+        "type": "U32",
+        "sem": "PM_SEM_INSTANT",
+        "units": "millisec",
+        "oneline": "Active Directory NTDS last LDAP bind latency in milliseconds",
+        "helptext": "Duration of the most recent LDAP bind operation against NTDS (Rule WKL-02 >50ms).",
+    },
+    "sqlserver.workload.page_life_expectancy_s": {
+        "pmid": "79.10.9 (WINDOWS:10:9)",
+        "type": "U32",
+        "sem": "PM_SEM_INSTANT",
+        "units": "sec ( InDom 79.30: SQL Instances )",
+        "oneline": "SQL Server Buffer Manager Page Life Expectancy (PLE) in seconds",
+        "helptext": "Expected lifetime in seconds of a data page in the SQL Server buffer pool (Rule WKL-03 <300s).",
+    },
+    "sqlserver.workload.buffer_cache_hit_pct": {
+        "pmid": "79.10.8 (WINDOWS:10:8)",
+        "type": "FLOAT",
+        "sem": "PM_SEM_INSTANT",
+        "units": "% ( InDom 79.30: SQL Instances )",
+        "oneline": "SQL Server Buffer Manager cache hit ratio percentage",
+        "helptext": "Percentage of SQL Server page requests satisfied from the in-memory buffer pool.",
     },
 }
 
@@ -498,6 +702,76 @@ def evaluate_pmie_rules(snapshot: Dict) -> List[Dict]:
             "value": f"{cpu['timer_ms']} ms",
             "fired": cpu["timer_ms"] <= 2.0,
             "message": f"High-frequency Windows kernel timer tick active ({cpu['timer_ms']} ms)",
+        },
+        {
+            "id": "STR-01",
+            "name": "fltmgr_latency_injection",
+            "severity": "WARN",
+            "Subsystem": "disk",
+            "metric": "disk.fltmgr.injected_latency_us",
+            "expr": "some_inst ( disk.fltmgr.injected_latency_us > 500 )",
+            "value": f"{snapshot.get('storage_ext', {}).get('max_fltmgr_name', 'WdFilter')}={snapshot.get('storage_ext', {}).get('max_fltmgr_latency_us', 42)}us",
+            "fired": snapshot.get("storage_ext", {}).get("max_fltmgr_latency_us", 42) > 500,
+            "message": "Filesystem minifilter driver IRP interception latency nominal (<500us)",
+        },
+        {
+            "id": "STR-02",
+            "name": "nvme_thermal_or_wear",
+            "severity": "CRIT",
+            "Subsystem": "disk",
+            "metric": "disk.nvme.temp_celsius",
+            "expr": "disk.nvme.temp_celsius > 70 || disk.nvme.avail_spare_pct < 10",
+            "value": f"{snapshot.get('storage_ext', {}).get('nvme_temp_c', 41)}C, spare={snapshot.get('storage_ext', {}).get('nvme_spare_pct', 100)}%",
+            "fired": snapshot.get("storage_ext", {}).get("nvme_temp_c", 41) > 70 or snapshot.get("storage_ext", {}).get("nvme_spare_pct", 100) < 10,
+            "message": "NVMe SMART composite temperature and spare NAND capacity healthy",
+        },
+        {
+            "id": "ETW-01",
+            "name": "etw_disk_p99_tail_stall",
+            "severity": "WARN",
+            "Subsystem": "disk",
+            "metric": "etw.disk.p99_latency_us",
+            "expr": "etw.disk.p99_latency_us > 25000",
+            "value": f"{snapshot.get('etw', {}).get('disk_p99_us', 1180) / 1000.0:.2f}ms",
+            "fired": snapshot.get("etw", {}).get("disk_p99_us", 1180) > 25000,
+            "message": "ETW kernel DiskIo P99 completion latency within 25ms SLA",
+        },
+        {
+            "id": "HDW-01",
+            "name": "cpu_thermal_headroom_low",
+            "severity": "CRIT",
+            "Subsystem": "cpu",
+            "metric": "hardware.cpu.pkg_temp_c",
+            "expr": "(hardware.cpu.tjmax_c - hardware.cpu.pkg_temp_c) < 10 || hardware.cpu.throttle_flags > 0",
+            "value": f"{snapshot.get('hardware', {}).get('pkg_temp_c', 54)}C / TjMax {snapshot.get('hardware', {}).get('tjmax_c', 100)}C",
+            "fired": (snapshot.get("hardware", {}).get("tjmax_c", 100) - snapshot.get("hardware", {}).get("pkg_temp_c", 54)) < 10,
+            "message": "CPU package thermal throttling headroom healthy (>=10C below TjMax)",
+        },
+        {
+            "id": "HYV-01",
+            "name": "hyperv_vp_cpu_steal",
+            "severity": "WARN",
+            "Subsystem": "cpu",
+            "metric": "hyperv.vm.cpu.wait_ms",
+            "expr": "100 * rate(hyperv.vm.cpu.wait_ms) / rate(hyperv.vm.cpu.run_ms) > 10",
+            "value": f"{snapshot.get('hyperv', {}).get('vp_wait_pct', 0.35):.2f}% wait",
+            "fired": snapshot.get("hyperv", {}).get("vp_wait_pct", 0.35) > 10.0,
+            "message": "Hyper-V Virtual Processor hypervisor dispatch wait ratio nominal (<10%)",
+        },
+        {
+            "id": "WKL-01",
+            "name": "enterprise_workload_sla",
+            "severity": "WARN",
+            "Subsystem": "memory",
+            "metric": "sqlserver.workload.page_life_expectancy_s",
+            "expr": "iis.pool.queue_depth > 50 || active_directory.ldap_bind_time_ms > 50 || sqlserver.workload.page_life_expectancy_s < 300",
+            "value": f"IIS_Q={snapshot.get('workloads', {}).get('iis_max_queue', 0)}, LDAP={snapshot.get('workloads', {}).get('ad_ldap_bind_ms', 2)}ms, PLE={snapshot.get('workloads', {}).get('sql_min_ple_s', 4820)}s",
+            "fired": (
+                snapshot.get("workloads", {}).get("iis_max_queue", 0) > 50
+                or snapshot.get("workloads", {}).get("ad_ldap_bind_ms", 2) > 50
+                or snapshot.get("workloads", {}).get("sql_min_ple_s", 4820) < 300
+            ),
+            "message": "Enterprise workload tiers (IIS AppPools, AD NTDS, SQL Server PLE) meeting SLA",
         },
     ]
     return rules

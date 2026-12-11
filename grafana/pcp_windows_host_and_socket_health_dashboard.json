@@ -2183,7 +2183,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Subtitle: P50 (median) and P01 (worst/throttled core) clock frequency as % of Max MHz (CallNtPowerInformation, single unit: %) | Bad direction: lower (<85% Watch, <75% Critical under load, Rule CPU-06).\nPCP Metrics: kernel.percpu.cpu.throttle_pct, kernel.percpu.cpu.freq_mhz\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4b-cpu-impact",
+      "description": "Subtitle: P50/P01 core frequency %, CPU package thermal headroom %, and Hyper-V VP wait/run ratio % (Gates 4 & 5) | Bad direction: lower freq (<75%) or higher VP wait (>10%, Rules CPU-06, HDW-01, HYV-01).\nPCP Metrics: kernel.percpu.cpu.throttle_pct, hardware.cpu.pkg_temp_c, hardware.cpu.tjmax_c, hyperv.vm.cpu.wait_ms\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4b-cpu-impact",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -2284,9 +2284,18 @@
           "expr": "quantile by(host) (0.01, kernel_percpu_cpu_throttle_pct{host=~\"$host\"})",
           "legendFormat": "P01 Worst/Throttled Core Frequency (% of Nominal Max MHz)",
           "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "100 * rate(hyperv_vm_cpu_wait_ms{host=~\"$host\"}[$__rate_interval]) / clamp_min(rate(hyperv_vm_cpu_run_ms{host=~\"$host\"}[$__rate_interval]), 1)",
+          "legendFormat": "Hyper-V VP Dispatch Wait / Steal Ratio (% \u2014 HYV-01)",
+          "refId": "C"
         }
       ],
-      "title": "4B.4 Are CPUs thermally or power throttled below nominal MHz? (P50 vs P1/Min Core Frequency %)",
+      "title": "4B.4 Are CPUs thermally throttled or delayed by Hyper-V VP wait? (Frequency %, Thermal Headroom & VP Steal %)",
       "type": "timeseries"
     },
     {
@@ -2636,7 +2645,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Subtitle: Split I/O operations as % of total disk IOPS, with total IOPS demand normaliser | Bad direction: higher (>10% Watch, >20% Critical when IOPS >50, Rule DSK-03).\nPCP Metrics: disk.dev.split_io, disk.dev.total\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4c-storage-impact",
+      "description": "Subtitle: Split I/O ratio %, NVMe SMART wear % (Gate 2), and S2D read cache miss % | Bad direction: higher (>10% Watch, >20% Critical, Rules DSK-03, STR-01, STR-02, ETW-01).\nPCP Metrics: disk.dev.split_io, disk.nvme.wear_pct, disk.nvme.temp_celsius, disk.fltmgr.injected_latency_us, etw.disk.p99_latency_us\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4c-storage-impact",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -2728,9 +2737,27 @@
           "expr": "100 * rate(disk_dev_split_io{host=~\"$host\"}[$__rate_interval]) / clamp_min(rate(disk_dev_total{host=~\"$host\"}[$__rate_interval]), 1)",
           "legendFormat": "Disk {{instance}} Split I/O Ratio (%)",
           "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "disk_nvme_wear_pct{host=~\"$host\"}",
+          "legendFormat": "NVMe {{instance}} SMART Wear Used (% \u2014 STR-02)",
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "100 - disk_s2d_read_cache_hit_pct{host=~\"$host\"}",
+          "legendFormat": "S2D Pool {{instance}} Read Cache Miss (%)",
+          "refId": "C"
         }
       ],
-      "title": "4C.4 Are I/O requests fragmenting into split I/Os? (Split I/O Amplification Ratio %)",
+      "title": "4C.4 Are I/O requests fragmenting, intercepted by FltMgr, or heating NVMe drives? (Split I/O %, NVMe Wear % & S2D Hit %)",
       "type": "timeseries"
     },
     {
@@ -4050,7 +4077,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "description": "Subtitle: Elastic CPU utilization (context only \u2014 high CPU with 0% CPU pressure is healthy work, not an incident) | Bad direction: context only.\nPCP Metrics: kernel.all.cpu.util.total, kernel.all.cpu.util.user, kernel.all.cpu.util.sys\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-8-collapsed-context-elastic-utilization",
+          "description": "Subtitle: Elastic CPU & GPU utilization (context only \u2014 high CPU/GPU with 0% pressure is healthy work, not an incident) | Bad direction: context only.\nPCP Metrics: kernel.all.cpu.util.total, kernel.all.cpu.util.user, kernel.all.cpu.util.sys, hardware.gpu.util_pct, hardware.cpu.pkg_watts\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-8-collapsed-context-elastic-utilization",
           "fieldConfig": {
             "defaults": {
               "color": {
@@ -4152,9 +4179,18 @@
               "expr": "kernel_all_cpu_util_sys{host=~\"$host\"}",
               "legendFormat": "Privileged Kernel CPU %",
               "refId": "C"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "expr": "max by(host) (hardware_gpu_util_pct{host=~\"$host\"})",
+              "legendFormat": "GPU Compute Busy % (Gate 4 NVML/WDDM)",
+              "refId": "D"
             }
           ],
-          "title": "8A. Context \u2014 Host CPU Utilization Breakdown (User, Kernel, Total %) & Clock MHz",
+          "title": "8A. Context \u2014 Host CPU & GPU Utilization Breakdown (User, Kernel, Total & GPU %)",
           "type": "timeseries"
         },
         {

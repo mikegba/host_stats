@@ -170,6 +170,8 @@ def main() -> None:
             assert "Write P50" in band4_text and "Write P99" in band4_text, "Missing Write P50/P99 in Band 4.3B"
             assert "P50 (Med Core)" in band4_text and "P99 (Hot Core)" in band4_text, "Missing CPU/DPC P50/P99 in Band 4.2"
             assert "Send-Q P50" in band4_text and "Send-Q P99" in band4_text, "Missing Send-Q P50/P99 in Band 4.4B"
+            assert "FltMgr=" in band4_text and "ETW P99=" in band4_text and "NVMe=" in band4_text, "Missing Gates 2/3 Storage/ETW telemetry in Band 4.3"
+            assert "SQL PLE:" in band4_text and "Hyper-V Wait=" in band4_text, "Missing Gates 4/5/6 Hardware/Hyper-V/Workload telemetry in Band 4"
             assert "Rule:" in band2_text and "eval " in band2_text, "Missing Rule ID or eval timestamp on Band 2 Verdict Tiles"
             assert "What Is Wrong Now" in band2_text and "Recovery Criterion" in band2_text, "Missing breach links / recovery criterion in Band 2"
 

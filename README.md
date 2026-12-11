@@ -32,7 +32,7 @@ Windows 11 lacks a native equivalent to macOS menu-bar micro-widgets because cla
 
 `host_stats` uses a hybrid collector (`host_stats/collector.py`):
 - **Standalone Native Win32/NT Engine (Zero Dependencies):** Calls `NtQuerySystemInformation` (`SystemProcessorPerformanceInformation`, `SystemPerformanceInformation`), `NtQueryTimerResolution`, `GlobalMemoryStatusEx`, `GetPerformanceInfo`, `CallNtPowerInformation`, `GetDiskFreeSpaceExW`, `GetIfTable2`, and `GetExtendedTcpTable` directly via `ctypes`. Works out-of-the-box with zero external services required.
-- **PCP `pmproxy` Bridge (Automatic Enrichment):** When local PCP `pmproxy` (`http://127.0.0.1:44322`) is reachable, `host_stats` automatically enriches its dataset with `pmda_windows` (Domain 90) and `pmda_sockets` (Domain 154) metrics, including per-socket RFC 4898 TCP ESTATS and `pmie` alert status.
+- **PCP `pmproxy` Bridge (Automatic Enrichment):** When local PCP `pmproxy` (`http://127.0.0.1:44322`) is reachable, `host_stats` automatically enriches its dataset with `pmda_windows` (Domain 79, Clusters 0–10), `pmda_etw` (Domain 87), and `pmda_sockets` (Domain 154) metrics, including per-socket RFC 4898 TCP ESTATS, Filter Manager (`disk.fltmgr.*`), NVMe SMART (`disk.nvme.*`), Storage Spaces Direct (`disk.s2d.*`), ETW Kernel Disk P99 (`etw.disk.p99_latency_us`), RAPL/NVML Hardware (`hardware.cpu.*`, `hardware.gpu.*`), Hyper-V VP wait (`hyperv.vm.cpu.*`), Enterprise Workloads (`iis.pool.*`, `active_directory.*`, `sqlserver.workload.*`), non-blocking circuit breaker guards (`pmda.guard.*`), and 18 `windows.pmie` alert rules.
 
 ---
 
