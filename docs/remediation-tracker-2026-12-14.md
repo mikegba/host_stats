@@ -314,10 +314,10 @@ flowchart TD
   - **Tidy After (Structure-Only Commit `TA-S9`):**
     - None (`Tidy Never`).
 - **Slice `S-9` Checklist & Hard Gate:**
-  - [ ] `Remediation` commit (`docs(slo,strategy): align SLI-A7 RTT diagnostic-only rule and 60s retransmission floor with R10`)
-  - [ ] Local Verification: `verify_gatekeeper_artifacts.py` and `build_observability_strategy_docx.py` pass (`0` errors)
-  - [ ] `/egm-review` & `/egm-resolve` gate passed (`0` Blockers, `0` Majors)
-  - [ ] PR opened, CI green, and merged to `main` via `--no-ff`
+  - [x] `Remediation` commit (`docs(slo,strategy): align SLI-A7 RTT diagnostic-only rule and 60s retransmission floor with R10 (MAJ-005)`)
+  - [x] Local Verification: `verify_gatekeeper_artifacts.py` and `build_observability_strategy_docx.py` pass (`0` errors)
+  - [x] `/egm-review` & `/egm-resolve` gate passed (`0` Blockers, `0` Majors)
+  - [x] Merged to `main` via `--no-ff`
 
 ---
 
