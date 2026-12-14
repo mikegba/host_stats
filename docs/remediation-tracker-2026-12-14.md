@@ -369,3 +369,15 @@ flowchart TD
   - [x] Local Verification: Full test suite (`unittest`, `243` tests) + `generate_dashboard.py` + `verify_gatekeeper_artifacts.py` pass (`0` errors)
   - [x] `/egm-review` & `/egm-resolve` final gate passed (`0` Blockers, `0` Majors, `0` Nits)
   - [x] Merged to `main` via `--no-ff`
+
+---
+
+## 5. GitHub Issue Closure & Branch Hygiene Sign-Off
+
+| GitHub Issue | Resolution Slice & Merge Commit | Summary of Fix |
+| :--- | :--- | :--- |
+| **`Issue #3`** | **Slice `S-5`** (`ce892a5` / `4fa5097`) | Enforced minimum bad-minute evidence (`FAST_BURN_MIN_BAD_MINUTES = 4`, `SLOW_BURN_MIN_BAD_MINUTES = 10`) in `burn_rates()` so young collector windows never page on a single bad minute. |
+| **`Issue #4`** | **Slice `S-3`** (`a95f7af` / `d47bd2e`) | Added real snapshot staleness detection (`age_s > 30` and fetch failure `> 30s`), `None` fullness when `disk["volumes"]` is empty, R10 network verdict alignment, and 6h slow-burn simulation consistency. |
+| **`Issue #5`** | **Slice `S-2`** (`9064b0b` / `a902963`) | Decoupled `GET /api/stats` (`view_snapshot()`) from sampling via a fixed `1.0s` background sampler (`start_sampler(1.0)`) and `0.25s` anchor coalescing in `_self_measurement()`. |
+| **`Issue #6`** | **Slice `S-8`** (`4184ae0` / `e2649cc`) | Replaced runtime `cdn.tailwindcss.com` script with bundled local `/static/tailwind.css` and enforced a strict `Content-Security-Policy` header on HTML responses. |
+
