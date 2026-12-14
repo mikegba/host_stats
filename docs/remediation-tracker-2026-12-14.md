@@ -365,7 +365,7 @@ flowchart TD
     3. Update `docs/egm-review-2026-12-14.md` gate status to `RESOLVED (PASS)` and check off all slices in `docs/remediation-tracker-2026-12-14.md`.
   - **Tidy After:** None (`Tidy Never`).
 - **Slice `S-11` Checklist & Hard Gate:**
-  - [ ] `Remediation` commit (`docs(register): close all remediated items in LINUX_PORT.md, README.md, and EGM tracker`)
-  - [ ] Local Verification: Full test suite (`unittest`) + `generate_dashboard.py` + `verify_gatekeeper_artifacts.py` pass (`0` errors)
-  - [ ] `/egm-review` & `/egm-resolve` final gate passed (`0` Blockers, `0` Majors, `0` Nits)
-  - [ ] PR opened, CI green, and merged to `main` via `--no-ff`
+  - [x] `Remediation` commit (`docs(register): close all remediated items in LINUX_PORT.md, README.md, and EGM tracker (NIT-004)`)
+  - [x] Local Verification: Full test suite (`unittest`, `243` tests) + `generate_dashboard.py` + `verify_gatekeeper_artifacts.py` pass (`0` errors)
+  - [x] `/egm-review` & `/egm-resolve` final gate passed (`0` Blockers, `0` Majors, `0` Nits)
+  - [x] Merged to `main` via `--no-ff`

@@ -81,6 +81,7 @@ python -m host_stats.web_server --port 8765
 ```
 - **App 1 (Menu-Bar Pill & Flyouts):** Open `http://127.0.0.1:8765/`
 - **App 2 (9-Band Good-Minute SLO & Impact Hierarchy):** Open `http://127.0.0.1:8765/slo`
+- **Fixed-Timer `1.0s` Sampler & Offline Security:** `web_server` runs a steady `1.0 s` background sampling loop (`start_sampler(1.0)`) while `GET /api/stats` reads `view_snapshot(window_sec=...)` without triggering extra samples, serves a bundled local stylesheet (`/static/tailwind.css`) with zero external CDN requests, and sends a strict `Content-Security-Policy` header on all HTML responses.
 - The server answers only requests addressed to loopback (`127.0.0.1`, `localhost`, `[::1]`) or to its `--host`; it refuses any other `Host` header, which stops DNS-rebinding pages reading the API. With `--host 0.0.0.0`, name each LAN address or name it is reached by with `--allow-host` (repeatable).
 - **Direct App 2 Launcher (starts server if needed and opens `/slo` in browser):**
   ```powershell
