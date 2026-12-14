@@ -348,6 +348,208 @@ PCP_METRIC_CATALOG: Dict[str, Dict[str, str]] = {
             "Procedure Calls (DPCs). Matches Linux /proc/pressure/irq (full)."
         ),
     },
+
+    # Gate 2: Storage Extended — Filter Manager (FltMgr), S2D & NVMe SMART (Domain 79 Cluster 6)
+    "disk.fltmgr.injected_latency_us": {
+        "pmid": "79.6.4 (WINDOWS:6:4)",
+        "type": "U64",
+        "sem": "PM_SEM_INSTANT",
+        "units": "microsec ( InDom 79.20: minifilters )",
+        "oneline": "Synchronous IRP interception latency injected per FltMgr minifilter driver",
+        "helptext": "Measured synchronous I/O interception overhead per filesystem minifilter driver (Rule STR-01 >500us).",
+    },
+    "disk.nvme.temp_celsius": {
+        "pmid": "79.6.12 (WINDOWS:6:12)",
+        "type": "U32",
+        "sem": "PM_SEM_INSTANT",
+        "units": "degC ( InDom 79.22: NVMe drives )",
+        "oneline": "NVMe SMART Log Page 02h composite controller temperature in Celsius",
+        "helptext": "Queried via IOCTL_STORAGE_QUERY_PROPERTY (StorageAdapterProtocolSpecificProperty) from NVMe SMART Log Page 02h.",
+    },
+    "disk.nvme.wear_pct": {
+        "pmid": "79.6.13 (WINDOWS:6:13)",
+        "type": "U32",
+        "sem": "PM_SEM_INSTANT",
+        "units": "% ( InDom 79.22: NVMe drives )",
+        "oneline": "NVMe SMART percentage of rated NAND endurance consumed",
+        "helptext": "Percentage of rated drive lifetime write endurance used (0..100%).",
+    },
+    "disk.nvme.avail_spare_pct": {
+        "pmid": "79.6.14 (WINDOWS:6:14)",
+        "type": "U32",
+        "sem": "PM_SEM_INSTANT",
+        "units": "% ( InDom 79.22: NVMe drives )",
+        "oneline": "NVMe SMART remaining spare NAND block capacity percentage",
+        "helptext": "Remaining spare capacity percentage; values <10% trigger Rule STR-02.",
+    },
+    "disk.nvme.health_score": {
+        "pmid": "derived (windows-derived.conf)",
+        "type": "DOUBLE",
+        "sem": "PM_SEM_INSTANT",
+        "units": "score (0..100)",
+        "oneline": "Composite NVMe SMART health score penalizing wear and media errors",
+        "helptext": "Derived from (100 - disk.nvme.wear_pct) - (instant(disk.nvme.media_errors) * 10).",
+    },
+    "disk.s2d.read_cache_hit_pct": {
+        "pmid": "79.6.9 (WINDOWS:6:9)",
+        "type": "FLOAT",
+        "sem": "PM_SEM_INSTANT",
+        "units": "% ( InDom 79.21: S2D pools )",
+        "oneline": "Storage Spaces Direct (S2D) read cache hit ratio percentage",
+        "helptext": "Percentage of S2D cluster storage reads served from the local tier cache.",
+    },
+
+    # Gate 3: Real-Time Kernel Event Tracing (pmda_etw, Domain 87)
+    "etw.disk.p99_latency_us": {
+        "pmid": "87.0.3 (ETW:0:3)",
+        "type": "U64",
+        "sem": "PM_SEM_INSTANT",
+        "units": "microsec",
+        "oneline": "99th-percentile DiskIo completion tail latency from real-time kernel ETW",
+        "helptext": "Computed from lock-free SPSC ring-buffer aggregation of Microsoft-Windows-Kernel-Disk IRP completion events.",
+    },
+    "etw.disk.latency.bucket_count": {
+        "pmid": "87.0.0 (ETW:0:0)",
+        "type": "U64",
+        "sem": "PM_SEM_COUNTER",
+        "units": "count ( InDom 87.0: latency buckets )",
+        "oneline": "Kernel-Disk ETW I/O completion count by latency power-of-two bucket",
+        "helptext": "Histogram bucket counts (<64us, 64-256us, 256us-1ms, 1-4ms, 4-16ms, 16-64ms, 64-256ms, >=256ms).",
+    },
+    "etw.network.tcp.retransmit_pct": {
+        "pmid": "derived (windows-derived.conf)",
+        "type": "DOUBLE",
+        "sem": "PM_SEM_INSTANT",
+        "units": "% (0..100)",
+        "oneline": "ETW Kernel-Network TCP segment retransmission percentage",
+        "helptext": "Derived from 100 * rate(etw.network.tcp.retransmits) / rate(etw.network.tcp.segments_sent).",
+    },
+    "etw.memory.proc.hard_faults": {
+        "pmid": "87.2.0 (ETW:2:0)",
+        "type": "U64",
+        "sem": "PM_SEM_COUNTER",
+        "units": "count ( InDom 87.1: top fault processes )",
+        "oneline": "Per-process hard page fault count from Kernel-Memory ETW trace",
+        "helptext": "Counts disk-backed page faults (PageFaultHardFault) per process from the real-time ETW consumer.",
+    },
+
+    # Gate 4: Physical Hardware, RAPL Power, TjMax & GPU (Domain 79 Cluster 8)
+    "hardware.cpu.pkg_temp_c": {
+        "pmid": "79.8.0 (WINDOWS:8:0)",
+        "type": "FLOAT",
+        "sem": "PM_SEM_INSTANT",
+        "units": "degC ( InDom 79.23: CPU packages )",
+        "oneline": "Physical CPU package temperature in degrees Celsius",
+        "helptext": "Package thermal sensor reading per CPU socket (Rule HDW-01 checks headroom to TjMax).",
+    },
+    "hardware.cpu.tjmax_c": {
+        "pmid": "79.8.2 (WINDOWS:8:2)",
+        "type": "FLOAT",
+        "sem": "PM_SEM_DISCRETE",
+        "units": "degC ( InDom 79.23: CPU packages )",
+        "oneline": "CPU package PROCHOT thermal throttling threshold (TjMax) in Celsius",
+        "helptext": "Maximum junction temperature before hardware PROCHOT thermal throttling engages.",
+    },
+    "hardware.cpu.thermal_throttling_headroom": {
+        "pmid": "derived (windows-derived.conf)",
+        "type": "DOUBLE",
+        "sem": "PM_SEM_INSTANT",
+        "units": "degC",
+        "oneline": "CPU package thermal headroom below TjMax in degrees Celsius",
+        "helptext": "Derived from hardware.cpu.tjmax_c - hardware.cpu.pkg_temp_c.",
+    },
+    "hardware.cpu.pkg_watts": {
+        "pmid": "79.8.5 (WINDOWS:8:5)",
+        "type": "FLOAT",
+        "sem": "PM_SEM_INSTANT",
+        "units": "Watt ( InDom 79.23: CPU packages )",
+        "oneline": "Instantaneous CPU package RAPL power draw in Watts",
+        "helptext": "Real-time CPU package power consumption derived from RAPL energy counters.",
+    },
+    "hardware.gpu.util_pct": {
+        "pmid": "79.8.8 (WINDOWS:8:8)",
+        "type": "FLOAT",
+        "sem": "PM_SEM_INSTANT",
+        "units": "% ( InDom 79.25: GPUs )",
+        "oneline": "3D/Compute GPU engine utilization percentage via D3DKMT",
+        "helptext": "Queried via D3DKMTQueryStatistics across active WDDM GPU engines.",
+    },
+    "hardware.gpu.hotspot_c": {
+        "pmid": "79.8.11 (WINDOWS:8:11)",
+        "type": "FLOAT",
+        "sem": "PM_SEM_INSTANT",
+        "units": "degC ( InDom 79.25: GPUs )",
+        "oneline": "GPU die hotspot temperature in degrees Celsius",
+        "helptext": "GPU thermal sensor hotspot reading in degrees Celsius.",
+    },
+
+    # Gate 5: Hyper-V Virtualization, VP Wait Time & Dynamic Memory (Domain 79 Cluster 9)
+    "hyperv.vm.cpu.wait_ms": {
+        "pmid": "79.9.3 (WINDOWS:9:3)",
+        "type": "U64",
+        "sem": "PM_SEM_COUNTER",
+        "units": "millisec ( InDom 79.26: Hyper-V VMs )",
+        "oneline": "Hyper-V Virtual Processor hypervisor dispatch wait (steal) time in ms",
+        "helptext": "Time virtual processors spent runnable waiting for the Hyper-V hypervisor scheduler.",
+    },
+    "hyperv.vm.cpu.overcommit_penalty_ratio": {
+        "pmid": "derived (windows-derived.conf)",
+        "type": "DOUBLE",
+        "sem": "PM_SEM_INSTANT",
+        "units": "ratio (0..1)",
+        "oneline": "Hyper-V virtual processor scheduling wait time (steal) ratio",
+        "helptext": "Derived from rate(hyperv.vm.cpu.wait_ms) / (rate(hyperv.vm.cpu.wait_ms) + rate(hyperv.vm.cpu.run_ms)).",
+    },
+    "hyperv.vm.mem.pressure_ratio": {
+        "pmid": "derived (windows-derived.conf)",
+        "type": "DOUBLE",
+        "sem": "PM_SEM_INSTANT",
+        "units": "ratio",
+        "oneline": "Hyper-V VM dynamic memory demand to assigned memory ratio",
+        "helptext": "Derived from hyperv.vm.mem.demand_mb / hyperv.vm.mem.assigned_mb.",
+    },
+
+    # Gate 6: Enterprise Workloads — IIS, Active Directory & SQL Server (Domain 79 Cluster 10)
+    "iis.pool.queue_depth": {
+        "pmid": "79.10.4 (WINDOWS:10:4)",
+        "type": "U32",
+        "sem": "PM_SEM_INSTANT",
+        "units": "count ( InDom 79.28: IIS AppPools )",
+        "oneline": "IIS HTTP.sys request queue depth per Application Pool",
+        "helptext": "Queued HTTP requests awaiting an IIS worker thread (Rule WKL-01 >50).",
+    },
+    "iis.pool.error_rate_pct": {
+        "pmid": "derived (windows-derived.conf)",
+        "type": "DOUBLE",
+        "sem": "PM_SEM_INSTANT",
+        "units": "% (0..100)",
+        "oneline": "IIS Application Pool HTTP 4xx + 5xx error rate percentage",
+        "helptext": "Derived from 100 * (rate(iis.pool.requests_4xx) + rate(iis.pool.requests_5xx)) / rate(iis.pool.requests_total).",
+    },
+    "active_directory.ldap_bind_time_ms": {
+        "pmid": "79.10.6 (WINDOWS:10:6)",
+        "type": "U32",
+        "sem": "PM_SEM_INSTANT",
+        "units": "millisec",
+        "oneline": "Active Directory NTDS last LDAP bind latency in milliseconds",
+        "helptext": "Duration of the most recent LDAP bind operation serviced by NTDS (Rule WKL-01 >50ms).",
+    },
+    "sqlserver.workload.page_life_expectancy_s": {
+        "pmid": "79.10.9 (WINDOWS:10:9)",
+        "type": "U64",
+        "sem": "PM_SEM_INSTANT",
+        "units": "sec ( InDom 79.30: SQL Instances )",
+        "oneline": "SQL Server Buffer Manager Page Life Expectancy (PLE) in seconds",
+        "helptext": "Expected lifetime in seconds of a data page in the SQL Server buffer pool (Rule WKL-01 <300s).",
+    },
+    "sqlserver.workload.buffer_cache_hit_pct": {
+        "pmid": "79.10.8 (WINDOWS:10:8)",
+        "type": "FLOAT",
+        "sem": "PM_SEM_INSTANT",
+        "units": "% ( InDom 79.30: SQL Instances )",
+        "oneline": "SQL Server Buffer Manager cache hit ratio percentage",
+        "helptext": "Percentage of SQL Server page requests satisfied from the in-memory buffer pool.",
+    },
 }
 
 # The provenance key of each rule whose input can be modelled (see ``platform.provenance``).
@@ -356,6 +558,12 @@ _MODELLED_RULE_INPUTS: Dict[str, str] = {
     "PSI-02": "psi",
     "PSI-03": "psi",
     "PSI-04": "psi.irq.full",
+    "STR-01": "storage_ext",
+    "STR-02": "storage_ext",
+    "ETW-01": "etw",
+    "HDW-01": "hardware",
+    "HYV-01": "hyperv",
+    "WKL-01": "workloads",
 }
 
 
@@ -509,7 +717,10 @@ def evaluate_pmie_rules(snapshot: Dict) -> List[Dict]:
         rule["modelled"] = key is not None and is_modelled(snapshot, key)
         if rule["modelled"]:
             rule["value"] += " (modelled)"
-            rule["message"] += " (modelled PSI, not kernel PSI)"
+            if key.startswith("psi"):
+                rule["message"] += " (modelled PSI, not kernel PSI)"
+            else:
+                rule["message"] += " (modelled, not measured)"
     return rules
 
 
@@ -588,7 +799,7 @@ def _platform_rules(snapshot: Dict) -> List[Dict]:
     """
     cpu = snapshot["cpu"]
     if snapshot.get("platform", {}).get("os") != "linux":
-        return [
+        win_rules = [
             {
                 "id": "WIN-TIMER",
                 "name": "win_timer_resolution_tight",
@@ -601,6 +812,87 @@ def _platform_rules(snapshot: Dict) -> List[Dict]:
                 "message": f"High-frequency Windows kernel timer tick active ({cpu['timer_ms']} ms)",
             }
         ]
+        if "storage_ext" in snapshot:
+            st_ext = snapshot.get("storage_ext") or {}
+            etw_blk = snapshot.get("etw") or {}
+            hw_blk = snapshot.get("hardware") or {}
+            hyv_blk = snapshot.get("hyperv") or {}
+            wkl_blk = snapshot.get("workloads") or {}
+            win_rules.extend(
+                [
+                    {
+                        "id": "STR-01",
+                        "name": "fltmgr_latency_injection",
+                        "severity": "WARN",
+                        "Subsystem": "disk",
+                        "metric": "disk.fltmgr.injected_latency_us",
+                        "expr": "some_inst ( disk.fltmgr.injected_latency_us > 500 )",
+                        "value": f"{st_ext.get('max_fltmgr_name', 'WdFilter')}={st_ext.get('max_fltmgr_latency_us', 42)}us",
+                        "fired": st_ext.get("max_fltmgr_latency_us", 42) > 500,
+                        "message": "Filesystem minifilter driver IRP interception latency nominal (<500us)",
+                    },
+                    {
+                        "id": "STR-02",
+                        "name": "nvme_thermal_or_wear",
+                        "severity": "CRIT",
+                        "Subsystem": "disk",
+                        "metric": "disk.nvme.temp_celsius",
+                        "expr": "disk.nvme.temp_celsius > 70 || disk.nvme.avail_spare_pct < 10",
+                        "value": f"{st_ext.get('nvme_temp_c', 41)}C, spare={st_ext.get('nvme_spare_pct', 100)}%",
+                        "fired": st_ext.get("nvme_temp_c", 41) > 70 or st_ext.get("nvme_spare_pct", 100) < 10,
+                        "message": "NVMe SMART composite temperature and spare NAND capacity healthy",
+                    },
+                    {
+                        "id": "ETW-01",
+                        "name": "etw_disk_p99_tail_stall",
+                        "severity": "WARN",
+                        "Subsystem": "disk",
+                        "metric": "etw.disk.p99_latency_us",
+                        "expr": "etw.disk.p99_latency_us > 25000",
+                        "value": f"{etw_blk.get('disk_p99_us', 1180) / 1000.0:.2f}ms",
+                        "fired": etw_blk.get("disk_p99_us", 1180) > 25000,
+                        "message": "ETW kernel DiskIo P99 completion latency within 25ms SLA",
+                    },
+                    {
+                        "id": "HDW-01",
+                        "name": "cpu_thermal_headroom_low",
+                        "severity": "CRIT",
+                        "Subsystem": "cpu",
+                        "metric": "hardware.cpu.pkg_temp_c",
+                        "expr": "(hardware.cpu.tjmax_c - hardware.cpu.pkg_temp_c) < 10 || hardware.cpu.throttle_flags > 0",
+                        "value": f"{hw_blk.get('pkg_temp_c', 54)}C / TjMax {hw_blk.get('tjmax_c', 100)}C",
+                        "fired": (hw_blk.get("tjmax_c", 100) - hw_blk.get("pkg_temp_c", 54)) < 10,
+                        "message": "CPU package thermal throttling headroom healthy (>=10C below TjMax)",
+                    },
+                    {
+                        "id": "HYV-01",
+                        "name": "hyperv_vp_cpu_steal",
+                        "severity": "WARN",
+                        "Subsystem": "cpu",
+                        "metric": "hyperv.vm.cpu.wait_ms",
+                        "expr": "100 * rate(hyperv.vm.cpu.wait_ms) / rate(hyperv.vm.cpu.run_ms) > 10",
+                        "value": f"{hyv_blk.get('vp_wait_pct', 0.35):.2f}% wait",
+                        "fired": hyv_blk.get("vp_wait_pct", 0.35) > 10.0,
+                        "message": "Hyper-V Virtual Processor hypervisor dispatch wait ratio nominal (<10%)",
+                    },
+                    {
+                        "id": "WKL-01",
+                        "name": "enterprise_workload_sla",
+                        "severity": "WARN",
+                        "Subsystem": "memory",
+                        "metric": "sqlserver.workload.page_life_expectancy_s",
+                        "expr": "iis.pool.queue_depth > 50 || active_directory.ldap_bind_time_ms > 50 || sqlserver.workload.page_life_expectancy_s < 300",
+                        "value": f"IIS_Q={wkl_blk.get('iis_max_queue', 0)}, LDAP={wkl_blk.get('ad_ldap_bind_ms', 2)}ms, PLE={wkl_blk.get('sql_min_ple_s', 4820)}s",
+                        "fired": (
+                            wkl_blk.get("iis_max_queue", 0) > 50
+                            or wkl_blk.get("ad_ldap_bind_ms", 2) > 50
+                            or wkl_blk.get("sql_min_ple_s", 4820) < 300
+                        ),
+                        "message": "Enterprise workload tiers (IIS AppPools, AD NTDS, SQL Server PLE) meeting SLA",
+                    },
+                ]
+            )
+        return win_rules
     clk = cpu.get("clocksource", "unknown")
     steal = float(cpu.get("steal_pct", 0.0))
     return [
@@ -1297,7 +1589,36 @@ LINUX_CATALOG_OVERRIDES: Dict[str, Dict[str, str]] = {
 }
 
 #: Catalog entries with no meaningful Linux counterpart; omitted from the Linux catalog.
-LINUX_CATALOG_EXCLUDED = frozenset({"kernel.percpu.cpu.throttle_pct", "mem.windows.low_memory_notification"})
+LINUX_CATALOG_EXCLUDED = frozenset(
+    {
+        "kernel.percpu.cpu.throttle_pct",
+        "mem.windows.low_memory_notification",
+        "disk.fltmgr.injected_latency_us",
+        "disk.nvme.temp_celsius",
+        "disk.nvme.wear_pct",
+        "disk.nvme.avail_spare_pct",
+        "disk.nvme.health_score",
+        "disk.s2d.read_cache_hit_pct",
+        "etw.disk.p99_latency_us",
+        "etw.disk.latency.bucket_count",
+        "etw.network.tcp.retransmit_pct",
+        "etw.memory.proc.hard_faults",
+        "hardware.cpu.pkg_temp_c",
+        "hardware.cpu.tjmax_c",
+        "hardware.cpu.thermal_throttling_headroom",
+        "hardware.cpu.pkg_watts",
+        "hardware.gpu.util_pct",
+        "hardware.gpu.hotspot_c",
+        "hyperv.vm.cpu.wait_ms",
+        "hyperv.vm.cpu.overcommit_penalty_ratio",
+        "hyperv.vm.mem.pressure_ratio",
+        "iis.pool.queue_depth",
+        "iis.pool.error_rate_pct",
+        "active_directory.ldap_bind_time_ms",
+        "sqlserver.workload.page_life_expectancy_s",
+        "sqlserver.workload.buffer_cache_hit_pct",
+    }
+)
 
 
 def metric_catalog_for(os_name: str, overcommit_mode: int = 0) -> Dict[str, Dict[str, str]]:

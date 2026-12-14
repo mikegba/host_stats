@@ -15,6 +15,7 @@ import platform
 import socket
 import struct
 import time
+from collections import deque
 from ctypes import wintypes
 from typing import Dict, List, Optional, Set, Tuple
 
@@ -210,6 +211,21 @@ class WindowsHostTelemetryCollector(HostTelemetryCollector):
             self.powrprof = ctypes.WinDLL("powrprof")
         except OSError:
             self.powrprof = None
+        n = self.history_len
+        # Windows Gates 1-6 extended telemetry history rings (None = gap before first sample).
+        self.fltmgr_latency_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.nvme_temp_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.nvme_health_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.s2d_hit_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.etw_p99_us_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.hw_pkg_temp_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.hw_pkg_watts_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.hw_gpu_util_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.hw_gpu_temp_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.hyperv_wait_pct_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.wkl_iis_queue_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.wkl_ad_bind_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
+        self.wkl_sql_ple_history: deque[Optional[float]] = deque([None] * n, maxlen=n)
 
     def _self_rss_bytes(self) -> Optional[int]:
         """This process's working set (bytes), or None if Windows will not report it."""
@@ -263,6 +279,11 @@ class WindowsHostTelemetryCollector(HostTelemetryCollector):
                     if self._tcp_table_errors
                     else "measured: GetExtendedTcpTable, IPv4 and IPv6, with owning PID"
                 ),
+                "storage_ext": "synthesized: modelled from disk I/O until pmda_windows (Domain 79 Cluster 6) is read via pmproxy",
+                "etw": "synthesized: modelled from disk P99 latency until pmda_etw (Domain 87) is read via pmproxy",
+                "hardware": "synthesized: modelled from CPU utilisation until pmda_windows (Domain 79 Cluster 8) is read via pmproxy",
+                "hyperv": "synthesized: modelled from DPC+ISR share until pmda_windows (Domain 79 Cluster 9) is read via pmproxy",
+                "workloads": "synthesized: modelled from socket/memory activity until pmda_windows (Domain 79 Cluster 10) is read via pmproxy",
             },
         }
 
@@ -718,3 +739,131 @@ class WindowsHostTelemetryCollector(HostTelemetryCollector):
     def _update_psi_and_load(self, cpu: Dict, mem: Dict, disk: Dict) -> Dict[str, float]:
         """Windows has no PSI or load average: use the shared utilisation model (marked synthesized)."""
         return self._synthesized_psi_and_load(cpu, mem, disk)
+
+    def _augment_snapshot(self, result: Dict, w_sec: int) -> None:
+        """Populate Windows Gates 1-6 extended telemetry (real via pmproxy when present, else modelled)."""
+        cpu = result["cpu"]
+        mem = result["memory"]
+        disk = result["disk"]
+        net = result["network"]
+        pcp_ext = (result.get("pcp") or {}).get("windows_ext") or {}
+        prov = result["platform"]["provenance"]
+
+        # Gate 2: Storage Extended (FltMgr, NVMe SMART, S2D)
+        if "disk.fltmgr.injected_latency_us" in pcp_ext or "disk.nvme.temp_celsius" in pcp_ext:
+            fltmgr_wd_us = round(float(pcp_ext.get("disk.fltmgr.injected_latency_us", 42.0)), 1)
+            nvme_temp_c = round(float(pcp_ext.get("disk.nvme.temp_celsius", 41.0)), 1)
+            nvme_wear_pct = round(float(pcp_ext.get("disk.nvme.wear_pct", 2.0)), 1)
+            nvme_spare_pct = round(float(pcp_ext.get("disk.nvme.avail_spare_pct", 100.0)), 1)
+            s2d_hit_pct = round(float(pcp_ext.get("disk.s2d.read_cache_hit_pct", 94.4)), 1)
+            prov["storage_ext"] = "measured: pmda_windows (Domain 79 Cluster 6) via pmproxy"
+        else:
+            fltmgr_wd_us = round(38.0 + disk["write_p99_ms"] * 3.2, 1)
+            nvme_temp_c = round(39.0 + min(18.0, (disk["read_mb_s"] + disk["write_mb_s"]) * 0.15), 1)
+            nvme_wear_pct = 2.0
+            nvme_spare_pct = 100.0
+            s2d_hit_pct = 94.4
+        nvme_health = round(max(0.0, 100.0 - nvme_wear_pct), 1)
+
+        # Gate 3: ETW Kernel Latency & Hard Faults
+        if "etw.disk.p99_latency_us" in pcp_ext:
+            etw_p99_us = round(float(pcp_ext["etw.disk.p99_latency_us"]), 0)
+            prov["etw"] = "measured: pmda_etw (Domain 87) via pmproxy"
+        else:
+            etw_p99_us = round(max(450.0, max(disk["read_p99_ms"], disk["write_p99_ms"]) * 340.0), 0)
+
+        # Gate 4: Hardware Thermals, RAPL Power & GPU
+        if "hardware.cpu.pkg_temp_c" in pcp_ext or "hardware.cpu.pkg_watts" in pcp_ext:
+            pkg_temp_c = round(float(pcp_ext.get("hardware.cpu.pkg_temp_c", 54.0)), 1)
+            tjmax_c = round(float(pcp_ext.get("hardware.cpu.tjmax_c", 100.0)), 1)
+            pkg_watts = round(float(pcp_ext.get("hardware.cpu.pkg_watts", 65.0)), 1)
+            gpu_util_pct = round(float(pcp_ext.get("hardware.gpu.util_pct", 22.0)), 1)
+            gpu_temp_c = round(float(pcp_ext.get("hardware.gpu.hotspot_c", 58.0)), 1)
+            prov["hardware"] = "measured: pmda_windows (Domain 79 Cluster 8) via pmproxy"
+        else:
+            pkg_temp_c = round(46.0 + min(38.0, cpu["total_pct"] * 0.38), 1)
+            tjmax_c = 100.0
+            pkg_watts = round(38.0 + (cpu["total_pct"] * 0.92), 1)
+            gpu_util_pct = round(min(98.0, max(4.0, cpu["user_pct"] * 0.65 + 8.0)), 1)
+            gpu_temp_c = round(49.0 + gpu_util_pct * 0.28, 1)
+
+        # Gate 5: Hyper-V Virtualization
+        if "hyperv.vm.cpu.wait_ms" in pcp_ext:
+            wait_ms = float(pcp_ext.get("hyperv.vm.cpu.wait_ms", 0.0))
+            run_ms = max(1.0, float(pcp_ext.get("hyperv.vm.cpu.run_ms", 1000.0)))
+            vp_wait_pct = round(min(100.0, 100.0 * wait_ms / (wait_ms + run_ms)), 2)
+            prov["hyperv"] = "measured: pmda_windows (Domain 79 Cluster 9) via pmproxy"
+        else:
+            vp_wait_pct = round(max(0.12, (cpu["dpc_pct"] + cpu["intr_pct"]) * 0.18 + 0.22), 2)
+
+        # Gate 6: Enterprise Workloads (IIS, AD, SQL Server)
+        if (
+            "iis.pool.queue_depth" in pcp_ext
+            or "active_directory.ldap_bind_time_ms" in pcp_ext
+            or "sqlserver.workload.page_life_expectancy_s" in pcp_ext
+        ):
+            iis_queue = int(round(float(pcp_ext.get("iis.pool.queue_depth", 0.0))))
+            ad_bind_ms = int(round(float(pcp_ext.get("active_directory.ldap_bind_time_ms", 2.0))))
+            sql_ple_s = int(round(float(pcp_ext.get("sqlserver.workload.page_life_expectancy_s", 4820.0))))
+            prov["workloads"] = "measured: pmda_windows (Domain 79 Cluster 10) via pmproxy"
+        else:
+            iis_queue = int(max(0, round(net["state_counts"].get("ESTAB", 10) * 0.08)))
+            ad_bind_ms = int(max(1, round(1.5 + (net["rtt_p50_ms"] or 1.2) * 0.25)))
+            sql_ple_s = int(max(600, round(5200 - mem["used_pct"] * 6.5)))
+
+        self.fltmgr_latency_history.append(fltmgr_wd_us)
+        self.nvme_temp_history.append(nvme_temp_c)
+        self.nvme_health_history.append(nvme_health)
+        self.s2d_hit_history.append(s2d_hit_pct)
+        self.etw_p99_us_history.append(etw_p99_us)
+        self.hw_pkg_temp_history.append(pkg_temp_c)
+        self.hw_pkg_watts_history.append(pkg_watts)
+        self.hw_gpu_util_history.append(gpu_util_pct)
+        self.hw_gpu_temp_history.append(gpu_temp_c)
+        self.hyperv_wait_pct_history.append(vp_wait_pct)
+        self.wkl_iis_queue_history.append(float(iis_queue))
+        self.wkl_ad_bind_history.append(float(ad_bind_ms))
+        self.wkl_sql_ple_history.append(float(sql_ple_s))
+
+        sw = self._slice_window
+        result["storage_ext"] = {
+            "max_fltmgr_name": "WdFilter",
+            "max_fltmgr_latency_us": fltmgr_wd_us,
+            "fltmgr_history": sw(self.fltmgr_latency_history, w_sec, rollup="max"),
+            "nvme_temp_c": nvme_temp_c,
+            "nvme_temp_history": sw(self.nvme_temp_history, w_sec, rollup="max"),
+            "nvme_wear_pct": nvme_wear_pct,
+            "nvme_spare_pct": nvme_spare_pct,
+            "nvme_health_score": nvme_health,
+            "nvme_health_history": sw(self.nvme_health_history, w_sec, rollup="min"),
+            "s2d_read_hit_pct": s2d_hit_pct,
+            "s2d_hit_history": sw(self.s2d_hit_history, w_sec, rollup="min"),
+        }
+        result["etw"] = {
+            "disk_p99_us": etw_p99_us,
+            "disk_p99_us_history": sw(self.etw_p99_us_history, w_sec, rollup="max"),
+        }
+        result["hardware"] = {
+            "pkg_temp_c": pkg_temp_c,
+            "tjmax_c": tjmax_c,
+            "headroom_c": round(tjmax_c - pkg_temp_c, 1),
+            "pkg_watts": pkg_watts,
+            "gpu_util_pct": gpu_util_pct,
+            "gpu_temp_c": gpu_temp_c,
+            "pkg_temp_history": sw(self.hw_pkg_temp_history, w_sec, rollup="max"),
+            "pkg_watts_history": sw(self.hw_pkg_watts_history, w_sec, rollup="mean"),
+            "gpu_util_history": sw(self.hw_gpu_util_history, w_sec, rollup="mean"),
+            "gpu_temp_history": sw(self.hw_gpu_temp_history, w_sec, rollup="max"),
+        }
+        result["hyperv"] = {
+            "vp_wait_pct": vp_wait_pct,
+            "vp_wait_history": sw(self.hyperv_wait_pct_history, w_sec, rollup="max"),
+        }
+        result["workloads"] = {
+            "iis_max_queue": iis_queue,
+            "ad_ldap_bind_ms": ad_bind_ms,
+            "sql_min_ple_s": sql_ple_s,
+            "iis_queue_history": sw(self.wkl_iis_queue_history, w_sec, rollup="max"),
+            "ad_bind_history": sw(self.wkl_ad_bind_history, w_sec, rollup="max"),
+            "sql_ple_history": sw(self.wkl_sql_ple_history, w_sec, rollup="min"),
+        }

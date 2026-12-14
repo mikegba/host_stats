@@ -1358,7 +1358,7 @@
           title: osText("4.1 Memory Subsystem Impact — Commit Charge %, Available/Cache GiB & Kernel Pools", `4.1 Memory Subsystem Impact — ${memPressureName(d.memory)} %, Available/Cache GiB & Kernel Slab`),
           level: memLevel,
           metric: "mem.util.commit_pct",
-          summary: osText(`Commit: ${d.memory.commit_pct.toFixed(1)}% • Avail: ${d.memory.avail_gb} GB • Nonpaged: ${d.memory.nonpaged_mb} MB`, `${d.memory.overcommit_mode === 2 ? "Commit" : "Backing"}: ${d.memory.commit_pct.toFixed(1)}% • Avail: ${d.memory.avail_gb} GB • Slab unreclaimable: ${d.memory.nonpaged_mb} MB`),
+          summary: osText(`Commit: ${d.memory.commit_pct.toFixed(1)}% • Avail: ${d.memory.avail_gb} GB • Nonpaged: ${d.memory.nonpaged_mb} MB${d.workloads ? ` • SQL PLE: ${d.workloads.sql_min_ple_s}s • IIS Q: ${d.workloads.iis_max_queue}${isModelled(d, "workloads") ? " (modelled)" : ""}` : ""}`, `${d.memory.overcommit_mode === 2 ? "Commit" : "Backing"}: ${d.memory.commit_pct.toFixed(1)}% • Avail: ${d.memory.avail_gb} GB • Slab unreclaimable: ${d.memory.nonpaged_mb} MB`),
           renderBody: () => `
             <div class="grid grid-cols-1 lg:grid-cols-3 gap-3 pt-2">
               <div class="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800/90 space-y-1">
@@ -1413,7 +1413,7 @@
           title: osText("4.2 CPU & Interrupt Impact — Per-Core DPC/ISR P50+P99, Core Busy P50+P99 & Run-Queue Load", "4.2 CPU & Interrupt Impact — Per-Core softirq+hardirq P50+P99, Core Busy P50+P99 & Run-Queue Load"),
           level: cpuLevel,
           metric: "kernel.all.cpu.dpc",
-          summary: `${osText("DPC+ISR", "IRQ")} P50=${dpcP50}% / P99=${dpcP99}% • Core Busy P50=${d.cpu.core_p50_pct}% / P99=${d.cpu.core_p99_pct}%`,
+          summary: `${osText("DPC+ISR", "IRQ")} P50=${dpcP50}% / P99=${dpcP99}% • Core Busy P50=${d.cpu.core_p50_pct}% / P99=${d.cpu.core_p99_pct}%${osText(d.hardware ? ` • Pkg=${d.hardware.pkg_temp_c}°C (${d.hardware.pkg_watts}W)${isModelled(d, "hardware") ? " (modelled)" : ""}` : "", "")}`,
           renderBody: () => `
             <div class="grid grid-cols-1 lg:grid-cols-3 gap-3 pt-2">
               <div class="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800/90 space-y-1">
@@ -1470,7 +1470,7 @@
           title: "4.3 Storage Subsystem Impact — Separate Read Latency (P50+P99) & Write Latency (P50+P99) (O'Shea Mode Split)",
           level: ioLevel,
           metric: "disk.all.read_bytes",
-          summary: `Read P50=${rP50}ms P99=${rP99}ms (mean ${d.disk.read_await_ms}ms) • Write P50=${wP50}ms P99=${wP99}ms (mean ${d.disk.write_await_ms}ms)`,
+          summary: `Read P50=${rP50}ms P99=${rP99}ms (mean ${d.disk.read_await_ms}ms) • Write P50=${wP50}ms P99=${wP99}ms (mean ${d.disk.write_await_ms}ms)${osText(d.storage_ext ? ` • FltMgr=${d.storage_ext.max_fltmgr_latency_us}us • NVMe=${d.storage_ext.nvme_temp_c}°C${isModelled(d, "storage_ext") ? " (modelled)" : ""}` : "", "")}`,
           renderBody: () => `
             <div class="grid grid-cols-1 lg:grid-cols-3 gap-3 pt-2">
               <div class="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800/90 space-y-1">
