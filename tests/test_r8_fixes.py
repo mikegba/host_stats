@@ -373,24 +373,23 @@ class HostHeaderGuardTest(unittest.TestCase):
 
     @unittest.skipUnless(LINUX or sys.platform == "win32", "needs a collector backend")
     def test_server_refuses_a_foreign_host_and_serves_loopback(self) -> None:
+        from _http_harness import loopback_http_server
         from host_stats import web_server
 
-        srv = web_server.ResilientThreadingHTTPServer(("127.0.0.1", 0), web_server.StatsHandler)
-        port = srv.server_address[1]
-        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        with loopback_http_server(web_server.StatsHandler, web_server.ResilientThreadingHTTPServer) as srv:
+            port = srv.server_address[1]
 
-        def status(host):
-            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
-            try:
-                conn.putrequest("GET", "/favicon.ico", skip_host=True)
-                if host is not None:
-                    conn.putheader("Host", host)
-                conn.endheaders()
-                return conn.getresponse().status
-            finally:
-                conn.close()
+            def status(host):
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+                try:
+                    conn.putrequest("GET", "/favicon.ico", skip_host=True)
+                    if host is not None:
+                        conn.putheader("Host", host)
+                    conn.endheaders()
+                    return conn.getresponse().status
+                finally:
+                    conn.close()
 
-        try:
             self.assertEqual(status(f"attacker.example:{port}"), 403)
             self.assertEqual(status("attacker.example"), 403)
             self.assertEqual(status(f"127.0.0.1:{port}"), 204)
@@ -399,9 +398,6 @@ class HostHeaderGuardTest(unittest.TestCase):
             srv.allowed_hosts = web_server.allowed_hosts("0.0.0.0", ["box.lan"])
             self.assertEqual(status(f"box.lan:{port}"), 204, "--allow-host")
             self.assertEqual(status(f"attacker.example:{port}"), 403)
-        finally:
-            srv.shutdown()
-            srv.server_close()
 
 
 if __name__ == "__main__":

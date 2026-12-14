@@ -11,7 +11,9 @@ from typing import Any, Dict, List
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
+sys.path.insert(0, str(REPO_ROOT / "tests"))
 
+from _http_harness import is_connection_failure  # noqa: E402
 from host_stats import pcp_bridge  # noqa: E402
 from host_stats.pcp_bridge import BridgeError, PmproxyBridge, classify_identity  # noqa: E402
 
@@ -223,10 +225,39 @@ class LivePmproxyTest(unittest.TestCase):
         if snap["status"] == "disabled":
             self.skipTest("bridge disabled (HOST_STATS_PMPROXY=off)")
         if snap["status"] == "unreachable":
-            self.skipTest(f"no pmproxy reachable: {snap['error']}")
+            if is_connection_failure(snap.get("error")):
+                self.skipTest(f"no pmproxy reachable: {snap['error']}")
+            self.fail(f"pmproxy reachable but returned an error: {snap['error']}")
         self.assertIn(snap["status"], ("connected", "foreign", "unverified"))
         if snap["status"] == "connected":
             self.assertGreater(snap["agents_total"], 0)
+
+
+class LiveGuardClassificationTest(unittest.TestCase):
+    def test_connection_failure_skips_while_http_error_reply_fails(self) -> None:
+        from unittest import mock
+
+        self.assertTrue(is_connection_failure("ConnectionRefusedError: [Errno 111] Connection refused"))
+        self.assertTrue(is_connection_failure("TimeoutError: timed out"))
+        self.assertTrue(is_connection_failure("PermissionError: [WinError 10013] Forbidden"))
+        self.assertTrue(is_connection_failure("not polled yet"))
+        self.assertFalse(is_connection_failure("HTTP 400 from /pmapi/fetch"))
+        self.assertFalse(is_connection_failure("HTTP 503 from /pmapi/context"))
+        self.assertFalse(is_connection_failure("pmproxy fetch answer has no 'values' list"))
+
+        case = LivePmproxyTest("test_bridge_against_the_local_pmproxy")
+        with mock.patch.object(PmproxyBridge, "poll_once"), mock.patch.object(
+            PmproxyBridge, "snapshot", return_value={"status": "unreachable", "error": "HTTP 400 from /pmapi/fetch"}
+        ):
+            with self.assertRaises(AssertionError) as ctx:
+                case.test_bridge_against_the_local_pmproxy()
+            self.assertIn("HTTP 400", str(ctx.exception))
+
+        with mock.patch.object(PmproxyBridge, "poll_once"), mock.patch.object(
+            PmproxyBridge, "snapshot", return_value={"status": "unreachable", "error": "ConnectionRefusedError: refused"}
+        ):
+            with self.assertRaises(unittest.SkipTest):
+                case.test_bridge_against_the_local_pmproxy()
 
 
 if __name__ == "__main__":
