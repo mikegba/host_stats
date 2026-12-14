@@ -1866,6 +1866,7 @@
       `;
 
       document.getElementById("pmie-rules-grid").innerHTML = (d.pmie_rules || []).map(r => {
+        const unmeasured = String(r.value || "").startsWith("not measured");
         const cls = r.fired ? (r.severity === "CRIT" ? "verdict-crit" : "verdict-warn") : "panel-card border-slate-800 text-slate-300";
         return `
           <div class="p-2.5 rounded-xl border ${cls} flex items-center justify-between gap-2 text-xs font-mono" data-metric="${r.metric}" onmouseenter="inspectMetric(this.dataset.metric)">
@@ -1874,7 +1875,7 @@
               <div class="text-[10px] text-slate-400 truncate">${r.expr}</div>
             </div>
             <div class="text-right shrink-0">
-              <div class="text-[10px] font-bold px-1.5 py-0.5 rounded inline-block ${r.fired ? 'bg-black/30' : 'bg-emerald-500/15 text-emerald-300'}">${r.fired ? r.severity : 'OK'}</div>
+              <div class="text-[10px] font-bold px-1.5 py-0.5 rounded inline-block ${r.fired ? 'bg-black/30' : (unmeasured ? 'bg-slate-700/50 text-slate-300' : 'bg-emerald-500/15 text-emerald-300')}">${r.fired ? r.severity : (unmeasured ? 'NOT JUDGED' : 'OK')}</div>
               <div class="text-[11px] mt-0.5">${r.value}</div>
             </div>
           </div>

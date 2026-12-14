@@ -811,10 +811,11 @@
         const cls = r.fired
           ? (r.severity === "CRIT" ? "border-rose-500/50 bg-rose-500/15 text-rose-200" : "border-amber-500/50 bg-amber-500/15 text-amber-200")
           : "border-slate-800 glass-panel text-slate-400";
+        const unmeasured = String(r.value || "").startsWith("not measured");
         return `
           <div data-metric="${r.metric}" onmouseenter="showTooltip(this.dataset.metric)" class="p-2 rounded-xl border ${cls} flex items-center justify-between text-xs font-mono cursor-pointer">
             <span class="font-bold truncate">${r.id} • ${r.name}</span>
-            <span class="font-bold shrink-0 ml-2">${r.fired ? `[${r.severity}] ${r.value}` : `OK (${r.value})`}</span>
+            <span class="font-bold shrink-0 ml-2">${r.fired ? `[${r.severity}] ${r.value}` : (unmeasured ? `NOT JUDGED (${r.value})` : `OK (${r.value})`)}</span>
           </div>
         `;
       }).join("");

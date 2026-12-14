@@ -98,7 +98,7 @@ class FixedTimerSamplerTest(unittest.TestCase):
             self.assertIn("no local volume", fs01["message"])
 
         slo_html = (REPO_ROOT / "host_stats" / "ui" / "slo.html").read_text(encoding="utf-8")
-        self.assertIn("d.collector.age_s > 30", slo_html)
+        self.assertIn("ageS > 30", slo_html)
         self.assertIn("5B. Volume Capacity (no local volume)", slo_html)
         self.assertNotIn("rttHigh(150)", slo_html)
         self.assertIn("burn_slow_history = c.slo.burn_slow_history.map((v, i) => i >= tailStart ? 7.2 : v)", slo_html)
