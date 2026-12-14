@@ -33,7 +33,17 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Dict, List
 
-from slo_rules import REPORTING, Composite, Dialect, Sli, _h, build_rules_yaml as _build
+from slo_rules import (
+    KNOWN_HOSTS,
+    REPORTING,
+    Composite,
+    Dialect,
+    Sli,
+    _h,
+    build_rules_yaml as _build,
+    missing_input_cond,
+    optional_term,
+)
 
 VIRTUAL_NICS = 'instname!~"lo|veth.*|docker.*|br-.*|virbr.*"'
 
@@ -56,7 +66,11 @@ SLIS: List[Sli] = [
 (min by(host) (min_over_time(up{{job=~"pcp-pmproxy|host_stats"}}[1m])) == 1)
 and on(host) ({_h('max_over_time(pmcd_agent_status{instname=~"linux|proc"}[1m])')} == 0)
 """,
-        ("cond", f"{_h('max_over_time(pcp_host_planned_maintenance[1m])')} == 1"),
+        (
+            "cond",
+            f"({_h('max_over_time(pcp_host_planned_maintenance[1m])')} == 1)\n"
+            f"or on(host) ({KNOWN_HOSTS} unless on(host) {REPORTING})",
+        ),
     ),
     (
         "sli:pcp_linux_avail_freshness", "SLI-A2", "availability", "pcp-linux-observability",
@@ -95,7 +109,7 @@ and on(host) (
 )
 and on(host) ({CPU_STEAL_PCT} <= {STEAL_BREACH_PCT:g})
 """,
-        ("cond", f"{_h('count_over_time(kernel_all_pressure_cpu_some_total[1m])')} < 3"),
+        ("cond", missing_input_cond("kernel_all_pressure_cpu_some_total", "2m")),
     ),
     (
         "sli:pcp_linux_avail_memory", "SLI-A5", "availability", "linux-host-platform",
@@ -108,7 +122,7 @@ and on(host) (
   or on(host) ({_h('vfs_files_max')} <= 0)
 )
 """,
-        ("cond", f"{_h('count_over_time(mem_util_available[1m])')} < 3"),
+        ("cond", missing_input_cond("mem_util_available", "2m")),
     ),
     (
         "sli:pcp_linux_avail_storage", "SLI-A6", "availability", "linux-host-platform",
@@ -118,7 +132,7 @@ and on(host) ({PSI[('io', 'full')]} <= 20.0)
 and on(host) ({_h('rate(disk_dev_aveq[1m])')} / 1000 <= 4)
 and on(host) (max by(host) (max_over_time(filesys_full[1m]) unless on(host, instname) (filesys_readonly == 1)) < 90.0)
 """,
-        ("cond", f"{_h('count_over_time(kernel_all_pressure_io_some_total[1m])')} < 3"),
+        ("cond", missing_input_cond("kernel_all_pressure_io_some_total", "2m")),
     ),
     (
         "sli:pcp_linux_avail_network", "SLI-A7", "availability", "linux-socket-platform",
@@ -135,19 +149,14 @@ and on(host) (
   or on(host) ({_h('rate(network_tcp_outsegs[1m])')} <= 50)
 )
 and on(host) (
-  ({_h('network_persocket_round_trip_rtt')} <= 250.0)
-  or on(host) ({REPORTING} unless on(host) count by(host) (network_persocket_round_trip_rtt))
-)
-and on(host) (
-  ({_h('network_persocket_sendq')} <= 1048576)
-  or on(host) ({REPORTING} unless on(host) count by(host) (network_persocket_sendq))
+  {optional_term(f"{_h('network_persocket_sendq')} <= 1048576", "count by(host) (network_persocket_sendq)")}
 )
 and on(host) (({_h('network_tcpconn_established')} + {_h('network_tcpconn_close_wait')}) >= 1)
 """,
         (
             "cond",
             f"""
-({_h('count_over_time(network_tcp_outsegs[1m])')} < 3)
+({missing_input_cond('network_tcp_outsegs', '2m')})
 or on(host) (
   ({_h('network_tcpconn_established')} == 0)
   and on(host) (({_h('rate(network_tcp_insegs[1m])')} + {_h('rate(network_tcp_outsegs[1m])')}) < 10)

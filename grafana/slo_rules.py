@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence, Tuple
 
 REPORTING = "max by(host) (hinv_ncpu)"
+KNOWN_HOSTS = "max by(host) (max_over_time(hinv_ncpu[28d]))"
 
 # (name, sli_id, lens, service, good_cond, unknown) where unknown is ("cond", <condition>) or
 # ("alias", <recorded unknown_min name>).
@@ -41,13 +42,18 @@ def _h(metric: str) -> str:
     return f"max by(host) ({metric})"
 
 
+def missing_input_cond(metric_name: str, window: str = "2m") -> str:
+    """True for a host when ``metric_name`` had no sample in ``window``."""
+    return f"{_h(f'count_over_time({metric_name}[{window}])')} < 1"
+
+
 def _indent(text: str, n: int = 2) -> str:
     return textwrap.indent(text.strip("\n"), " " * n)
 
 
 def minute_state(cond: str) -> str:
-    """1 for hosts where ``cond`` returns a series, 0 for every other reporting host."""
-    return f"(max by(host) (0 * (\n{_indent(cond)}\n)) + 1)\nor on(host) (0 * {REPORTING})"
+    """1 for hosts where ``cond`` returns a series, 0 for every other known host."""
+    return f"(max by(host) (0 * (\n{_indent(cond)}\n)) + 1)\nor on(host) (0 * {KNOWN_HOSTS})"
 
 
 def optional_term(cond: str, presence: str) -> str:
@@ -55,8 +61,9 @@ def optional_term(cond: str, presence: str) -> str:
 
     Used for sources a host may legitimately lack (PSI on Windows, pmdasockets anywhere). The
     term is then neither good nor bad evidence: the SLI is judged on its other terms.
+    Wrapped in outer parentheses so higher-precedence ``and on(host)`` never binds inside ``or``.
     """
-    return f"({cond})\n  or on(host) ({REPORTING} unless on(host) {presence})"
+    return f"(\n  ({cond})\n  or on(host) ({REPORTING} unless on(host) {presence})\n)"
 
 
 def _rule(record: str, expr: str, labels: Optional[Dict[str, str]] = None) -> str:

@@ -32,7 +32,17 @@ from __future__ import annotations
 from pathlib import Path
 from typing import List
 
-from slo_rules import REPORTING, Composite, Dialect, Sli, _h, build_rules_yaml as _build, optional_term
+from slo_rules import (
+    KNOWN_HOSTS,
+    REPORTING,
+    Composite,
+    Dialect,
+    Sli,
+    _h,
+    build_rules_yaml as _build,
+    missing_input_cond,
+    optional_term,
+)
 
 OBS_PROCS = 'instname=~".*(pmcd|pmie|pmlogger|pmproxy|python.*host_stats).*"'
 
@@ -55,7 +65,11 @@ SLIS: List[Sli] = [
 (min by(host) (min_over_time(up{{job=~"pcp-pmproxy|host_stats"}}[1m])) == 1)
 and on(host) ({_h('max_over_time(pmcd_agent_status{instname=~"windows|sockets"}[1m])')} == 0)
 """,
-        ("cond", f"{_h('max_over_time(pcp_host_planned_maintenance[1m])')} == 1"),
+        (
+            "cond",
+            f"({_h('max_over_time(pcp_host_planned_maintenance[1m])')} == 1)\n"
+            f"or on(host) ({KNOWN_HOSTS} unless on(host) {REPORTING})",
+        ),
     ),
     (
         "sli:pcp_win_avail_freshness", "SLI-A2", "availability", "pcp-windows-observability",
@@ -92,7 +106,7 @@ and on(host) (
   or on(host) ({_h('kernel_all_cpu_util_total')} <= 50.0)
 )
 """,
-        ("cond", f"{_h('count_over_time(kernel_all_cpu_util_total[1m])')} < 3"),
+        ("cond", missing_input_cond("kernel_all_cpu_util_total", "2m")),
     ),
     (
         "sli:pcp_win_avail_memory", "SLI-A5", "availability", "windows-host-platform",
@@ -109,7 +123,7 @@ and on(host) (
 and on(host) ({_h('max_over_time(mem_pool_non_paged_bytes[1m])')} < 0.15 * {_h('mem_physmem')} * 1024)
 and on(host) ({_h('max_over_time(kernel_windows_objects_handles[1m])')} < 250000)
 """,
-        ("cond", f"{_h('count_over_time(mem_util_commit_pct[1m])')} < 3"),
+        ("cond", missing_input_cond("mem_util_commit_pct", "2m")),
     ),
     (
         "sli:pcp_win_avail_storage", "SLI-A6", "availability", "windows-host-platform",
@@ -121,7 +135,7 @@ and on(host) (
 and on(host) ({_h('max_over_time(disk_dev_queue_len[1m])')} <= 4)
 and on(host) (max by(host) (max_over_time(filesys_full[1m]) unless on(host, instname) (filesys_readonly == 1)) < 90.0)
 """,
-        ("cond", f"{_h('count_over_time(filesys_full[1m])')} < 3"),
+        ("cond", missing_input_cond("filesys_full", "2m")),
     ),
     (
         "sli:pcp_win_avail_network", "SLI-A7", "availability", "windows-socket-platform",
@@ -138,9 +152,6 @@ and on(host) (
   or on(host) ({_h('rate(network_tcp_outsegs[1m])')} <= 50)
 )
 and on(host) (
-  {optional_term(f"{_h('network_persocket_round_trip_rtt')} <= 250.0", "count by(host) (network_persocket_round_trip_rtt)")}
-)
-and on(host) (
   {optional_term(f"{_h('network_persocket_backoff')} < 3", "count by(host) (network_persocket_backoff)")}
 )
 and on(host) (
@@ -151,7 +162,7 @@ and on(host) ({ESTAB} >= 1)
         (
             "cond",
             f"""
-({_h('count_over_time(network_tcp_outsegs[1m])')} < 3)
+({missing_input_cond('network_tcp_outsegs', '2m')})
 or on(host) (({_h('rate(network_tcp_totalsegs[1m])')} < 10) unless on(host) {ESTAB})
 """,
         ),

@@ -29,9 +29,10 @@ groups:
           service: "pcp-windows-observability"
         expr: |
           (max by(host) (0 * (
-            max by(host) (max_over_time(pcp_host_planned_maintenance[1m])) == 1
+            (max by(host) (max_over_time(pcp_host_planned_maintenance[1m])) == 1)
+            or on(host) (max by(host) (max_over_time(hinv_ncpu[28d])) unless on(host) max by(host) (hinv_ncpu))
           )) + 1)
-          or on(host) (0 * max by(host) (hinv_ncpu))
+          or on(host) (0 * max by(host) (max_over_time(hinv_ncpu[28d])))
 
       - record: sli:pcp_win_avail_pipeline:good_min
         labels:
@@ -44,7 +45,7 @@ groups:
               (min by(host) (min_over_time(up{job=~"pcp-pmproxy|host_stats"}[1m])) == 1)
               and on(host) (max by(host) (max_over_time(pmcd_agent_status{instname=~"windows|sockets"}[1m])) == 0)
             )) + 1)
-            or on(host) (0 * max by(host) (hinv_ncpu))
+            or on(host) (0 * max by(host) (max_over_time(hinv_ncpu[28d])))
           )
           * on(host) (1 - sli:pcp_win_avail_pipeline:unknown_min)
 
@@ -76,7 +77,7 @@ groups:
               and on(host) (sum by(host) (rate(pmcd_pmie_eval_actual[1m])) >= 0.95 * sum by(host) (pmcd_pmie_eval_expected))
               and on(host) (sum by(host) (increase(pmcd_pmie_eval_unknown[1m])) == 0)
             )) + 1)
-            or on(host) (0 * max by(host) (hinv_ncpu))
+            or on(host) (0 * max by(host) (max_over_time(hinv_ncpu[28d])))
           )
           * on(host) (1 - sli:pcp_win_avail_freshness:unknown_min)
 
@@ -98,7 +99,7 @@ groups:
             (sli:pcp_win_avail_pipeline:good_min == 0)
             or on(host) (max by(host) (hinv_ncpu) unless on(host) count by(host) (process_psinfo_cpu_time))
           )) + 1)
-          or on(host) (0 * max by(host) (hinv_ncpu))
+          or on(host) (0 * max by(host) (max_over_time(hinv_ncpu[28d])))
 
       - record: sli:pcp_win_avail_overhead:good_min
         labels:
@@ -112,7 +113,7 @@ groups:
               and on(host) (sum by(host) (rate(process_psinfo_cpu_time{instname=~".*(pmcd|pmie|pmlogger|pmproxy|python.*host_stats).*"}[1m])) / on(host) max by(host) (hinv_ncpu) < 0.02)
               and on(host) (sum by(host) (process_memory_rss{instname=~".*(pmcd|pmie|pmlogger|pmproxy).*"}) < 268435456)
             )) + 1)
-            or on(host) (0 * max by(host) (hinv_ncpu))
+            or on(host) (0 * max by(host) (max_over_time(hinv_ncpu[28d])))
           )
           * on(host) (1 - sli:pcp_win_avail_overhead:unknown_min)
 
@@ -131,9 +132,9 @@ groups:
           service: "windows-host-platform"
         expr: |
           (max by(host) (0 * (
-            max by(host) (count_over_time(kernel_all_cpu_util_total[1m])) < 3
+            max by(host) (count_over_time(kernel_all_cpu_util_total[2m])) < 1
           )) + 1)
-          or on(host) (0 * max by(host) (hinv_ncpu))
+          or on(host) (0 * max by(host) (max_over_time(hinv_ncpu[28d])))
 
       - record: sli:pcp_win_avail_compute:good_min
         labels:
@@ -143,11 +144,15 @@ groups:
         expr: |
           (
             (max by(host) (0 * (
-              (100 * max by(host) (rate(kernel_all_pressure_cpu_some_total[1m])) <= 25.0)
+              (
+                (100 * max by(host) (rate(kernel_all_pressure_cpu_some_total[1m])) <= 25.0)
                 or on(host) (max by(host) (hinv_ncpu) unless on(host) max by(host) (kernel_all_pressure_cpu_some_total))
+              )
               and on(host) (
+                (
                 (100 * max by(host) (rate(kernel_all_pressure_irq_full_total[1m])) <= 15.0)
                 or on(host) (max by(host) (hinv_ncpu) unless on(host) max by(host) (kernel_all_pressure_irq_full_total))
+              )
               )
               and on(host) (max by(host) (rate(kernel_percpu_cpu_intr[1m]) + rate(kernel_percpu_cpu_dpc[1m])) <= 0.40)
               and on(host) (
@@ -155,7 +160,7 @@ groups:
                 or on(host) (max by(host) (kernel_all_cpu_util_total) <= 50.0)
               )
             )) + 1)
-            or on(host) (0 * max by(host) (hinv_ncpu))
+            or on(host) (0 * max by(host) (max_over_time(hinv_ncpu[28d])))
           )
           * on(host) (1 - sli:pcp_win_avail_compute:unknown_min)
 
@@ -174,9 +179,9 @@ groups:
           service: "windows-host-platform"
         expr: |
           (max by(host) (0 * (
-            max by(host) (count_over_time(mem_util_commit_pct[1m])) < 3
+            max by(host) (count_over_time(mem_util_commit_pct[2m])) < 1
           )) + 1)
-          or on(host) (0 * max by(host) (hinv_ncpu))
+          or on(host) (0 * max by(host) (max_over_time(hinv_ncpu[28d])))
 
       - record: sli:pcp_win_avail_memory:good_min
         labels:
@@ -189,8 +194,10 @@ groups:
               (max by(host) (max_over_time(mem_util_commit_pct[1m])) < 92.0)
               and on(host) (max by(host) (max_over_time(mem_windows_low_memory_notification[1m])) == 0)
               and on(host) (
+                (
                 (100 * max by(host) (rate(kernel_all_pressure_memory_full_total[1m])) <= 10.0)
                 or on(host) (max by(host) (hinv_ncpu) unless on(host) max by(host) (kernel_all_pressure_memory_full_total))
+              )
               )
               and on(host) (
                 (min by(host) (min_over_time(mem_system_free_ptes[1m])) > 5000)
@@ -199,7 +206,7 @@ groups:
               and on(host) (max by(host) (max_over_time(mem_pool_non_paged_bytes[1m])) < 0.15 * max by(host) (mem_physmem) * 1024)
               and on(host) (max by(host) (max_over_time(kernel_windows_objects_handles[1m])) < 250000)
             )) + 1)
-            or on(host) (0 * max by(host) (hinv_ncpu))
+            or on(host) (0 * max by(host) (max_over_time(hinv_ncpu[28d])))
           )
           * on(host) (1 - sli:pcp_win_avail_memory:unknown_min)
 
@@ -218,9 +225,9 @@ groups:
           service: "windows-host-platform"
         expr: |
           (max by(host) (0 * (
-            max by(host) (count_over_time(filesys_full[1m])) < 3
+            max by(host) (count_over_time(filesys_full[2m])) < 1
           )) + 1)
-          or on(host) (0 * max by(host) (hinv_ncpu))
+          or on(host) (0 * max by(host) (max_over_time(hinv_ncpu[28d])))
 
       - record: sli:pcp_win_avail_storage:good_min
         labels:
@@ -230,16 +237,20 @@ groups:
         expr: |
           (
             (max by(host) (0 * (
-              (100 * max by(host) (rate(kernel_all_pressure_io_some_total[1m])) <= 40.0)
+              (
+                (100 * max by(host) (rate(kernel_all_pressure_io_some_total[1m])) <= 40.0)
                 or on(host) (max by(host) (hinv_ncpu) unless on(host) max by(host) (kernel_all_pressure_io_some_total))
+              )
               and on(host) (
+                (
                 (100 * max by(host) (rate(kernel_all_pressure_io_full_total[1m])) <= 20.0)
                 or on(host) (max by(host) (hinv_ncpu) unless on(host) max by(host) (kernel_all_pressure_io_full_total))
+              )
               )
               and on(host) (max by(host) (max_over_time(disk_dev_queue_len[1m])) <= 4)
               and on(host) (max by(host) (max_over_time(filesys_full[1m]) unless on(host, instname) (filesys_readonly == 1)) < 90.0)
             )) + 1)
-            or on(host) (0 * max by(host) (hinv_ncpu))
+            or on(host) (0 * max by(host) (max_over_time(hinv_ncpu[28d])))
           )
           * on(host) (1 - sli:pcp_win_avail_storage:unknown_min)
 
@@ -258,10 +269,10 @@ groups:
           service: "windows-socket-platform"
         expr: |
           (max by(host) (0 * (
-            (max by(host) (count_over_time(network_tcp_outsegs[1m])) < 3)
+            (max by(host) (count_over_time(network_tcp_outsegs[2m])) < 1)
             or on(host) ((max by(host) (rate(network_tcp_totalsegs[1m])) < 10) unless on(host) count by(host) (network_persocket_state == 5))
           )) + 1)
-          or on(host) (0 * max by(host) (hinv_ncpu))
+          or on(host) (0 * max by(host) (max_over_time(hinv_ncpu[28d])))
 
       - record: sli:pcp_win_avail_network:good_min
         labels:
@@ -283,20 +294,20 @@ groups:
                 or on(host) (max by(host) (rate(network_tcp_outsegs[1m])) <= 50)
               )
               and on(host) (
-                (max by(host) (network_persocket_round_trip_rtt) <= 250.0)
-                or on(host) (max by(host) (hinv_ncpu) unless on(host) count by(host) (network_persocket_round_trip_rtt))
-              )
-              and on(host) (
+                (
                 (max by(host) (network_persocket_backoff) < 3)
                 or on(host) (max by(host) (hinv_ncpu) unless on(host) count by(host) (network_persocket_backoff))
               )
+              )
               and on(host) (
+                (
                 (max by(host) (network_persocket_sendq) <= 1048576)
                 or on(host) (max by(host) (hinv_ncpu) unless on(host) count by(host) (network_persocket_sendq))
               )
+              )
               and on(host) (count by(host) (network_persocket_state == 5) >= 1)
             )) + 1)
-            or on(host) (0 * max by(host) (hinv_ncpu))
+            or on(host) (0 * max by(host) (max_over_time(hinv_ncpu[28d])))
           )
           * on(host) (1 - sli:pcp_win_avail_network:unknown_min)
 
@@ -329,8 +340,10 @@ groups:
               and on(host) (count by(host) (mem_util_commit_pct) == 1)
               and on(host) (count by(host) (mem_windows_low_memory_notification) == 1)
               and on(host) (
+                (
                 (count by(host) (kernel_all_pressure_cpu_some_total) == 1)
                 or on(host) (max by(host) (hinv_ncpu) unless on(host) count by(host) (kernel_all_pressure_cpu_some_total))
+              )
               )
               and on(host) (count by(host) (filesys_full) >= 1)
               and on(host) (count by(host) (disk_all_read_bytes) == 1)
@@ -339,7 +352,7 @@ groups:
               and on(host) (count by(host) (process_psinfo_pid) >= 5)
               and on(host) (count by(host) (kernel_windows_objects_handles) == 1)
             )) + 1)
-            or on(host) (0 * max by(host) (hinv_ncpu))
+            or on(host) (0 * max by(host) (max_over_time(hinv_ncpu[28d])))
           )
           * on(host) (1 - sli:pcp_win_intent_coverage:unknown_min)
 
@@ -376,7 +389,7 @@ groups:
               and on(host) (max by(host) (pmcd_pmie_numrules) >= 32)
               and on(host) ((time() - max by(host) (timestamp(pmcd_pmie_eval_actual))) <= 30)
             )) + 1)
-            or on(host) (0 * max by(host) (hinv_ncpu))
+            or on(host) (0 * max by(host) (max_over_time(hinv_ncpu[28d])))
           )
           * on(host) (1 - sli:pcp_win_intent_attribution:unknown_min)
 
@@ -398,7 +411,7 @@ groups:
             (sli:pcp_win_avail_pipeline:unknown_min == 1)
             or on(host) ((max by(host) (pmda_elevated) == 1) unless on(host) count by(host) (network_persocket_state == 5))
           )) + 1)
-          or on(host) (0 * max by(host) (hinv_ncpu))
+          or on(host) (0 * max by(host) (max_over_time(hinv_ncpu[28d])))
 
       - record: sli:pcp_win_intent_estats:good_min
         labels:
@@ -417,7 +430,7 @@ groups:
                 )
               )
             )) + 1)
-            or on(host) (0 * max by(host) (hinv_ncpu))
+            or on(host) (0 * max by(host) (max_over_time(hinv_ncpu[28d])))
           )
           * on(host) (1 - sli:pcp_win_intent_estats:unknown_min)
 
@@ -451,7 +464,7 @@ groups:
               and on(host) ((sli:pcp_win_avail_storage:good_min == 1) or on(host) (sli:pcp_win_avail_storage:unknown_min == 1))
               and on(host) ((sli:pcp_win_avail_network:good_min == 1) or on(host) (sli:pcp_win_avail_network:unknown_min == 1))
             )) + 1)
-            or on(host) (0 * max by(host) (hinv_ncpu))
+            or on(host) (0 * max by(host) (max_over_time(hinv_ncpu[28d])))
           )
           * on(host) (1 - slo:pcp_win_lens_a_availability:unknown_min)
 
@@ -480,7 +493,7 @@ groups:
               and on(host) (sli:pcp_win_intent_attribution:good_min == 1)
               and on(host) ((sli:pcp_win_intent_estats:good_min == 1) or on(host) (sli:pcp_win_intent_estats:unknown_min == 1))
             )) + 1)
-            or on(host) (0 * max by(host) (hinv_ncpu))
+            or on(host) (0 * max by(host) (max_over_time(hinv_ncpu[28d])))
           )
           * on(host) (1 - slo:pcp_win_lens_b_intent:unknown_min)
 
