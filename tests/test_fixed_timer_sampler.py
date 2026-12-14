@@ -13,6 +13,8 @@ sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(REPO_ROOT / "tests"))
 
 from host_stats.collector import create_collector  # noqa: E402
+from host_stats.pcp_catalog import evaluate_pmie_rules  # noqa: E402
+from test_linux_collector import _minimal_snapshot  # noqa: E402
 
 
 class FixedTimerSamplerTest(unittest.TestCase):
@@ -85,6 +87,21 @@ class FixedTimerSamplerTest(unittest.TestCase):
         after = len([x for x in c.cpu_history if x is not None])
         self.assertGreater(after, before, "background sampler must advance ticks automatically")
         self.assertIsNone(c._sampler_thread_ref[0])
+
+    def test_empty_volumes_records_not_measured_in_fs01_and_ui_verdict_drops_rtt(self) -> None:
+        for os_name in ("windows", "linux"):
+            snap = _minimal_snapshot(os_name)
+            snap["disk"]["volumes"] = []
+            fs01 = next(r for r in evaluate_pmie_rules(snap) if r["id"] == "FS-01")
+            self.assertFalse(fs01["fired"])
+            self.assertEqual(fs01["value"], "not measured")
+            self.assertIn("no local volume", fs01["message"])
+
+        slo_html = (REPO_ROOT / "host_stats" / "ui" / "slo.html").read_text(encoding="utf-8")
+        self.assertIn("d.collector.age_s > 30", slo_html)
+        self.assertIn("5B. Volume Capacity (no local volume)", slo_html)
+        self.assertNotIn("rttHigh(150)", slo_html)
+        self.assertIn("burn_slow_history = c.slo.burn_slow_history.map((v, i) => i >= tailStart ? 7.2 : v)", slo_html)
 
 
 if __name__ == "__main__":

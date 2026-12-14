@@ -315,6 +315,7 @@
             // The budget and burn charts follow the scenario's own figures (sims only; issue #4 removes them).
             c.slo.lens_a.budget_history = c.slo.lens_a.budget_history.map((v, i) => i >= tailStart ? c.slo.lens_a.budget_left_min : v);
             c.slo.burn_fast_history = c.slo.burn_fast_history.map((v, i) => i >= tailStart ? 19.4 : v);
+            c.slo.burn_slow_history = c.slo.burn_slow_history.map((v, i) => i >= tailStart ? 7.2 : v);
             c.slo.slis.forEach(s => { if (s.id === "SLI-A5") { s.good = false; s.compliance_pct = 93.3; s.detail = osText("Commit 95.2% (>=92%), Mem Full PSI 24.6% (>10%)", "Backing 95.2% (>=92%), Mem Full PSI 24.6% (>10%)"); } });
           }
           return c;
@@ -350,6 +351,7 @@
             // The budget and burn charts follow the scenario's own figures (sims only; issue #4 removes them).
             c.slo.lens_a.budget_history = c.slo.lens_a.budget_history.map((v, i) => i >= tailStart ? c.slo.lens_a.budget_left_min : v);
             c.slo.burn_fast_history = c.slo.burn_fast_history.map((v, i) => i >= tailStart ? 16.5 : v);
+            c.slo.burn_slow_history = c.slo.burn_slow_history.map((v, i) => i >= tailStart ? 6.4 : v);
             c.slo.slis.forEach(s => { if (s.id === "SLI-A4") { s.good = false; s.compliance_pct = 93.3; s.detail = "CPU PSI 42.0% (>25%), IRQ Full PSI 26.2% (>15%)"; } });
           }
           return c;

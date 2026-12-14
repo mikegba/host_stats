@@ -646,6 +646,7 @@
             c.slo.lens_a.compliance_history = c.slo.lens_a.compliance_history.map((v, i) => i >= tailStart ? 99.12 : v);
             c.slo.lens_a.budget_history = c.slo.lens_a.budget_history.map((v, i) => i >= tailStart ? c.slo.lens_a.budget_left_min : v);
             c.slo.burn_fast_history = c.slo.burn_fast_history.map((v, i) => i >= tailStart ? 19.4 : v);
+            c.slo.burn_slow_history = c.slo.burn_slow_history.map((v, i) => i >= tailStart ? 7.2 : v);
             c.slo.slis.forEach(s => {
               if (s.id === "SLI-A5") { s.good = false; s.compliance_pct = 93.3; s.detail = osText("Commit 95.4% (>92%), Mem Full PSI 16.4% (>10%)", "Backing 95.4% (>92%), Mem Full PSI 16.4% (>10%)"); }
             });
@@ -688,6 +689,7 @@
             c.slo.lens_a.compliance_history = c.slo.lens_a.compliance_history.map((v, i) => i >= tailStart ? 99.25 : v);
             c.slo.lens_a.budget_history = c.slo.lens_a.budget_history.map((v, i) => i >= tailStart ? c.slo.lens_a.budget_left_min : v);
             c.slo.burn_fast_history = c.slo.burn_fast_history.map((v, i) => i >= tailStart ? 16.5 : v);
+            c.slo.burn_slow_history = c.slo.burn_slow_history.map((v, i) => i >= tailStart ? 6.4 : v);
             c.slo.slis.forEach(s => {
               if (s.id === "SLI-A4") { s.good = false; s.compliance_pct = 93.3; s.detail = osText("CPU PSI 34.5%, DPC P99=34.8% (>15% ceiling)", "CPU PSI 34.5%, IRQ PSI 26.2% (>15% ceiling)"); }
             });
@@ -938,14 +940,26 @@
       return svg + legendHtml;
     }
 
+    let fetchFailed = false;
+    let lastFetchOkMs = Date.now();
+
     function isSnapshotStale(d) {
-      return Boolean(d._simulated_stale);
+      const ageS = d && d.collector && typeof d.collector.age_s === "number" ? d.collector.age_s : 0;
+      return Boolean(d && d._simulated_stale) || ageS > 30 || (fetchFailed && (Date.now() - lastFetchOkMs > 30000));
     }
 
-    function computeNetworkVerdictLevel(d, rttHigh, retransPct, closeWait) {
-      return (closeWait >= 50 || rttHigh(150)) ? "CRITICAL"
-        : (rttHigh(100) || (retransPct != null && retransPct >= 1.0)) ? "WARNING"
-        : rttHigh(50) ? "WATCH" : "OK";
+    // R10: per-socket RTT P99 measures distance to the single slowest remote peer and is shown
+    // for diagnostic attribution, never judged as host health. Network level judges NIC state,
+    // TCP retransmission ratio (above the 50 segs/s floor when measured), and CLOSE-WAIT.
+    function computeNetworkVerdictLevel(d, _rttHigh, retransPct, closeWait) {
+      const nics = (d.network && d.network.interfaces) || [];
+      const nicDown = nics.length > 0 && nics.some(i => i.up === false);
+      const outSegs = d.network ? (d.network.out_segs_per_s ?? null) : null;
+      const retransJudged = !isModelled(d, "network.retrans_pct") && retransPct != null && (outSegs == null || outSegs > 50);
+      if (nicDown || closeWait >= 50 || (retransJudged && retransPct > 5.0)) return "CRITICAL";
+      if (closeWait > 25 || (retransJudged && retransPct >= 1.0)) return "WARNING";
+      if (closeWait > 10 || (retransJudged && retransPct >= 0.5)) return "WATCH";
+      return "OK";
     }
 
     function renderAll(d) {
@@ -1024,13 +1038,19 @@
         : ((cpuSome >= 25 || dpcP99 >= 15) ? "CRITICAL"
           : (cpuSome >= 10 || dpcP99 >= 8) ? "WARNING"
           : (cpuSome >= 5) ? "WATCH" : "OK");
-      const ioLevel = (ioFull >= 25 || ioSome >= 40 || rP99 >= 25 || wP99 >= 25) ? "CRITICAL"
-        : (ioSome >= 15 || rP99 >= 15 || wP99 >= 15) ? "WARNING"
+      const vols = (d.disk && d.disk.volumes) || [];
+      const worstVol = vols.length ? vols.reduce((acc, v) => v.pct > acc.pct ? v : acc, vols[0]) : null;
+      const volPct = worstVol ? worstVol.pct : null;
+      const ioLevel = (ioFull >= 25 || ioSome >= 40 || rP99 >= 25 || wP99 >= 25 || (volPct != null && volPct >= 90)) ? "CRITICAL"
+        : (ioSome >= 15 || rP99 >= 15 || wP99 >= 15 || (volPct != null && volPct >= 80)) ? "WARNING"
         : (ioSome >= 5) ? "WATCH" : "OK";
       const netLevel = computeNetworkVerdictLevel(d, rttHigh, retransPct, closeWait);
+      const anyAvailSliBad = ((d.slo && d.slo.slis) || []).some(s => s.lens === "Availability" && s.good === false);
 
       const severityOrder = { CRITICAL: 4, WARNING: 3, WATCH: 2, OK: 1, UNKNOWN: 5 };
-      const worstSub = [memLevel, cpuLevel, ioLevel, netLevel].sort((a, b) => severityOrder[b] - severityOrder[a])[0];
+      const subLevels = [memLevel, cpuLevel, ioLevel, netLevel];
+      if (anyAvailSliBad) subLevels.push("CRITICAL");
+      const worstSub = subLevels.sort((a, b) => severityOrder[b] - severityOrder[a])[0];
       const overallVerdict = getVerdict(worstSub);
 
       // =====================================================================
@@ -1629,7 +1649,6 @@
       // =====================================================================
       // BAND 5: HARD-LIMIT HEADROOM TRAJECTORY (4 TIME-SERIES GRAPHS)
       // =====================================================================
-      const worstVol = (d.disk.volumes || []).reduce((acc, v) => v.pct > acc.pct ? v : acc, { mount: osText("C:", "/"), pct: 0, used_gb: 0, total_gb: 100 });
       const headroomCharts = [
         {
           title: osText("5A. Commit Limit Trajectory", d.memory.overcommit_mode === 2 ? "5A. Commit Limit Trajectory" : "5A. RAM + Swap Backing Trajectory"),
@@ -1645,10 +1664,10 @@
           unit: "%"
         },
         {
-          title: `5B. Volume Capacity (${worstVol.mount})`,
+          title: worstVol ? `5B. Volume Capacity (${worstVol.mount})` : "5B. Volume Capacity (no local volume)",
           subtitle: "filesys.full • ▲ >90% Disk Full",
           metric: "filesys.full",
-          sub: `${worstVol.used_gb}/${worstVol.total_gb} GB`,
+          sub: worstVol ? `${worstVol.used_gb}/${worstVol.total_gb} GB` : "not measured",
           series: [{ name: "Used %", data: d.disk.max_vol_pct_history, color: "#38bdf8", fillOpacity: 0.12 }],
           yMax: 100,
           thresholds: [
@@ -1930,11 +1949,18 @@
     async function fetchAndRender() {
       try {
         const res = await fetch(`/api/stats?window=${selectedWindowSec}`, { cache: "no-store" });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const raw = escapeApiStrings(await res.json());
+        fetchFailed = false;
+        lastFetchOkMs = Date.now();
         const preset = SIM_PRESETS[activeSource] || SIM_PRESETS.live;
         const d = preset.override(raw);
         renderAll(d);
       } catch (err) {
+        fetchFailed = true;
+        if (window._lastRenderedData && (Date.now() - lastFetchOkMs > 30000)) {
+          renderAll(window._lastRenderedData);
+        }
         console.error("Failed to fetch /api/stats:", err);
       }
     }

@@ -464,7 +464,7 @@ class HostTelemetryCollector:
         net = self._query_network_and_sockets(proc_info["pid_map"])
         psi_inst = self._update_psi_and_load(cpu, mem, disk)
 
-        max_vol_pct = max((v["pct"] for v in disk["volumes"]), default=0.0)
+        max_vol_pct = max((v["pct"] for v in disk["volumes"]), default=None)
 
         self.cpu_history.append(cpu["total_pct"])
         self.cpu_p50_history.append(cpu["core_p50_pct"])

@@ -580,7 +580,7 @@ def evaluate_pmie_rules(snapshot: Dict) -> List[Dict]:
     net = snapshot["network"]
     psi = snapshot["psi"]
 
-    max_vol_pct = max((v["pct"] for v in disk["volumes"]), default=0.0)
+    max_vol_pct = max((v["pct"] for v in disk["volumes"]), default=None)
     close_wait = net["state_counts"].get("CLOSE-WAIT", 0)
     total_drops = sum(i.get("drops", 0) for i in net["interfaces"])
 
@@ -682,9 +682,13 @@ def evaluate_pmie_rules(snapshot: Dict) -> List[Dict]:
             "Subsystem": "disk",
             "metric": "filesys.full",
             "expr": f"some_inst ( filesys.full >= {FS_FULL_PCT:g} )",
-            "value": f"max {max_vol_pct:.1f}%",
-            "fired": max_vol_pct >= FS_FULL_PCT,
-            "message": f"Mounted NTFS volume >={FS_FULL_PCT:g}% full ({max_vol_pct:.1f}%)",
+            "value": f"max {max_vol_pct:.1f}%" if max_vol_pct is not None else "not measured",
+            "fired": (max_vol_pct >= FS_FULL_PCT) if max_vol_pct is not None else False,
+            "message": (
+                f"Mounted NTFS volume >={FS_FULL_PCT:g}% full ({max_vol_pct:.1f}%)"
+                if max_vol_pct is not None
+                else "Mounted volume fullness not measured (no local volume)"
+            ),
         },
         {
             "id": "SOCK-04",
@@ -741,7 +745,7 @@ def _apply_linux_rule_wording(rules: List[Dict], snapshot: Dict) -> None:
     psi = snapshot["psi"]
     irq_total = cpu["dpc_pct"] + cpu["intr_pct"]
     backing = "Committed_AS / CommitLimit" if mem.get("overcommit_mode") == 2 else "RAM+swap backing pressure"
-    max_vol_pct = max((v["pct"] for v in snapshot["disk"]["volumes"]), default=0.0)
+    max_vol_pct = max((v["pct"] for v in snapshot["disk"]["volumes"]), default=None)
     wording: Dict[str, Dict[str, str]] = {
         "PSI-02": {
             "expr": "kernel.all.pressure.memory.full.avg #'1 minute' > 10 || kernel.all.pressure.memory.some.avg > 20",
@@ -761,7 +765,11 @@ def _apply_linux_rule_wording(rules: List[Dict], snapshot: Dict) -> None:
             "message": f"Memory {backing} high ({mem['commit_pct']:.1f}%)",
         },
         "FS-01": {
-            "message": f"Mounted local filesystem >={FS_FULL_PCT:g}% full ({max_vol_pct:.1f}%)",
+            "message": (
+                f"Mounted local filesystem >={FS_FULL_PCT:g}% full ({max_vol_pct:.1f}%)"
+                if max_vol_pct is not None
+                else "Mounted local filesystem fullness not measured (no local volume)"
+            ),
         },
     }
     for rule in rules:
@@ -1163,7 +1171,7 @@ def evaluate_sli_sample(snapshot: Dict) -> List[Dict]:
     procs = snapshot["processes"]
     rules = snapshot.get("pmie_rules", [])
 
-    max_vol_pct = max((v["pct"] for v in disk["volumes"]), default=0.0)
+    max_vol_pct = max((v["pct"] for v in disk["volumes"]), default=None)
     close_wait = net["state_counts"].get("CLOSE-WAIT", 0)
     # No volumes / no interfaces means the input was not measured: unknown, not healthy.
     max_vol_ok: Verdict = (max_vol_pct < FS_FULL_PCT) if disk["volumes"] else None
