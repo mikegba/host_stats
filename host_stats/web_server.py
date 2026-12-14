@@ -98,7 +98,7 @@ class StatsHandler(BaseHTTPRequestHandler):
                 except (ValueError, IndexError):
                     window_sec = 60
                 with _COLLECTOR_LOCK:
-                    snap = _COLLECTOR.sample(window_sec=window_sec)
+                    snap = _COLLECTOR.view_snapshot(window_sec=window_sec)
                 payload = json.dumps(snap).encode("utf-8")
                 self._safe_write(200, "application/json", payload)
             elif clean_path in ("/", "/index.html", "/pill"):
@@ -129,9 +129,13 @@ def main() -> None:
     args = parser.parse_args()
     srv = ResilientThreadingHTTPServer((args.host, args.port), StatsHandler)
     srv.allowed_hosts = allowed_hosts(args.host, args.allow_host)
+    _COLLECTOR.start_sampler(interval_s=1.0)
     print(f"host_stats App 1 (Menu-Bar Pill & Flyouts) listening on http://{args.host}:{args.port}/")
     print(f"host_stats App 2 (9-Band Good-Minute SLO Dashboard) listening on http://{args.host}:{args.port}/slo")
-    srv.serve_forever()
+    try:
+        srv.serve_forever()
+    finally:
+        _COLLECTOR.stop_sampler()
 
 
 if __name__ == "__main__":
