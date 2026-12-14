@@ -61,15 +61,6 @@ PERSOCKET_METRICS = (
     "network.persocket.recvq",
     "network.persocket.pid",
 )
-FETCH_NAMES = (
-    "pmcd.agent.status",
-    "pmcd.pmie.numrules",
-    *PMIE_COUNTERS,
-    "pmcd.pmie.configfile",
-    *PERSOCKET_METRICS,
-    *WINDOWS_EXT_METRICS,
-)
-
 WINDOWS_EXT_METRICS = (
     "disk.fltmgr.injected_latency_us",
     "disk.nvme.temp_celsius",
@@ -87,6 +78,14 @@ WINDOWS_EXT_METRICS = (
     "iis.pool.queue_depth",
     "active_directory.ldap_bind_time_ms",
     "sqlserver.workload.page_life_expectancy_s",
+)
+FETCH_NAMES = (
+    "pmcd.agent.status",
+    "pmcd.pmie.numrules",
+    *PMIE_COUNTERS,
+    "pmcd.pmie.configfile",
+    *PERSOCKET_METRICS,
+    *WINDOWS_EXT_METRICS,
 )
 
 Fetcher = Callable[[str], Any]
