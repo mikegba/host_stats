@@ -373,9 +373,12 @@ class HostHeaderGuardTest(unittest.TestCase):
 
     @unittest.skipUnless(LINUX or sys.platform == "win32", "needs a collector backend")
     def test_server_refuses_a_foreign_host_and_serves_loopback(self) -> None:
+        from _http_harness import register_in_memory_server, unregister_in_memory_server
         from host_stats import web_server
 
-        srv = web_server.ResilientThreadingHTTPServer(("127.0.0.1", 0), web_server.StatsHandler)
+        srv = register_in_memory_server(
+            web_server.ResilientThreadingHTTPServer(("127.0.0.1", 0), web_server.StatsHandler)
+        )
         port = srv.server_address[1]
         threading.Thread(target=srv.serve_forever, daemon=True).start()
 
@@ -400,6 +403,7 @@ class HostHeaderGuardTest(unittest.TestCase):
             self.assertEqual(status(f"box.lan:{port}"), 204, "--allow-host")
             self.assertEqual(status(f"attacker.example:{port}"), 403)
         finally:
+            unregister_in_memory_server(srv)
             srv.shutdown()
             srv.server_close()
 

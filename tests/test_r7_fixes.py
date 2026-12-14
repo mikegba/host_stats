@@ -18,6 +18,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(REPO_ROOT / "tests"))
 
+from _http_harness import register_in_memory_server, unregister_in_memory_server  # noqa: E402
 from host_stats import pcp_bridge  # noqa: E402
 from host_stats.pcp_catalog import evaluate_sli_sample  # noqa: E402
 from test_linux_collector import _minimal_snapshot  # noqa: E402
@@ -53,11 +54,12 @@ class _TruncatingHandler(BaseHTTPRequestHandler):
 
 class BridgeTransportTest(unittest.TestCase):
     def setUp(self) -> None:
-        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), _TruncatingHandler)
+        self.srv = register_in_memory_server(ThreadingHTTPServer(("127.0.0.1", 0), _TruncatingHandler))
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.url = f"http://127.0.0.1:{self.srv.server_address[1]}/pmapi/fetch"
 
     def tearDown(self) -> None:
+        unregister_in_memory_server(self.srv)
         self.srv.shutdown()
         self.srv.server_close()
 
