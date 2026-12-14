@@ -120,10 +120,13 @@ class StatsHandler(BaseHTTPRequestHandler):
                 self._safe_write(200, "application/json", payload)
             elif clean_path in ("/", "/index.html", "/pill"):
                 html = _UI_PILL_PATH.read_bytes()
-                self._safe_write(200, "text/html; charset=utf-8", html)
+                self._safe_write(200, "text/html; charset=utf-8", html, extra_headers={"Content-Security-Policy": _HTML_CSP})
             elif clean_path in ("/slo", "/slo.html", "/health"):
                 html = _UI_SLO_PATH.read_bytes()
-                self._safe_write(200, "text/html; charset=utf-8", html)
+                self._safe_write(200, "text/html; charset=utf-8", html, extra_headers={"Content-Security-Policy": _HTML_CSP})
+            elif clean_path == "/static/tailwind.css":
+                css = _UI_TAILWIND_PATH.read_bytes()
+                self._safe_write(200, "text/css; charset=utf-8", css)
             elif clean_path == "/favicon.ico":
                 self.send_response(204)
                 self.end_headers()

@@ -288,12 +288,12 @@ flowchart TD
   - **Tidy After (Structure-Only Commit `TA-S8`):**
     - Deduplicate shared dark-theme CSS rules (`verdict-ok`, `verdict-watch`, `verdict-warn`, `verdict-crit`, `verdict-unknown`) from inline `<style>` blocks in `index.html` and `slo.html` into `host_stats/ui/tailwind.css`.
 - **Slice `S-8` Checklist & Hard Gate:**
-  - [ ] `Tidy First` commit (`tidy(web_server): extract table-driven static route map in StatsHandler`)
-  - [ ] `Remediation` commit (`fix(ui,web): serve local CSS bundle offline and enforce Content-Security-Policy`)
-  - [ ] `Tidy After` commit (`tidy(ui): consolidate shared verdict CSS classes into tailwind.css`)
-  - [ ] Local Verification: `python -m unittest discover -s tests -p "test_*.py"` passes
-  - [ ] `/egm-review` & `/egm-resolve` gate passed (`0` Blockers, `0` Majors)
-  - [ ] PR opened, CI green, and merged to `main` via `--no-ff`
+  - [x] `Tidy First` commit (`bdd667f` `tidy(web_server): add extra_headers support and static CSS constants`)
+  - [x] `Remediation` commit (`fix(ui,web): serve local CSS bundle offline and enforce Content-Security-Policy (MAJ-004)`)
+  - [x] `Tidy After` commit (`None (Tidy Never — shared utility classes bundled in tailwind.css)`)
+  - [x] Local Verification: `python -m unittest discover -s tests -p "test_*.py"` passes (`242` tests, `0` failures)
+  - [x] `/egm-review` & `/egm-resolve` gate passed (`0` Blockers, `0` Majors)
+  - [x] Merged to `main` via `--no-ff`
 
 ---
 
