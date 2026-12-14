@@ -15,6 +15,7 @@ import math
 import os
 import socket
 import sys
+import threading
 import time
 import weakref
 from collections import deque
@@ -36,6 +37,14 @@ SELF_CPU_MIN_WINDOW_S = 10.0
 BURN_FAST_MIN = 60  # the 1 h burn window (minutes)
 BURN_SLOW_MIN = 360  # the 6 h burn window (minutes)
 SELF_CPU_MAX_WINDOW_S = 60.0
+
+
+def _stop_sampler_thread(stop_event: threading.Event, thread_ref: List[Optional[threading.Thread]]) -> None:
+    stop_event.set()
+    t = thread_ref[0]
+    if t is not None and t.is_alive() and threading.current_thread() is not t:
+        t.join(timeout=2.0)
+    thread_ref[0] = None
 
 
 class HostTelemetryCollector:
@@ -180,6 +189,14 @@ class HostTelemetryCollector:
         # Per-SLI minute history (1 good, 0 bad, None unknown), recorded from real samples only.
         self._sli_minutes: Dict[str, deque] = {}
         self._sli_cur_good: Dict[str, Optional[bool]] = {}
+        self._latest_tick: Optional[Dict] = None
+        self._last_tick_perf: Optional[float] = None
+        self._lock = threading.RLock()
+        self._sampler_stop = threading.Event()
+        self._sampler_thread_ref: List[Optional[threading.Thread]] = [None]
+        self._sampler_finalizer = weakref.finalize(
+            self, _stop_sampler_thread, self._sampler_stop, self._sampler_thread_ref
+        )
 
         # Prime the counter baselines (CPU, disk and network deltas need a previous reading)
         # without recording anything: the first reading has no deltas to report. The second
@@ -200,9 +217,40 @@ class HostTelemetryCollector:
         self._query_network_and_sockets(proc_info["pid_map"])
         self._update_psi_and_load(cpu, mem, disk)
 
+    def start_sampler(self, interval_s: float = 1.0) -> "HostTelemetryCollector":
+        """Start the background fixed-timer sampler thread if not already running."""
+        with self._lock:
+            t = self._sampler_thread_ref[0]
+            if t is not None and t.is_alive():
+                return self
+            self._sampler_stop.clear()
+            step = max(0.1, float(interval_s))
+
+            def _run() -> None:
+                next_t = time.monotonic() + step
+                while not self._sampler_stop.is_set():
+                    wait_s = max(0.0, next_t - time.monotonic())
+                    if self._sampler_stop.wait(wait_s):
+                        break
+                    try:
+                        self._record_tick()
+                    except Exception:
+                        pass
+                    now_m = time.monotonic()
+                    next_t = next_t + step if now_m < next_t + step else now_m + step
+
+            nt = threading.Thread(target=_run, name="host-stats-sampler", daemon=True)
+            self._sampler_thread_ref[0] = nt
+            nt.start()
+        return self
+
+    def stop_sampler(self) -> None:
+        """Stop the background fixed-timer sampler thread. Safe from any thread."""
+        _stop_sampler_thread(self._sampler_stop, self._sampler_thread_ref)
+
     def close(self) -> None:
-        """Stop the pmproxy poller thread. Idempotent; the collector is not usable afterwards
-        for PCP enrichment (sampling still works, with the last published pcp block)."""
+        """Stop the background sampler and pmproxy poller threads. Idempotent."""
+        self._sampler_finalizer()
         self._bridge_finalizer()
 
     def _steady_wall_clock(self) -> float:
@@ -265,13 +313,20 @@ class HostTelemetryCollector:
         gap_s = round(now - self._prev_self_wall, 2) if self._prev_self_wall is not None else None
         self._prev_self_wall = now
         points = self._self_points
-        while points and (now - points[0][0] > SELF_CPU_MAX_WINDOW_S or points[0][0] > now):
+        while points and points[0][0] > now:
+            points.popleft()
+        while (
+            len(points) > 1
+            and (now - points[0][0] > SELF_CPU_MAX_WINDOW_S)
+            and (now - points[1][0] >= SELF_CPU_MIN_WINDOW_S)
+        ):
             points.popleft()
         cpu_host_pct = None
         if points and now - points[0][0] >= SELF_CPU_MIN_WINDOW_S:
             span = now - points[0][0]
             cpu_host_pct = round(max(0.0, cpu_s - points[0][1]) * 100.0 / (span * self.ncpu), 3)
-        points.append((now, cpu_s))
+        if not points or (now - points[-1][0]) >= 0.25:
+            points.append((now, cpu_s))
         rss = self._self_rss_bytes()
         return {
             "collect_ms": round((now - wall_start) * 1000.0, 1),
@@ -390,9 +445,13 @@ class HostTelemetryCollector:
         self.load_15m = round(self.load_15m * math.exp(-1 / 900) + active_cores * (1 - math.exp(-1 / 900)), 2)
         return samples
 
-    def sample(self, window_sec: int = 60) -> Dict:
+    def _record_tick(self) -> Dict:
+        """Query the OS backends once, update history rings and minute SLO state, and cache the tick."""
+        with self._lock:
+            return self._record_tick_unlocked()
+
+    def _record_tick_unlocked(self) -> Dict:
         wall_start = self._perf_clock()
-        w_sec = max(10, min(self.history_len, int(window_sec)))
         cpu = self._query_cpu()
         mem = self._query_memory()
         disk, proc_info = self._query_disks_and_procs()
@@ -464,79 +523,20 @@ class HostTelemetryCollector:
             )
         )
 
-        sw = self._slice_window
         result = {
             "timestamp": time.strftime("%H:%M:%S"),
             "utc_timestamp": time.strftime("%H:%M:%S UTC", time.gmtime()),
-            "window_sec": w_sec,
+            "window_sec": 60,
             "hostname": socket.gethostname(),
             "ncpu": self.ncpu,
             "cpu": {
                 **cpu,
                 "load": [self.load_1m, self.load_5m, self.load_15m],
-                "history": sw(self.cpu_history, w_sec, rollup="mean"),
-                "p50_history": sw(self.cpu_p50_history, w_sec, rollup="max"),
-                "p99_history": sw(self.cpu_p99_history, w_sec, rollup="max"),
-                "user_history": sw(self.cpu_user_history, w_sec, rollup="mean"),
-                "sys_history": sw(self.cpu_sys_history, w_sec, rollup="mean"),
-                "dpc_history": sw(self.cpu_dpc_history, w_sec, rollup="max"),
-                "intr_history": sw(self.cpu_intr_history, w_sec, rollup="max"),
-                "dpc_intr_history": sw(self.dpc_intr_history, w_sec, rollup="max"),
-                "dpc_p50_history": sw(self.dpc_p50_history, w_sec, rollup="max"),
-                "dpc_p99_history": sw(self.dpc_p99_history, w_sec, rollup="max"),
-                "load_1m_history": sw(self.load_1m_history, w_sec, rollup="max"),
-                "load_5m_history": sw(self.load_5m_history, w_sec, rollup="max"),
-                "load_15m_history": sw(self.load_15m_history, w_sec, rollup="max"),
             },
-            "memory": {
-                **mem,
-                "history": sw(self.mem_history, w_sec, rollup="mean"),
-                "commit_history": sw(self.commit_pct_history, w_sec, rollup="max"),
-                "avail_gb_history": sw(self.mem_avail_gb_history, w_sec, rollup="min"),
-                "cache_gb_history": sw(self.mem_cache_gb_history, w_sec, rollup="min"),
-                "nonpaged_mb_history": sw(self.mem_nonpaged_mb_history, w_sec, rollup="max"),
-                "paged_mb_history": sw(self.mem_paged_mb_history, w_sec, rollup="max"),
-                "handles_pct_history": sw(self.handles_pct_history, w_sec, rollup="max"),
-            },
-            "disk": {
-                **disk,
-                "r_history": sw(self.disk_r_history, w_sec, rollup="mean"),
-                "w_history": sw(self.disk_w_history, w_sec, rollup="mean"),
-                "r_await_history": sw(self.disk_r_await_history, w_sec, rollup="max"),
-                "r_p50_history": sw(self.disk_r_p50_history, w_sec, rollup="max"),
-                "r_p99_history": sw(self.disk_r_p99_history, w_sec, rollup="max"),
-                "w_await_history": sw(self.disk_w_await_history, w_sec, rollup="max"),
-                "w_p50_history": sw(self.disk_w_p50_history, w_sec, rollup="max"),
-                "w_p99_history": sw(self.disk_w_p99_history, w_sec, rollup="max"),
-                "active_pct_history": sw(self.disk_active_pct_history, w_sec, rollup="max"),
-                "max_vol_pct_history": sw(self.filesys_max_pct_history, w_sec, rollup="max"),
-            },
-            "network": {
-                **net,
-                "rx_history": sw(self.net_rx_history, w_sec, rollup="mean"),
-                "tx_history": sw(self.net_tx_history, w_sec, rollup="mean"),
-                "rtt_p50_history": sw(self.net_rtt_p50_history, w_sec, rollup="max"),
-                "rtt_p95_history": sw(self.net_rtt_p95_history, w_sec, rollup="max"),
-                "rtt_p99_history": sw(self.net_rtt_p99_history, w_sec, rollup="max"),
-                "sendq_p50_history": sw(self.net_sendq_p50_history, w_sec, rollup="max"),
-                "sendq_p99_history": sw(self.net_sendq_p99_history, w_sec, rollup="max"),
-                "sendq_history": sw(self.net_sendq_history, w_sec, rollup="max"),
-                "retrans_history": sw(self.net_retrans_history, w_sec, rollup="sum"),
-                "retrans_pct_history": sw(self.net_retrans_pct_history, w_sec, rollup="max"),
-                "estab_history": sw(self.net_estab_history, w_sec, rollup="max"),
-                "close_wait_history": sw(self.net_close_wait_history, w_sec, rollup="max"),
-                "time_wait_history": sw(self.net_time_wait_history, w_sec, rollup="max"),
-            },
+            "memory": dict(mem),
+            "disk": dict(disk),
+            "network": dict(net),
             "psi": {k: list(v) for k, v in self.psi.items()},
-            "psi_history": {
-                "memory.some": sw(self.psi_mem_some_history, w_sec),
-                "memory.full": sw(self.psi_mem_full_history, w_sec),
-                "cpu.some": sw(self.psi_cpu_some_history, w_sec),
-                "irq.full": sw(self.psi_irq_full_history, w_sec),
-                "io.some": sw(self.psi_io_some_history, w_sec),
-                "io.full": sw(self.psi_io_full_history, w_sec),
-                "max_psi": sw(self.psi_max_history, w_sec),
-            },
             "processes": {
                 "top_cpu": proc_info["top_cpu"],
                 "top_mem": proc_info["top_mem"],
@@ -551,9 +551,6 @@ class HostTelemetryCollector:
         self.events_history.append(float(fired_crit + fired_warn))
         self.events_crit_history.append(float(fired_crit))
         self.events_warn_history.append(float(fired_warn))
-        result["events_history"] = sw(self.events_history, w_sec)
-        result["events_crit_history"] = sw(self.events_crit_history, w_sec)
-        result["events_warn_history"] = sw(self.events_warn_history, w_sec)
         result["psi_themes"] = compute_psi_impact_themes(result)
         catalog = metric_catalog_for(result["platform"]["os"], result["memory"].get("overcommit_mode", 0))
         result["pcp_catalog"] = catalog
@@ -623,8 +620,6 @@ class HostTelemetryCollector:
                 "unknown minutes (no measurement) are excluded from compliance and shown on their own"
             ),
             "window_min": SLO_WINDOW_MIN,
-            "burn_fast_history": sw(self.slo_burn_fast_history, w_sec),
-            "burn_slow_history": sw(self.slo_burn_slow_history, w_sec),
             "lens_a": {
                 "name": "Lens A — Availability & Resilience",
                 "subtitle": "Is the platform & telemetry service available, fresh, and free of resource stalls?",
@@ -638,8 +633,6 @@ class HostTelemetryCollector:
                 "unknown_held_pct": unknown_held_a,
                 "cur_minute_good": self._cur_min_a_good,
                 "minute_bars": judged_a[-30:],
-                "compliance_history": sw(self.slo_comp_a_history, w_sec, rollup="min"),
-                "budget_history": sw(self.slo_budget_a_history, w_sec, rollup="min"),
             },
             "lens_b": {
                 "name": "Lens B — Functional Intent & Value",
@@ -654,12 +647,122 @@ class HostTelemetryCollector:
                 "unknown_held_pct": unknown_held_b,
                 "cur_minute_good": self._cur_min_b_good,
                 "minute_bars": judged_b[-30:],
-                "compliance_history": sw(self.slo_comp_b_history, w_sec, rollup="min"),
-                "budget_history": sw(self.slo_budget_b_history, w_sec, rollup="min"),
             },
             "slis": slis,
         }
+        self._last_tick_perf = self._perf_clock()
+        self._latest_tick = result
         return result
+
+    def view_snapshot(self, window_sec: int = 60) -> Dict:
+        """Return the latest recorded tick with history rings sliced to ``window_sec``."""
+        with self._lock:
+            if self._latest_tick is None:
+                self._record_tick_unlocked()
+            assert self._latest_tick is not None
+            base = self._latest_tick
+            w_sec = max(10, min(self.history_len, int(window_sec)))
+            sw = self._slice_window
+            age_s = (
+                round(max(0.0, self._perf_clock() - self._last_tick_perf), 2)
+                if self._last_tick_perf is not None
+                else 0.0
+            )
+            out = dict(base)
+            out["window_sec"] = w_sec
+            out["collector"] = {
+                **base["collector"],
+                "age_s": age_s,
+            }
+            out["cpu"] = {
+                **base["cpu"],
+                "history": sw(self.cpu_history, w_sec, rollup="mean"),
+                "p50_history": sw(self.cpu_p50_history, w_sec, rollup="max"),
+                "p99_history": sw(self.cpu_p99_history, w_sec, rollup="max"),
+                "user_history": sw(self.cpu_user_history, w_sec, rollup="mean"),
+                "sys_history": sw(self.cpu_sys_history, w_sec, rollup="mean"),
+                "dpc_history": sw(self.cpu_dpc_history, w_sec, rollup="max"),
+                "intr_history": sw(self.cpu_intr_history, w_sec, rollup="max"),
+                "dpc_intr_history": sw(self.dpc_intr_history, w_sec, rollup="max"),
+                "dpc_p50_history": sw(self.dpc_p50_history, w_sec, rollup="max"),
+                "dpc_p99_history": sw(self.dpc_p99_history, w_sec, rollup="max"),
+                "load_1m_history": sw(self.load_1m_history, w_sec, rollup="max"),
+                "load_5m_history": sw(self.load_5m_history, w_sec, rollup="max"),
+                "load_15m_history": sw(self.load_15m_history, w_sec, rollup="max"),
+            }
+            out["memory"] = {
+                **base["memory"],
+                "history": sw(self.mem_history, w_sec, rollup="mean"),
+                "commit_history": sw(self.commit_pct_history, w_sec, rollup="max"),
+                "avail_gb_history": sw(self.mem_avail_gb_history, w_sec, rollup="min"),
+                "cache_gb_history": sw(self.mem_cache_gb_history, w_sec, rollup="min"),
+                "nonpaged_mb_history": sw(self.mem_nonpaged_mb_history, w_sec, rollup="max"),
+                "paged_mb_history": sw(self.mem_paged_mb_history, w_sec, rollup="max"),
+                "handles_pct_history": sw(self.handles_pct_history, w_sec, rollup="max"),
+            }
+            out["disk"] = {
+                **base["disk"],
+                "r_history": sw(self.disk_r_history, w_sec, rollup="mean"),
+                "w_history": sw(self.disk_w_history, w_sec, rollup="mean"),
+                "r_await_history": sw(self.disk_r_await_history, w_sec, rollup="max"),
+                "r_p50_history": sw(self.disk_r_p50_history, w_sec, rollup="max"),
+                "r_p99_history": sw(self.disk_r_p99_history, w_sec, rollup="max"),
+                "w_await_history": sw(self.disk_w_await_history, w_sec, rollup="max"),
+                "w_p50_history": sw(self.disk_w_p50_history, w_sec, rollup="max"),
+                "w_p99_history": sw(self.disk_w_p99_history, w_sec, rollup="max"),
+                "active_pct_history": sw(self.disk_active_pct_history, w_sec, rollup="max"),
+                "max_vol_pct_history": sw(self.filesys_max_pct_history, w_sec, rollup="max"),
+            }
+            out["network"] = {
+                **base["network"],
+                "rx_history": sw(self.net_rx_history, w_sec, rollup="mean"),
+                "tx_history": sw(self.net_tx_history, w_sec, rollup="mean"),
+                "rtt_p50_history": sw(self.net_rtt_p50_history, w_sec, rollup="max"),
+                "rtt_p95_history": sw(self.net_rtt_p95_history, w_sec, rollup="max"),
+                "rtt_p99_history": sw(self.net_rtt_p99_history, w_sec, rollup="max"),
+                "sendq_p50_history": sw(self.net_sendq_p50_history, w_sec, rollup="max"),
+                "sendq_p99_history": sw(self.net_sendq_p99_history, w_sec, rollup="max"),
+                "sendq_history": sw(self.net_sendq_history, w_sec, rollup="max"),
+                "retrans_history": sw(self.net_retrans_history, w_sec, rollup="sum"),
+                "retrans_pct_history": sw(self.net_retrans_pct_history, w_sec, rollup="max"),
+                "estab_history": sw(self.net_estab_history, w_sec, rollup="max"),
+                "close_wait_history": sw(self.net_close_wait_history, w_sec, rollup="max"),
+                "time_wait_history": sw(self.net_time_wait_history, w_sec, rollup="max"),
+            }
+            out["psi_history"] = {
+                "memory.some": sw(self.psi_mem_some_history, w_sec),
+                "memory.full": sw(self.psi_mem_full_history, w_sec),
+                "cpu.some": sw(self.psi_cpu_some_history, w_sec),
+                "irq.full": sw(self.psi_irq_full_history, w_sec),
+                "io.some": sw(self.psi_io_some_history, w_sec),
+                "io.full": sw(self.psi_io_full_history, w_sec),
+                "max_psi": sw(self.psi_max_history, w_sec),
+            }
+            out["events_history"] = sw(self.events_history, w_sec)
+            out["events_crit_history"] = sw(self.events_crit_history, w_sec)
+            out["events_warn_history"] = sw(self.events_warn_history, w_sec)
+            base_slo = base["slo"]
+            out["slo"] = {
+                **base_slo,
+                "burn_fast_history": sw(self.slo_burn_fast_history, w_sec),
+                "burn_slow_history": sw(self.slo_burn_slow_history, w_sec),
+                "lens_a": {
+                    **base_slo["lens_a"],
+                    "compliance_history": sw(self.slo_comp_a_history, w_sec, rollup="min"),
+                    "budget_history": sw(self.slo_budget_a_history, w_sec, rollup="min"),
+                },
+                "lens_b": {
+                    **base_slo["lens_b"],
+                    "compliance_history": sw(self.slo_comp_b_history, w_sec, rollup="min"),
+                    "budget_history": sw(self.slo_budget_b_history, w_sec, rollup="min"),
+                },
+            }
+            return out
+
+    def sample(self, window_sec: int = 60) -> Dict:
+        with self._lock:
+            self._record_tick_unlocked()
+            return self.view_snapshot(window_sec=window_sec)
 
 
 def fold_minute(state: Optional[bool], sample_good: Optional[bool]) -> Optional[bool]:
