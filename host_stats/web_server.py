@@ -14,7 +14,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import FrozenSet, Iterable, Optional
+from typing import Dict, FrozenSet, Iterable, Optional
 from urllib.parse import parse_qs, urlparse
 from .collector import create_collector
 
@@ -22,6 +22,16 @@ _COLLECTOR = create_collector(history_len=3600)
 _UI_DIR = Path(__file__).resolve().parent / "ui"
 _UI_PILL_PATH = _UI_DIR / "index.html"
 _UI_SLO_PATH = _UI_DIR / "slo.html"
+_UI_TAILWIND_PATH = _UI_DIR / "tailwind.css"
+_HTML_CSP = (
+    "default-src 'self'; "
+    "script-src 'self' 'unsafe-inline'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data:; "
+    "connect-src 'self'; "
+    "object-src 'none'; "
+    "base-uri 'self'"
+)
 
 
 LOOPBACK_HOSTS: FrozenSet[str] = frozenset({"localhost", "127.0.0.1", "::1"})
@@ -54,11 +64,20 @@ class ResilientThreadingHTTPServer(ThreadingHTTPServer):
 
 
 class StatsHandler(BaseHTTPRequestHandler):
-    def _safe_write(self, status: int, content_type: str, body: bytes) -> None:
+    def _safe_write(
+        self,
+        status: int,
+        content_type: str,
+        body: bytes,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> None:
         try:
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Cache-Control", "no-store")
+            if extra_headers:
+                for k, v in extra_headers.items():
+                    self.send_header(k, v)
             # No Access-Control-Allow-Origin: both UIs are same-origin, and a wildcard would let
             # any web page in the user's browser read /api/stats (process command lines, users,
             # sockets) from this local server.
