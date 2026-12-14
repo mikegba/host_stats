@@ -419,6 +419,51 @@ class HostTelemetryCollector:
     def _augment_snapshot(self, result: Dict, w_sec: int) -> None:
         """Optional per-OS snapshot enrichment before pmie rule evaluation (default: none)."""
 
+    def _merge_pcp_persocket(self, result: Dict) -> None:
+        """Merge pmdasockets per-socket telemetry (RTT, sendq, recvq, pid) into network.sockets when present."""
+        pcp = result.get("pcp") or {}
+        if pcp.get("status") != "connected":
+            return
+        ps_rows = pcp.get("persocket") or []
+        if not ps_rows:
+            return
+        net = result["network"]
+        sockets = net.get("sockets") or []
+        by_pair: Dict[Tuple[str, str], Dict] = {}
+        for ps in ps_rows:
+            nm = str(ps.get("name") or "")
+            for sep in ("->", " "):
+                if sep in nm:
+                    parts = [p.strip() for p in nm.split(sep) if p.strip()]
+                    if len(parts) >= 2:
+                        by_pair[(parts[0], parts[1])] = ps
+                        break
+        rtts: List[float] = []
+        for idx, s in enumerate(sockets):
+            match = by_pair.get((str(s.get("local", "")), str(s.get("remote", ""))))
+            if match is None and idx < len(ps_rows):
+                match = ps_rows[idx]
+            if match is not None:
+                if match.get("rtt_ms") is not None and (
+                    s.get("rtt_ms") is None
+                    or str(result["platform"]["provenance"].get("network.rtt", "")).startswith(("synthesized", "unavailable"))
+                ):
+                    s["rtt_ms"] = match["rtt_ms"]
+                if match.get("sendq_b") is not None and s.get("sendq_b") is None:
+                    s["sendq_b"] = match["sendq_b"]
+                if match.get("recvq_b") is not None and s.get("recvq_b") is None:
+                    s["recvq_b"] = match["recvq_b"]
+                if match.get("pid") and (not s.get("pid") or s.get("pid", -1) <= 0):
+                    s["pid"] = match["pid"]
+            if isinstance(s.get("rtt_ms"), (int, float)):
+                rtts.append(float(s["rtt_ms"]))
+        if rtts and str(result["platform"]["provenance"].get("network.rtt", "")).startswith(("synthesized", "unavailable")):
+            rtts.sort()
+            net["rtt_p50_ms"] = round(rtts[len(rtts) // 2], 2)
+            net["rtt_p95_ms"] = round(rtts[min(len(rtts) - 1, int(len(rtts) * 0.95))], 2)
+            net["rtt_p99_ms"] = round(rtts[-1], 2)
+            result["platform"]["provenance"]["network.rtt"] = "measured: pmdasockets (network.persocket.round_trip.rtt) via pmproxy"
+
     def _slice_augmented_histories(self, out: Dict, w_sec: int) -> None:
         """Optional per-OS history slicing for augmented snapshot sections (default: none)."""
 
@@ -557,6 +602,7 @@ class HostTelemetryCollector:
         result["platform"] = self.platform_info()
         result["collector"] = self._self_measurement(wall_start)
         result["pcp"] = self.pcp_bridge.snapshot()
+        self._merge_pcp_persocket(result)
         self._augment_snapshot(result, 60)
         result["pmie_rules"] = evaluate_pmie_rules(result)
         fired_crit = sum(1 for r in result["pmie_rules"] if r["fired"] and r["severity"] == "CRIT")
