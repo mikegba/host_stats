@@ -11,6 +11,7 @@ import socket
 import threading
 import time
 import webbrowser
+from .slo_store import default_slo_state_path
 from .web_server import ResilientThreadingHTTPServer, StatsHandler, _COLLECTOR, allowed_hosts
 
 
@@ -29,6 +30,8 @@ def main() -> None:
     parser.add_argument("--no-browser", action="store_true", help="Do not automatically open the browser")
     parser.add_argument("--allow-host", action="append", default=[], metavar="NAME",
                         help="another Host name to serve (repeatable); loopback and --host are always allowed")
+    parser.add_argument("--state-file", default=str(default_slo_state_path()), metavar="PATH",
+                        help="persistent SLO minute state file path (or 'off' to disable)")
     args = parser.parse_args()
 
     url = f"http://{args.host}:{args.port}/slo"
@@ -43,6 +46,7 @@ def main() -> None:
     # The same server class as web_server, so both entry points share the Host-header guard.
     srv = ResilientThreadingHTTPServer((args.host, args.port), StatsHandler)
     srv.allowed_hosts = allowed_hosts(args.host, args.allow_host)
+    _COLLECTOR.attach_slo_state_file(args.state_file)
     _COLLECTOR.start_sampler(interval_s=1.0)
     print(f"Starting host_stats App 2 (9-Band Good-Minute SLO & Impact Dashboard) at {url}")
     if not args.no_browser:
@@ -53,6 +57,7 @@ def main() -> None:
         pass
     finally:
         _COLLECTOR.stop_sampler()
+        _COLLECTOR.save_slo_state()
 
 
 if __name__ == "__main__":

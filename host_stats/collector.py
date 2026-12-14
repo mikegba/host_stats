@@ -19,7 +19,8 @@ import threading
 import time
 import weakref
 from collections import deque
-from typing import Dict, List, Optional, Tuple
+from pathlib import Path
+from typing import Callable, Dict, List, Optional, Tuple, Union
 from .pcp_bridge import PmproxyBridge
 from .pcp_catalog import (
     compute_psi_impact_themes,
@@ -27,6 +28,13 @@ from .pcp_catalog import (
     evaluate_sli_sample,
     metric_catalog_for,
     vocabulary_for_os,
+)
+from .slo_store import (
+    SloStoreError,
+    default_slo_state_path,
+    load_slo_state_file,
+    save_slo_state_file,
+    serialize_slo_state,
 )
 
 # Good-minute SLO engine constants.
@@ -54,6 +62,18 @@ def _stop_sampler_thread(stop_event: threading.Event, thread_ref: List[Optional[
     thread_ref[0] = None
 
 
+def _resolve_slo_state_path(state_path: Optional[Union[str, os.PathLike]]) -> Optional[Path]:
+    if state_path is not None:
+        raw = str(state_path).strip()
+        if raw.lower() in ("", "off", "none", "0", "false"):
+            return None
+        return Path(raw)
+    env_raw = os.environ.get("HOST_STATS_SLO_STATE_PATH", "").strip()
+    if env_raw and env_raw.lower() not in ("off", "none", "0", "false"):
+        return Path(env_raw)
+    return None
+
+
 class HostTelemetryCollector:
     """Shared telemetry engine with multi-window (30s..1h) history rings; not used directly.
 
@@ -64,7 +84,12 @@ class HostTelemetryCollector:
     running OS.
     """
 
-    def __init__(self, history_len: int = 3600) -> None:
+    def __init__(
+        self,
+        history_len: int = 3600,
+        state_path: Optional[Union[str, os.PathLike]] = None,
+        clock: Optional[Callable[[], float]] = None,
+    ) -> None:
         self.history_len = max(60, history_len)
         self.ncpu = os.cpu_count() or 1
         self._init_platform()
@@ -176,7 +201,7 @@ class HostTelemetryCollector:
         self._mono_now = time.monotonic
         self._wall0 = self._wall_now()
         self._mono0 = self._mono_now()
-        self._clock = self._steady_wall_clock
+        self._clock = clock if clock is not None else self._steady_wall_clock
         self._cur_minute_idx: int = int(self._clock() // 60)
         # Current-minute state: None until a sample in this minute judges it (see fold_minute).
         self._cur_min_a_good: Optional[bool] = None
@@ -196,6 +221,10 @@ class HostTelemetryCollector:
         # Per-SLI minute history (1 good, 0 bad, None unknown), recorded from real samples only.
         self._sli_minutes: Dict[str, deque] = {}
         self._sli_cur_good: Dict[str, Optional[bool]] = {}
+        self._slo_state_path: Optional[Path] = _resolve_slo_state_path(state_path)
+        self._slo_persistence_status: str = "disabled" if self._slo_state_path is None else "active"
+        self._slo_load_error: Optional[str] = None
+        self._slo_restored_minutes: int = 0
         self._latest_tick: Optional[Dict] = None
         self._last_tick_perf: Optional[float] = None
         self._lock = threading.RLock()
@@ -204,6 +233,9 @@ class HostTelemetryCollector:
         self._sampler_finalizer = weakref.finalize(
             self, _stop_sampler_thread, self._sampler_stop, self._sampler_thread_ref
         )
+
+        if self._slo_state_path is not None:
+            self._load_persisted_slo_state()
 
         # Prime the counter baselines (CPU, disk and network deltas need a previous reading)
         # without recording anything: the first reading has no deltas to report. The second
@@ -255,10 +287,83 @@ class HostTelemetryCollector:
         """Stop the background fixed-timer sampler thread. Safe from any thread."""
         _stop_sampler_thread(self._sampler_stop, self._sampler_thread_ref)
 
+    def _load_persisted_slo_state(self) -> bool:
+        """Load persisted SLO minute state from ``self._slo_state_path`` if present and valid."""
+        self._slo_load_error = None
+        if self._slo_state_path is None:
+            self._slo_persistence_status = "disabled"
+            return False
+        try:
+            loaded = load_slo_state_file(self._slo_state_path, expected_window_min=SLO_WINDOW_MIN)
+        except SloStoreError as exc:
+            self._slo_load_error = str(exc)
+            self._slo_persistence_status = f"error: {exc}"
+            return False
+        if loaded is None:
+            self._slo_persistence_status = "active"
+            return False
+        now_idx = int(self._clock() // 60)
+        saved_idx = loaded["cur_minute_idx"]
+        if saved_idx > now_idx:
+            msg = f"state file minute {saved_idx} is ahead of current minute {now_idx}"
+            self._slo_load_error = msg
+            self._slo_persistence_status = f"error: {msg}"
+            return False
+        cap = SLO_WINDOW_MIN - 1
+        self.slo_minutes_a = deque(loaded["slo_minutes_a"], maxlen=cap)
+        self.slo_minutes_b = deque(loaded["slo_minutes_b"], maxlen=cap)
+        self._sli_minutes = {
+            sid: deque(arr, maxlen=cap) for sid, arr in loaded["sli_minutes"].items()
+        }
+        self._sli_cur_good = dict(loaded["sli_cur_good"])
+        self._cur_minute_idx = saved_idx
+        self._cur_min_a_good = loaded["cur_min_a_good"]
+        self._cur_min_b_good = loaded["cur_min_b_good"]
+        self._lens_started = loaded["lens_started"]
+        self._slo_restored_minutes = len(self.slo_minutes_a) + (1 if self._lens_started else 0)
+        self._slo_persistence_status = "active"
+        return True
+
+    def save_slo_state(self) -> None:
+        """Atomically persist the current SLO minute rings and in-progress minute state."""
+        with self._lock:
+            if self._slo_state_path is None or not self._lens_started:
+                return
+            state = serialize_slo_state(
+                window_min=SLO_WINDOW_MIN,
+                cur_minute_idx=self._cur_minute_idx,
+                lens_started=self._lens_started,
+                cur_min_a_good=self._cur_min_a_good,
+                cur_min_b_good=self._cur_min_b_good,
+                slo_minutes_a=self.slo_minutes_a,
+                slo_minutes_b=self.slo_minutes_b,
+                sli_minutes=self._sli_minutes,
+                sli_cur_good=self._sli_cur_good,
+            )
+            try:
+                save_slo_state_file(self._slo_state_path, state)
+                if self._slo_load_error is None:
+                    self._slo_persistence_status = "active"
+            except SloStoreError as exc:
+                self._slo_persistence_status = f"error: {exc}"
+
+    def attach_slo_state_file(self, state_path: Optional[Union[str, os.PathLike]]) -> None:
+        """Bind a state file after construction, hydrating existing history or saving initial state."""
+        with self._lock:
+            self._slo_state_path = _resolve_slo_state_path(state_path)
+            if self._slo_state_path is None:
+                self._slo_persistence_status = "disabled"
+                return
+            if self._load_persisted_slo_state():
+                self._record_tick_unlocked()
+            else:
+                self.save_slo_state()
+
     def close(self) -> None:
-        """Stop the background sampler and pmproxy poller threads. Idempotent."""
+        """Stop the background sampler and pmproxy poller threads and flush SLO state. Idempotent."""
         self._sampler_finalizer()
         self._bridge_finalizer()
+        self.save_slo_state()
 
     def _steady_wall_clock(self) -> float:
         """Epoch seconds as of start-up plus the monotonic time elapsed since.
@@ -638,6 +743,13 @@ class HostTelemetryCollector:
         new_minute = min_idx > self._cur_minute_idx
         # Whole minutes that passed with no sample at all are unknown, not good.
         skipped = min(1440, max(0, min_idx - self._cur_minute_idx - 1)) if new_minute else 0
+        prev_state_sig = (
+            self._lens_started,
+            self._cur_minute_idx,
+            self._cur_min_a_good,
+            self._cur_min_b_good,
+            dict(self._sli_cur_good),
+        )
         self._update_sli_minutes(slis, new_minute=new_minute, skipped=skipped)
         # A new minute always advances the index and starts afresh; the finished minute (and any
         # skipped ones) is recorded only once a sample has been folded into the record, so a
@@ -655,6 +767,15 @@ class HostTelemetryCollector:
             self._cur_min_a_good = fold_minute(self._cur_min_a_good, sample_a_good)
             self._cur_min_b_good = fold_minute(self._cur_min_b_good, sample_b_good)
         self._lens_started = True
+        cur_state_sig = (
+            self._lens_started,
+            self._cur_minute_idx,
+            self._cur_min_a_good,
+            self._cur_min_b_good,
+            dict(self._sli_cur_good),
+        )
+        if self._slo_state_path is not None and (new_minute or cur_state_sig != prev_state_sig):
+            self.save_slo_state()
 
         judged_a = list(self.slo_minutes_a) + [_minute_value(self._cur_min_a_good)]
         judged_b = list(self.slo_minutes_b) + [_minute_value(self._cur_min_b_good)]
@@ -692,10 +813,19 @@ class HostTelemetryCollector:
 
         result["slo"] = {
             "window_desc": (
-                f"Last {SLO_WINDOW_MIN // 60}h of minutes held in memory since this process started; "
+                f"Last {SLO_WINDOW_MIN // 60}h of minutes held (restored {self._slo_restored_minutes}m from persistent store); "
+                "unknown minutes (no measurement) are excluded from compliance and shown on their own"
+                if self._slo_restored_minutes > 0
+                else f"Last {SLO_WINDOW_MIN // 60}h of minutes held in memory since this process started; "
                 "unknown minutes (no measurement) are excluded from compliance and shown on their own"
             ),
             "window_min": SLO_WINDOW_MIN,
+            "persistence": {
+                "enabled": self._slo_state_path is not None,
+                "path": str(self._slo_state_path) if self._slo_state_path is not None else None,
+                "status": self._slo_persistence_status,
+                "restored_minutes": self._slo_restored_minutes,
+            },
             "lens_a": {
                 "name": "Lens A — Availability & Resilience",
                 "subtitle": "Is the platform & telemetry service available, fresh, and free of resource stalls?",
@@ -946,7 +1076,11 @@ def burn_rates(
     )
 
 
-def create_collector(history_len: int = 3600) -> HostTelemetryCollector:
+def create_collector(
+    history_len: int = 3600,
+    state_path: Optional[Union[str, os.PathLike]] = None,
+    clock: Optional[Callable[[], float]] = None,
+) -> HostTelemetryCollector:
     """Return the telemetry collector for the running OS.
 
     Raises RuntimeError on an OS with no backend rather than starting a collector that
@@ -955,9 +1089,9 @@ def create_collector(history_len: int = 3600) -> HostTelemetryCollector:
     if sys.platform == "win32":
         from .windows_collector import WindowsHostTelemetryCollector
 
-        return WindowsHostTelemetryCollector(history_len=history_len)
+        return WindowsHostTelemetryCollector(history_len=history_len, state_path=state_path, clock=clock)
     if sys.platform.startswith("linux"):
         from .linux_collector import LinuxHostTelemetryCollector
 
-        return LinuxHostTelemetryCollector(history_len=history_len)
+        return LinuxHostTelemetryCollector(history_len=history_len, state_path=state_path, clock=clock)
     raise RuntimeError(f"host_stats has no telemetry backend for platform {sys.platform!r} (supported: win32, linux)")
