@@ -223,6 +223,7 @@ class HostTelemetryCollector:
         self._sli_cur_good: Dict[str, Optional[bool]] = {}
         self._slo_state_path: Optional[Path] = _resolve_slo_state_path(state_path)
         self._slo_persistence_status: str = "disabled" if self._slo_state_path is None else "active"
+        self._slo_load_error: Optional[str] = None
         self._slo_restored_minutes: int = 0
         self._latest_tick: Optional[Dict] = None
         self._last_tick_perf: Optional[float] = None
@@ -288,12 +289,14 @@ class HostTelemetryCollector:
 
     def _load_persisted_slo_state(self) -> bool:
         """Load persisted SLO minute state from ``self._slo_state_path`` if present and valid."""
+        self._slo_load_error = None
         if self._slo_state_path is None:
             self._slo_persistence_status = "disabled"
             return False
         try:
             loaded = load_slo_state_file(self._slo_state_path, expected_window_min=SLO_WINDOW_MIN)
         except SloStoreError as exc:
+            self._slo_load_error = str(exc)
             self._slo_persistence_status = f"error: {exc}"
             return False
         if loaded is None:
@@ -302,9 +305,9 @@ class HostTelemetryCollector:
         now_idx = int(self._clock() // 60)
         saved_idx = loaded["cur_minute_idx"]
         if saved_idx > now_idx:
-            self._slo_persistence_status = (
-                f"error: state file minute {saved_idx} is ahead of current minute {now_idx}"
-            )
+            msg = f"state file minute {saved_idx} is ahead of current minute {now_idx}"
+            self._slo_load_error = msg
+            self._slo_persistence_status = f"error: {msg}"
             return False
         cap = SLO_WINDOW_MIN - 1
         self.slo_minutes_a = deque(loaded["slo_minutes_a"], maxlen=cap)
@@ -339,7 +342,8 @@ class HostTelemetryCollector:
             )
             try:
                 save_slo_state_file(self._slo_state_path, state)
-                self._slo_persistence_status = "active"
+                if self._slo_load_error is None:
+                    self._slo_persistence_status = "active"
             except SloStoreError as exc:
                 self._slo_persistence_status = f"error: {exc}"
 
