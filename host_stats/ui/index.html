@@ -832,7 +832,7 @@
           <div class="px-4 py-2.5 border-b border-slate-800 flex items-center justify-between ${th.pill}">
             <div>
               <div class="text-sm font-bold">${osText("CPU &amp; NT Kernel Scheduler", "CPU &amp; Linux Scheduler")} — P50 &amp; P99 Core Percentiles (3-Across Widescreen View)</div>
-              <div class="text-xs font-mono text-slate-400">kernel.percpu.cpu.* • ${osText(`Timer: ${c.timer_ms} ms`, `Clocksource: ${c.clocksource} • Steal: ${c.steal_pct}% • iowait: ${c.iowait_pct}%`)} • P99 &gt;&gt; P50 reveals single-thread pinning</div>
+              <div class="text-xs font-mono text-slate-400">kernel.percpu.cpu.* • ${osText(`Timer: ${c.timer_ms} ms${d.hardware ? ` • Pkg: ${d.hardware.pkg_temp_c}°C (${d.hardware.pkg_watts}W)${isModelled(d, "hardware") ? " (modelled)" : ""}` : ""}${d.hyperv ? ` • VP Wait: ${d.hyperv.vp_wait_pct}%${isModelled(d, "hyperv") ? " (modelled)" : ""}` : ""}`, `Clocksource: ${c.clocksource} • Steal: ${c.steal_pct}% • iowait: ${c.iowait_pct}%`)} • P99 &gt;&gt; P50 reveals single-thread pinning</div>
             </div>
             <span class="px-2.5 py-1 rounded-lg text-xs font-mono font-bold border ${th.badge}">${rawTh.label}</span>
           </div>
@@ -895,7 +895,7 @@
           <div class="px-4 py-2.5 border-b border-slate-800 flex items-center justify-between ${th.pill}">
             <div>
               <div class="text-sm font-bold">${osText("Memory, Commit Charge &amp; Kernel Pools", `Memory, ${memPressureName(m)} &amp; Kernel Slab`)} Time Series (3-Across Widescreen View)</div>
-              <div class="text-xs font-mono text-slate-400">mem.util.used • ${m.used_gb} / ${m.total_gb} GB • ${osText("Handles", "Open files")}: ${m.handles.toLocaleString()}</div>
+              <div class="text-xs font-mono text-slate-400">mem.util.used • ${m.used_gb} / ${m.total_gb} GB • ${osText("Handles", "Open files")}: ${m.handles.toLocaleString()}${osText(d.workloads ? ` • SQL PLE: ${d.workloads.sql_min_ple_s}s • IIS Q: ${d.workloads.iis_max_queue} • AD: ${d.workloads.ad_ldap_bind_ms}ms${isModelled(d, "workloads") ? " (modelled)" : ""}` : "", "")}</div>
             </div>
             <span class="px-2.5 py-1 rounded-lg text-xs font-mono font-bold border ${th.badge}">${rawTh.label}</span>
           </div>
@@ -1028,7 +1028,7 @@
           <div class="px-4 py-2.5 border-b border-slate-800 flex items-center justify-between ${th.pill}">
             <div>
               <div class="text-sm font-bold">Disk Latency (P50 &amp; P99 Separate Read/Write Modes) &amp; Busy % (3-Across Widescreen View)</div>
-              <div class="text-xs font-mono text-slate-400">Separate Read &amp; Write Latency Percentiles (O'Shea Mode Split)</div>
+              <div class="text-xs font-mono text-slate-400">Separate Read &amp; Write Latency Percentiles (O'Shea Mode Split)${osText(d.storage_ext ? ` • FltMgr: ${d.storage_ext.max_fltmgr_latency_us}us • NVMe: ${d.storage_ext.nvme_temp_c}°C${isModelled(d, "storage_ext") ? " (modelled)" : ""}${d.etw ? ` • ETW P99: ${d.etw.disk_p99_us}us${isModelled(d, "etw") ? " (modelled)" : ""}` : ""}` : "", "")}</div>
             </div>
             <span class="px-2.5 py-1 rounded-lg text-xs font-mono font-bold border ${th.badge}">${rawTh.label}</span>
           </div>

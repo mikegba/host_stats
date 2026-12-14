@@ -62,6 +62,25 @@ FETCH_NAMES = (
     "network.persocket.state",
 )
 
+WINDOWS_EXT_METRICS = (
+    "disk.fltmgr.injected_latency_us",
+    "disk.nvme.temp_celsius",
+    "disk.nvme.wear_pct",
+    "disk.nvme.avail_spare_pct",
+    "disk.s2d.read_cache_hit_pct",
+    "etw.disk.p99_latency_us",
+    "hardware.cpu.pkg_temp_c",
+    "hardware.cpu.tjmax_c",
+    "hardware.cpu.pkg_watts",
+    "hardware.gpu.util_pct",
+    "hardware.gpu.hotspot_c",
+    "hyperv.vm.cpu.wait_ms",
+    "hyperv.vm.cpu.run_ms",
+    "iis.pool.queue_depth",
+    "active_directory.ldap_bind_time_ms",
+    "sqlserver.workload.page_life_expectancy_s",
+)
+
 Fetcher = Callable[[str], Any]
 
 
@@ -183,12 +202,22 @@ def summarise(
                 if dt > 0 and cur is not None and old is not None and cur >= old:
                     entry[key] = round((cur - old) / dt, 3)
         pmie.append(entry)
-    return {
+    out: Dict[str, Any] = {
         "agents_total": len(status),
         "agents_failed": failed,
         "pmie": pmie,
         "pmdasockets": "network.persocket.state" in values,
     }
+    win_ext: Dict[str, float] = {}
+    for mname in WINDOWS_EXT_METRICS:
+        inst_map = values.get(mname)
+        if inst_map:
+            nums = [_number(mname, v) for v in inst_map.values() if v is not None]
+            if nums:
+                win_ext[mname] = max(nums)
+    if win_ext:
+        out["windows_ext"] = win_ext
+    return out
 
 
 def _http_json(url: str) -> Any:
