@@ -825,23 +825,17 @@ class WindowsHostTelemetryCollector(HostTelemetryCollector):
         self.wkl_ad_bind_history.append(float(ad_bind_ms))
         self.wkl_sql_ple_history.append(float(sql_ple_s))
 
-        sw = self._slice_window
         result["storage_ext"] = {
             "max_fltmgr_name": "WdFilter",
             "max_fltmgr_latency_us": fltmgr_wd_us,
-            "fltmgr_history": sw(self.fltmgr_latency_history, w_sec, rollup="max"),
             "nvme_temp_c": nvme_temp_c,
-            "nvme_temp_history": sw(self.nvme_temp_history, w_sec, rollup="max"),
             "nvme_wear_pct": nvme_wear_pct,
             "nvme_spare_pct": nvme_spare_pct,
             "nvme_health_score": nvme_health,
-            "nvme_health_history": sw(self.nvme_health_history, w_sec, rollup="min"),
             "s2d_read_hit_pct": s2d_hit_pct,
-            "s2d_hit_history": sw(self.s2d_hit_history, w_sec, rollup="min"),
         }
         result["etw"] = {
             "disk_p99_us": etw_p99_us,
-            "disk_p99_us_history": sw(self.etw_p99_us_history, w_sec, rollup="max"),
         }
         result["hardware"] = {
             "pkg_temp_c": pkg_temp_c,
@@ -850,20 +844,49 @@ class WindowsHostTelemetryCollector(HostTelemetryCollector):
             "pkg_watts": pkg_watts,
             "gpu_util_pct": gpu_util_pct,
             "gpu_temp_c": gpu_temp_c,
-            "pkg_temp_history": sw(self.hw_pkg_temp_history, w_sec, rollup="max"),
-            "pkg_watts_history": sw(self.hw_pkg_watts_history, w_sec, rollup="mean"),
-            "gpu_util_history": sw(self.hw_gpu_util_history, w_sec, rollup="mean"),
-            "gpu_temp_history": sw(self.hw_gpu_temp_history, w_sec, rollup="max"),
         }
         result["hyperv"] = {
             "vp_wait_pct": vp_wait_pct,
-            "vp_wait_history": sw(self.hyperv_wait_pct_history, w_sec, rollup="max"),
         }
         result["workloads"] = {
             "iis_max_queue": iis_queue,
             "ad_ldap_bind_ms": ad_bind_ms,
             "sql_min_ple_s": sql_ple_s,
-            "iis_queue_history": sw(self.wkl_iis_queue_history, w_sec, rollup="max"),
-            "ad_bind_history": sw(self.wkl_ad_bind_history, w_sec, rollup="max"),
-            "sql_ple_history": sw(self.wkl_sql_ple_history, w_sec, rollup="min"),
         }
+        self._slice_augmented_histories(result, w_sec)
+
+    def _slice_augmented_histories(self, out: Dict, w_sec: int) -> None:
+        sw = self._slice_window
+        if "storage_ext" in out:
+            out["storage_ext"] = {
+                **out["storage_ext"],
+                "fltmgr_history": sw(self.fltmgr_latency_history, w_sec, rollup="max"),
+                "nvme_temp_history": sw(self.nvme_temp_history, w_sec, rollup="max"),
+                "nvme_health_history": sw(self.nvme_health_history, w_sec, rollup="min"),
+                "s2d_hit_history": sw(self.s2d_hit_history, w_sec, rollup="min"),
+            }
+        if "etw" in out:
+            out["etw"] = {
+                **out["etw"],
+                "disk_p99_us_history": sw(self.etw_p99_us_history, w_sec, rollup="max"),
+            }
+        if "hardware" in out:
+            out["hardware"] = {
+                **out["hardware"],
+                "pkg_temp_history": sw(self.hw_pkg_temp_history, w_sec, rollup="max"),
+                "pkg_watts_history": sw(self.hw_pkg_watts_history, w_sec, rollup="mean"),
+                "gpu_util_history": sw(self.hw_gpu_util_history, w_sec, rollup="mean"),
+                "gpu_temp_history": sw(self.hw_gpu_temp_history, w_sec, rollup="max"),
+            }
+        if "hyperv" in out:
+            out["hyperv"] = {
+                **out["hyperv"],
+                "vp_wait_history": sw(self.hyperv_wait_pct_history, w_sec, rollup="max"),
+            }
+        if "workloads" in out:
+            out["workloads"] = {
+                **out["workloads"],
+                "iis_queue_history": sw(self.wkl_iis_queue_history, w_sec, rollup="max"),
+                "ad_bind_history": sw(self.wkl_ad_bind_history, w_sec, rollup="max"),
+                "sql_ple_history": sw(self.wkl_sql_ple_history, w_sec, rollup="min"),
+            }

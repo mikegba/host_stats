@@ -413,6 +413,9 @@ class HostTelemetryCollector:
     def _augment_snapshot(self, result: Dict, w_sec: int) -> None:
         """Optional per-OS snapshot enrichment before pmie rule evaluation (default: none)."""
 
+    def _slice_augmented_histories(self, out: Dict, w_sec: int) -> None:
+        """Optional per-OS history slicing for augmented snapshot sections (default: none)."""
+
     def _synthesized_psi_and_load(self, cpu: Dict, mem: Dict, disk: Dict) -> Dict[str, float]:
         """Model PSI and load from utilisation, for OSes or kernels with no PSI of their own.
 
@@ -548,7 +551,7 @@ class HostTelemetryCollector:
         result["platform"] = self.platform_info()
         result["collector"] = self._self_measurement(wall_start)
         result["pcp"] = self.pcp_bridge.snapshot()
-        self._augment_snapshot(result, w_sec)
+        self._augment_snapshot(result, 60)
         result["pmie_rules"] = evaluate_pmie_rules(result)
         fired_crit = sum(1 for r in result["pmie_rules"] if r["fired"] and r["severity"] == "CRIT")
         fired_warn = sum(1 for r in result["pmie_rules"] if r["fired"] and r["severity"] != "CRIT")
@@ -761,6 +764,7 @@ class HostTelemetryCollector:
                     "budget_history": sw(self.slo_budget_b_history, w_sec, rollup="min"),
                 },
             }
+            self._slice_augmented_histories(out, w_sec)
             return out
 
     def sample(self, window_sec: int = 60) -> Dict:
