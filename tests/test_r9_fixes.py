@@ -279,16 +279,12 @@ class _StatusHandler(BaseHTTPRequestHandler):
 
 class BridgeHttpStatusTest(unittest.TestCase):
     def test_a_non_200_reply_with_a_json_body_is_a_bridge_error(self) -> None:
-        from _http_harness import register_in_memory_server, unregister_in_memory_server
+        from _http_harness import loopback_http_server
 
-        srv = register_in_memory_server(ThreadingHTTPServer(("127.0.0.1", 0), _StatusHandler))
-        threading.Thread(target=srv.serve_forever, daemon=True).start()
-        self.addCleanup(srv.server_close)
-        self.addCleanup(srv.shutdown)
-        self.addCleanup(unregister_in_memory_server, srv)
-        with self.assertRaises(pcp_bridge.BridgeError) as ctx:
-            pcp_bridge._http_json(f"http://127.0.0.1:{srv.server_address[1]}/pmapi/fetch")
-        self.assertIn("503", str(ctx.exception))
+        with loopback_http_server(_StatusHandler) as srv:
+            with self.assertRaises(pcp_bridge.BridgeError) as ctx:
+                pcp_bridge._http_json(f"http://127.0.0.1:{srv.server_address[1]}/pmapi/fetch")
+            self.assertIn("503", str(ctx.exception))
 
 
 @unittest.skipUnless(WINDOWS, "Windows backend")
