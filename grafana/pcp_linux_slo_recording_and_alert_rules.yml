@@ -290,8 +290,10 @@ groups:
                 or on(host) (max by(host) (rate(network_tcp_outsegs[1m])) <= 50)
               )
               and on(host) (
+                (
                 (max by(host) (network_persocket_sendq) <= 1048576)
                 or on(host) (max by(host) (hinv_ncpu) unless on(host) count by(host) (network_persocket_sendq))
+              )
               )
               and on(host) ((max by(host) (network_tcpconn_established) + max by(host) (network_tcpconn_close_wait)) >= 1)
             )) + 1)

@@ -42,6 +42,7 @@ from slo_rules import (
     _h,
     build_rules_yaml as _build,
     missing_input_cond,
+    optional_term,
 )
 
 VIRTUAL_NICS = 'instname!~"lo|veth.*|docker.*|br-.*|virbr.*"'
@@ -148,8 +149,7 @@ and on(host) (
   or on(host) ({_h('rate(network_tcp_outsegs[1m])')} <= 50)
 )
 and on(host) (
-  ({_h('network_persocket_sendq')} <= 1048576)
-  or on(host) ({REPORTING} unless on(host) count by(host) (network_persocket_sendq))
+  {optional_term(f"{_h('network_persocket_sendq')} <= 1048576", "count by(host) (network_persocket_sendq)")}
 )
 and on(host) (({_h('network_tcpconn_established')} + {_h('network_tcpconn_close_wait')}) >= 1)
 """,
