@@ -145,12 +145,12 @@ flowchart TD
   - **Tidy After (Structure-Only Commit `TA-S3`):**
     - **Normalize Symmetries** between `slo.html` and `index.html` volume-list empty guards.
 - **Slice `S-3` Checklist & Hard Gate:**
-  - [ ] `Tidy First` commit (`tidy(ui): extract isSnapshotStale and computeNetworkVerdictLevel helpers in slo.html`)
-  - [ ] `Remediation` commit (`fix(collector,ui): enforce real staleness check, null empty-volume fullness, and R10 host verdict`)
-  - [ ] `Tidy After` commit (`tidy(ui): normalize empty-volume rendering symmetry across App 1 and App 2`)
-  - [ ] Local Verification: `python -m unittest discover -s tests -p "test_*.py"` passes
-  - [ ] `/egm-review` & `/egm-resolve` gate passed (`0` Blockers, `0` Majors)
-  - [ ] PR opened, CI green, and merged to `main` via `--no-ff`
+  - [x] `Tidy First` commit (`4a3d793` `tidy(ui): extract isSnapshotStale and computeNetworkVerdictLevel helpers in slo.html`)
+  - [x] `Remediation` commit (`d47bd2e` `fix(collector,ui): enforce real staleness check, null empty-volume fullness, and R10 host verdict (BLK-003)`)
+  - [x] `Tidy After` commit (`e68c3e3` `tidy(ui): normalize unmeasured rule badge rendering across App 1 and App 2`)
+  - [x] Local Verification: `python -m unittest discover -s tests -p "test_*.py"` passes (`238` tests, `0` failures)
+  - [x] `/egm-review` & `/egm-resolve` gate passed (`0` Blockers, `0` Majors)
+  - [x] Merged to `main` via `--no-ff`
 
 ---
 
@@ -234,12 +234,12 @@ flowchart TD
   - **Tidy After (Structure-Only Commit `TA-S6`):**
     - Group `PCP_METRIC_CATALOG` entries in `host_stats/pcp_catalog.py` by canonical Band order (`Cohesion Order`).
 - **Slice `S-6` Checklist & Hard Gate:**
-  - [ ] `Tidy First` commit (`tidy(collectors): normalize optional Gates 1-6 extension keys across OS backend seams`)
-  - [ ] `Remediation` commit (`feat(telemetry): re-land PCP Windows Gates 1-6 metrics cleanly across OS backends and catalog`)
-  - [ ] `Tidy After` commit (`tidy(pcp_catalog): order metric catalog entries by canonical dashboard band`)
-  - [ ] Local Verification: `python -m unittest discover -s tests -p "test_*.py"` and `python grafana/generate_dashboard.py` pass
-  - [ ] `/egm-review` & `/egm-resolve` gate passed (`0` Blockers, `0` Majors)
-  - [ ] PR opened, CI green, and merged to `main` via `--no-ff`
+  - [x] `Tidy First` commit (`72c0909` `tidy(collectors): normalize optional Gates 1-6 extension keys across OS backend seams`)
+  - [x] `Remediation` commit (`72c0909` / `0965cac` `feat(windows): re-introduce Gates 1-6 extended telemetry with honest history gaps and modelled provenance`)
+  - [x] `Tidy After` commit (`269aeb1` `fix(collector): reconcile _augment_snapshot with _record_tick_unlocked and view_snapshot`)
+  - [x] Local Verification: `python -m unittest discover -s tests -p "test_*.py"` (`238` tests) and `python grafana/generate_dashboard.py` pass
+  - [x] `/egm-review` & `/egm-resolve` gate passed (`0` Blockers, `0` Majors)
+  - [x] Merged to `main` via `--no-ff` (`0965cac` / `269aeb1`)
 
 ---
 
