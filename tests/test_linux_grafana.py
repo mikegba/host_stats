@@ -189,6 +189,23 @@ class LinuxRulesTest(unittest.TestCase):
         for optional in ("proc.", "network.persocket", "systemd.", "mem.vmstat."):
             self.assertNotIn(optional, core)
 
+    def test_s4_rules_precedence_and_r10_a7_invariants(self) -> None:
+        from slo_rules import optional_term
+        from windows_rules import build_rules_yaml as build_win_yaml
+
+        win_yaml = build_win_yaml()
+        term = optional_term("a <= 1", "b")
+        self.assertTrue(term.strip().startswith("(") and term.strip().endswith(")"), "optional_term must be wrapped in outer parens")
+        self.assertNotIn("[1m])) < 3", self.yaml)
+        self.assertNotIn("[1m])) < 3", win_yaml)
+        self.assertIn("[2m])) < 1", self.yaml)
+        self.assertIn("[2m])) < 1", win_yaml)
+        self.assertIn("max_over_time(hinv_ncpu[28d])", self.yaml)
+        self.assertIn("max_over_time(hinv_ncpu[28d])", win_yaml)
+        # R10: SLI-A7 must not judge round_trip_rtt <= 250.0 on either OS
+        self.assertNotIn("round_trip_rtt) <= 250.0", self.yaml)
+        self.assertNotIn("round_trip_rtt) <= 250.0", win_yaml)
+
 
 if __name__ == "__main__":
     unittest.main()

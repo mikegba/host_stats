@@ -43,9 +43,10 @@ groups:
           service: "pcp-linux-observability"
         expr: |
           (max by(host) (0 * (
-            max by(host) (max_over_time(pcp_host_planned_maintenance[1m])) == 1
+            (max by(host) (max_over_time(pcp_host_planned_maintenance[1m])) == 1)
+            or on(host) (max by(host) (max_over_time(hinv_ncpu[28d])) unless on(host) max by(host) (hinv_ncpu))
           )) + 1)
-          or on(host) (0 * max by(host) (hinv_ncpu))
+          or on(host) (0 * max by(host) (max_over_time(hinv_ncpu[28d])))
 
       - record: sli:pcp_linux_avail_pipeline:good_min
         labels:
@@ -58,7 +59,7 @@ groups:
               (min by(host) (min_over_time(up{job=~"pcp-pmproxy|host_stats"}[1m])) == 1)
               and on(host) (max by(host) (max_over_time(pmcd_agent_status{instname=~"linux|proc"}[1m])) == 0)
             )) + 1)
-            or on(host) (0 * max by(host) (hinv_ncpu))
+            or on(host) (0 * max by(host) (max_over_time(hinv_ncpu[28d])))
           )
           * on(host) (1 - sli:pcp_linux_avail_pipeline:unknown_min)
 
@@ -90,7 +91,7 @@ groups:
               and on(host) (sum by(host) (rate(pmcd_pmie_eval_actual[1m])) >= 0.95 * sum by(host) (pmcd_pmie_eval_expected))
               and on(host) (sum by(host) (increase(pmcd_pmie_eval_unknown[1m])) == 0)
             )) + 1)
-            or on(host) (0 * max by(host) (hinv_ncpu))
+            or on(host) (0 * max by(host) (max_over_time(hinv_ncpu[28d])))
           )
           * on(host) (1 - sli:pcp_linux_avail_freshness:unknown_min)
 
@@ -112,7 +113,7 @@ groups:
             (sli:pcp_linux_avail_pipeline:good_min == 0)
             or on(host) (max by(host) (hinv_ncpu) unless on(host) count by(host) (proc_psinfo_utime))
           )) + 1)
-          or on(host) (0 * max by(host) (hinv_ncpu))
+          or on(host) (0 * max by(host) (max_over_time(hinv_ncpu[28d])))
 
       - record: sli:pcp_linux_avail_overhead:good_min
         labels:
@@ -129,7 +130,7 @@ groups:
               )
               and on(host) (sum by(host) (proc_memory_rss{instname=~".*(pmcd|pmie|pmlogger|pmproxy).*"}) < 262144)
             )) + 1)
-            or on(host) (0 * max by(host) (hinv_ncpu))
+            or on(host) (0 * max by(host) (max_over_time(hinv_ncpu[28d])))
           )
           * on(host) (1 - sli:pcp_linux_avail_overhead:unknown_min)
 
@@ -148,9 +149,9 @@ groups:
           service: "linux-host-platform"
         expr: |
           (max by(host) (0 * (
-            max by(host) (count_over_time(kernel_all_pressure_cpu_some_total[1m])) < 3
+            max by(host) (count_over_time(kernel_all_pressure_cpu_some_total[2m])) < 1
           )) + 1)
-          or on(host) (0 * max by(host) (hinv_ncpu))
+          or on(host) (0 * max by(host) (max_over_time(hinv_ncpu[28d])))
 
       - record: sli:pcp_linux_avail_compute:good_min
         labels:
@@ -167,7 +168,7 @@ groups:
               )
               and on(host) (max by(host) (rate(kernel_all_cpu_steal[1m])) / 10 / on(host) max by(host) (hinv_ncpu) <= 10)
             )) + 1)
-            or on(host) (0 * max by(host) (hinv_ncpu))
+            or on(host) (0 * max by(host) (max_over_time(hinv_ncpu[28d])))
           )
           * on(host) (1 - sli:pcp_linux_avail_compute:unknown_min)
 
@@ -186,9 +187,9 @@ groups:
           service: "linux-host-platform"
         expr: |
           (max by(host) (0 * (
-            max by(host) (count_over_time(mem_util_available[1m])) < 3
+            max by(host) (count_over_time(mem_util_available[2m])) < 1
           )) + 1)
-          or on(host) (0 * max by(host) (hinv_ncpu))
+          or on(host) (0 * max by(host) (max_over_time(hinv_ncpu[28d])))
 
       - record: sli:pcp_linux_avail_memory:good_min
         labels:
@@ -206,7 +207,7 @@ groups:
                 or on(host) (max by(host) (vfs_files_max) <= 0)
               )
             )) + 1)
-            or on(host) (0 * max by(host) (hinv_ncpu))
+            or on(host) (0 * max by(host) (max_over_time(hinv_ncpu[28d])))
           )
           * on(host) (1 - sli:pcp_linux_avail_memory:unknown_min)
 
@@ -225,9 +226,9 @@ groups:
           service: "linux-host-platform"
         expr: |
           (max by(host) (0 * (
-            max by(host) (count_over_time(kernel_all_pressure_io_some_total[1m])) < 3
+            max by(host) (count_over_time(kernel_all_pressure_io_some_total[2m])) < 1
           )) + 1)
-          or on(host) (0 * max by(host) (hinv_ncpu))
+          or on(host) (0 * max by(host) (max_over_time(hinv_ncpu[28d])))
 
       - record: sli:pcp_linux_avail_storage:good_min
         labels:
@@ -242,7 +243,7 @@ groups:
               and on(host) (max by(host) (rate(disk_dev_aveq[1m])) / 1000 <= 4)
               and on(host) (max by(host) (max_over_time(filesys_full[1m]) unless on(host, instname) (filesys_readonly == 1)) < 90.0)
             )) + 1)
-            or on(host) (0 * max by(host) (hinv_ncpu))
+            or on(host) (0 * max by(host) (max_over_time(hinv_ncpu[28d])))
           )
           * on(host) (1 - sli:pcp_linux_avail_storage:unknown_min)
 
@@ -261,13 +262,13 @@ groups:
           service: "linux-socket-platform"
         expr: |
           (max by(host) (0 * (
-            (max by(host) (count_over_time(network_tcp_outsegs[1m])) < 3)
+            (max by(host) (count_over_time(network_tcp_outsegs[2m])) < 1)
             or on(host) (
               (max by(host) (network_tcpconn_established) == 0)
               and on(host) ((max by(host) (rate(network_tcp_insegs[1m])) + max by(host) (rate(network_tcp_outsegs[1m]))) < 10)
             )
           )) + 1)
-          or on(host) (0 * max by(host) (hinv_ncpu))
+          or on(host) (0 * max by(host) (max_over_time(hinv_ncpu[28d])))
 
       - record: sli:pcp_linux_avail_network:good_min
         labels:
@@ -289,16 +290,12 @@ groups:
                 or on(host) (max by(host) (rate(network_tcp_outsegs[1m])) <= 50)
               )
               and on(host) (
-                (max by(host) (network_persocket_round_trip_rtt) <= 250.0)
-                or on(host) (max by(host) (hinv_ncpu) unless on(host) count by(host) (network_persocket_round_trip_rtt))
-              )
-              and on(host) (
                 (max by(host) (network_persocket_sendq) <= 1048576)
                 or on(host) (max by(host) (hinv_ncpu) unless on(host) count by(host) (network_persocket_sendq))
               )
               and on(host) ((max by(host) (network_tcpconn_established) + max by(host) (network_tcpconn_close_wait)) >= 1)
             )) + 1)
-            or on(host) (0 * max by(host) (hinv_ncpu))
+            or on(host) (0 * max by(host) (max_over_time(hinv_ncpu[28d])))
           )
           * on(host) (1 - sli:pcp_linux_avail_network:unknown_min)
 
@@ -340,7 +337,7 @@ groups:
               and on(host) (count by(host) (proc_psinfo_utime) >= 5)
               and on(host) (count by(host) (vfs_files_count) == 1)
             )) + 1)
-            or on(host) (0 * max by(host) (hinv_ncpu))
+            or on(host) (0 * max by(host) (max_over_time(hinv_ncpu[28d])))
           )
           * on(host) (1 - sli:pcp_linux_intent_coverage:unknown_min)
 
@@ -374,7 +371,7 @@ groups:
               and on(host) (max by(host) (pmcd_pmie_numrules) >= 1)
               and on(host) ((time() - max by(host) (timestamp(pmcd_pmie_eval_actual))) <= 30)
             )) + 1)
-            or on(host) (0 * max by(host) (hinv_ncpu))
+            or on(host) (0 * max by(host) (max_over_time(hinv_ncpu[28d])))
           )
           * on(host) (1 - sli:pcp_linux_intent_attribution:unknown_min)
 
@@ -396,7 +393,7 @@ groups:
             (sli:pcp_linux_avail_pipeline:unknown_min == 1)
             or on(host) (max by(host) (network_tcpconn_established) == 0)
           )) + 1)
-          or on(host) (0 * max by(host) (hinv_ncpu))
+          or on(host) (0 * max by(host) (max_over_time(hinv_ncpu[28d])))
 
       - record: sli:pcp_linux_intent_tcpinfo:good_min
         labels:
@@ -412,7 +409,7 @@ groups:
                 / on(host) clamp_min(max by(host) (network_tcpconn_established), 1) >= 0.99
               )
             )) + 1)
-            or on(host) (0 * max by(host) (hinv_ncpu))
+            or on(host) (0 * max by(host) (max_over_time(hinv_ncpu[28d])))
           )
           * on(host) (1 - sli:pcp_linux_intent_tcpinfo:unknown_min)
 
@@ -446,7 +443,7 @@ groups:
               and on(host) (sli:pcp_linux_avail_storage:good_min == 1)
               and on(host) ((sli:pcp_linux_avail_network:good_min == 1) or on(host) (sli:pcp_linux_avail_network:unknown_min == 1))
             )) + 1)
-            or on(host) (0 * max by(host) (hinv_ncpu))
+            or on(host) (0 * max by(host) (max_over_time(hinv_ncpu[28d])))
           )
           * on(host) (1 - slo:pcp_linux_lens_a_availability:unknown_min)
 
@@ -475,7 +472,7 @@ groups:
               and on(host) (sli:pcp_linux_intent_attribution:good_min == 1)
               and on(host) ((sli:pcp_linux_intent_tcpinfo:good_min == 1) or on(host) (sli:pcp_linux_intent_tcpinfo:unknown_min == 1))
             )) + 1)
-            or on(host) (0 * max by(host) (hinv_ncpu))
+            or on(host) (0 * max by(host) (max_over_time(hinv_ncpu[28d])))
           )
           * on(host) (1 - slo:pcp_linux_lens_b_intent:unknown_min)
 

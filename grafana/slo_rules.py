@@ -52,8 +52,8 @@ def _indent(text: str, n: int = 2) -> str:
 
 
 def minute_state(cond: str) -> str:
-    """1 for hosts where ``cond`` returns a series, 0 for every other reporting host."""
-    return f"(max by(host) (0 * (\n{_indent(cond)}\n)) + 1)\nor on(host) (0 * {REPORTING})"
+    """1 for hosts where ``cond`` returns a series, 0 for every other known host."""
+    return f"(max by(host) (0 * (\n{_indent(cond)}\n)) + 1)\nor on(host) (0 * {KNOWN_HOSTS})"
 
 
 def optional_term(cond: str, presence: str) -> str:
@@ -61,8 +61,9 @@ def optional_term(cond: str, presence: str) -> str:
 
     Used for sources a host may legitimately lack (PSI on Windows, pmdasockets anywhere). The
     term is then neither good nor bad evidence: the SLI is judged on its other terms.
+    Wrapped in outer parentheses so higher-precedence ``and on(host)`` never binds inside ``or``.
     """
-    return f"({cond})\n  or on(host) ({REPORTING} unless on(host) {presence})"
+    return f"(\n  ({cond})\n  or on(host) ({REPORTING} unless on(host) {presence})\n)"
 
 
 def _rule(record: str, expr: str, labels: Optional[Dict[str, str]] = None) -> str:
