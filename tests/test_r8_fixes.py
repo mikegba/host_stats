@@ -399,6 +399,40 @@ class HostHeaderGuardTest(unittest.TestCase):
             self.assertEqual(status(f"box.lan:{port}"), 204, "--allow-host")
             self.assertEqual(status(f"attacker.example:{port}"), 403)
 
+    @unittest.skipUnless(LINUX or sys.platform == "win32", "needs a collector backend")
+    def test_offline_tailwind_bundle_and_csp_headers(self) -> None:
+        from _http_harness import loopback_http_server
+        from host_stats import web_server
+
+        for ui_path in (web_server._UI_PILL_PATH, web_server._UI_SLO_PATH):
+            html_text = ui_path.read_text(encoding="utf-8")
+            self.assertNotIn("cdn.tailwindcss.com", html_text, ui_path.name)
+            self.assertIn('/static/tailwind.css', html_text, ui_path.name)
+
+        with loopback_http_server(web_server.StatsHandler, web_server.ResilientThreadingHTTPServer) as srv:
+            port = srv.server_address[1]
+            for route in ("/", "/slo"):
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+                try:
+                    conn.request("GET", route)
+                    resp = conn.getresponse()
+                    self.assertEqual(resp.status, 200, route)
+                    csp = resp.getheader("Content-Security-Policy") or ""
+                    self.assertIn("default-src 'self'", csp, route)
+                    self.assertIn("connect-src 'self'", csp, route)
+                finally:
+                    conn.close()
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+            try:
+                conn.request("GET", "/static/tailwind.css")
+                resp = conn.getresponse()
+                body = resp.read().decode("utf-8")
+                self.assertEqual(resp.status, 200)
+                self.assertIn("text/css", resp.getheader("Content-Type") or "")
+                self.assertIn(".flex", body)
+            finally:
+                conn.close()
+
 
 if __name__ == "__main__":
     unittest.main()
