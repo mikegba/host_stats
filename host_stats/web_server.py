@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Dict, FrozenSet, Iterable, Optional
 from urllib.parse import parse_qs, urlparse
 from .collector import create_collector
+from .slo_store import default_slo_state_path
 
 _COLLECTOR = create_collector(history_len=3600)
 _UI_DIR = Path(__file__).resolve().parent / "ui"
@@ -146,9 +147,12 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--allow-host", action="append", default=[], metavar="NAME",
                         help="another Host name to serve (repeatable); loopback and --host are always allowed")
+    parser.add_argument("--state-file", default=str(default_slo_state_path()), metavar="PATH",
+                        help="persistent SLO minute state file path (or 'off' to disable)")
     args = parser.parse_args()
     srv = ResilientThreadingHTTPServer((args.host, args.port), StatsHandler)
     srv.allowed_hosts = allowed_hosts(args.host, args.allow_host)
+    _COLLECTOR.attach_slo_state_file(args.state_file)
     _COLLECTOR.start_sampler(interval_s=1.0)
     print(f"host_stats App 1 (Menu-Bar Pill & Flyouts) listening on http://{args.host}:{args.port}/")
     print(f"host_stats App 2 (9-Band Good-Minute SLO Dashboard) listening on http://{args.host}:{args.port}/slo")
@@ -156,6 +160,7 @@ def main() -> None:
         srv.serve_forever()
     finally:
         _COLLECTOR.stop_sampler()
+        _COLLECTOR.save_slo_state()
 
 
 if __name__ == "__main__":
