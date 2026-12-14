@@ -303,6 +303,57 @@ class LiveGuardClassificationTest(unittest.TestCase):
         self.assertEqual(snap["network"]["rtt_p99_ms"], 14.5)
         self.assertIn("pmdasockets", snap["platform"]["provenance"]["network.rtt"])
 
+    def test_slice_s10_vocabulary_hidepid_and_biolatency(self) -> None:
+        from host_stats.collector import create_collector
+        from host_stats.linux_collector import (
+            parse_proc_mount_options,
+            proc_hides_pids,
+            socket_owner_hidden,
+        )
+        from host_stats.pcp_catalog import OS_VOCABULARY, vocabulary_for_os
+        from test_linux_collector import _minimal_snapshot
+
+        # NIT-001: canonical OS vocabulary table
+        self.assertEqual(vocabulary_for_os("linux")["irq_label"], "softirq + hardirq %")
+        self.assertEqual(vocabulary_for_os("windows")["irq_label"], "DPC + ISR %")
+        self.assertEqual(set(OS_VOCABULARY["linux"].keys()), set(OS_VOCABULARY["windows"].keys()))
+
+        # NIT-002: /proc mount option parsing & hidepid socket owner classification
+        opts = parse_proc_mount_options("proc /proc proc rw,nosuid,nodev,noexec,relatime,hidepid=2 0 0\n")
+        self.assertTrue(proc_hides_pids(opts))
+        self.assertTrue(proc_hides_pids(parse_proc_mount_options("proc /proc proc rw,subset=pid 0 0\n")))
+        self.assertFalse(proc_hides_pids(parse_proc_mount_options("proc /proc proc rw,relatime,hidepid=0 0 0\n")))
+        self.assertTrue(
+            socket_owner_hidden(-1, 1001, 9999, set(), hidepid_active=True, self_uid=1000),
+            "other-uid socket under hidepid is classified as owner_hidden",
+        )
+        self.assertFalse(
+            socket_owner_hidden(-1, 1000, 9999, set(), hidepid_active=True, self_uid=1000),
+            "same-uid unmatched socket without EACCES is not hidden by hidepid",
+        )
+
+        # NIT-003: biolatency extraction and provenance upgrade
+        values = {
+            "pmcd.agent.status": {1: 0},
+            "bpf.biolatency.p50_ms": {0: 1.25},
+            "bpf.biolatency.p99_ms": {0: 8.75},
+        }
+        summary = pcp_bridge.summarise(values, {1: "bpf"}, {}, None, 1000.0)
+        self.assertEqual(summary["biolatency"], {"p50_ms": 1.25, "p99_ms": 8.75})
+
+        c = create_collector(history_len=60)
+        self.addCleanup(c.close)
+        snap = _minimal_snapshot("linux")
+        snap["platform"]["provenance"] = {
+            "disk.read_p50_ms": "derived: temporal P50",
+            "disk.read_p99_ms": "derived: temporal P99",
+        }
+        snap["pcp"] = {"status": "connected", "persocket": [{"name": "a->b"}], "biolatency": summary["biolatency"]}
+        c._merge_pcp_persocket(snap)
+        self.assertEqual(snap["disk"]["read_p50_ms"], 1.25)
+        self.assertEqual(snap["disk"]["read_p99_ms"], 8.75)
+        self.assertIn("biolatency", snap["platform"]["provenance"]["disk.read_p99_ms"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -61,6 +61,12 @@ PERSOCKET_METRICS = (
     "network.persocket.recvq",
     "network.persocket.pid",
 )
+BIOLATENCY_METRICS = (
+    "bpf.biolatency.p50_ms",
+    "bpf.biolatency.p99_ms",
+    "bcc.disk.all.lat.p50_ms",
+    "bcc.disk.all.lat.p99_ms",
+)
 WINDOWS_EXT_METRICS = (
     "disk.fltmgr.injected_latency_us",
     "disk.nvme.temp_celsius",
@@ -85,6 +91,7 @@ FETCH_NAMES = (
     *PMIE_COUNTERS,
     "pmcd.pmie.configfile",
     *PERSOCKET_METRICS,
+    *BIOLATENCY_METRICS,
     *WINDOWS_EXT_METRICS,
 )
 
@@ -271,6 +278,15 @@ def summarise(
     persocket = _summarise_persocket(values, sock_names)
     if persocket:
         out["persocket"] = persocket
+    bio_p50 = values.get("bpf.biolatency.p50_ms") or values.get("bcc.disk.all.lat.p50_ms")
+    bio_p99 = values.get("bpf.biolatency.p99_ms") or values.get("bcc.disk.all.lat.p99_ms")
+    if bio_p50 or bio_p99:
+        p50_vals = [round(_number("biolatency.p50_ms", v), 2) for v in (bio_p50 or {}).values() if v is not None]
+        p99_vals = [round(_number("biolatency.p99_ms", v), 2) for v in (bio_p99 or {}).values() if v is not None]
+        out["biolatency"] = {
+            "p50_ms": max(p50_vals) if p50_vals else None,
+            "p99_ms": max(p99_vals) if p99_vals else None,
+        }
     return out
 
 

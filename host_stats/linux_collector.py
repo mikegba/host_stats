@@ -31,7 +31,10 @@ from __future__ import annotations
 
 import os
 import platform
-import pwd
+try:
+    import pwd
+except ImportError:
+    pwd = None  # type: ignore[assignment]
 import re
 import socket
 import struct
@@ -624,6 +627,9 @@ class LinuxHostTelemetryCollector(HostTelemetryCollector):
         self._has_irq_psi = _read_optional("/proc/pressure/irq") is not None
         self._sock_diag_error: Optional[str] = None
         self._uid_names: Dict[int, str] = {}
+        self._hidepid_active: bool = (os.geteuid() != 0) and proc_hides_pids(
+            parse_proc_mount_options(_read_optional("/proc/mounts") or "")
+        )
 
     # -- discovery ---------------------------------------------------------
 
@@ -657,6 +663,8 @@ class LinuxHostTelemetryCollector(HostTelemetryCollector):
             if self._sock_diag_error is None
             else f"unavailable: sock_diag failed ({self._sock_diag_error}); /proc/net/tcp has no RTT"
         )
+        if getattr(self, "_hidepid_active", False):
+            sock_src += "; /proc hidepid active (other-uid sockets marked owner_hidden)"
         return {
             "os": "linux",
             "kernel": platform.release(),
@@ -1066,7 +1074,14 @@ class LinuxHostTelemetryCollector(HostTelemetryCollector):
                 {
                     "pid": pid,
                     "process": proc,
-                    "owner_hidden": socket_owner_hidden(pid, s.uid, s.inode, denied_uids),
+                    "owner_hidden": socket_owner_hidden(
+                        pid,
+                        s.uid,
+                        s.inode,
+                        denied_uids,
+                        hidepid_active=getattr(self, "_hidepid_active", False),
+                        self_uid=os.geteuid(),
+                    ),
                     "unowned": s.inode == 0,
                     "local": s.local,
                     "remote": s.remote,

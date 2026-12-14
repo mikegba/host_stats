@@ -26,6 +26,7 @@ from .pcp_catalog import (
     evaluate_pmie_rules,
     evaluate_sli_sample,
     metric_catalog_for,
+    vocabulary_for_os,
 )
 
 # Good-minute SLO engine constants.
@@ -420,10 +421,20 @@ class HostTelemetryCollector:
         """Optional per-OS snapshot enrichment before pmie rule evaluation (default: none)."""
 
     def _merge_pcp_persocket(self, result: Dict) -> None:
-        """Merge pmdasockets per-socket telemetry (RTT, sendq, recvq, pid) into network.sockets when present."""
+        """Merge pmdasockets per-socket telemetry (RTT, sendq, recvq, pid) and biolatency when present."""
         pcp = result.get("pcp") or {}
         if pcp.get("status") != "connected":
             return
+        prov = result.setdefault("platform", {}).setdefault("provenance", {})
+        bio = pcp.get("biolatency")
+        if isinstance(bio, dict):
+            disk = result.get("disk") or {}
+            if bio.get("p50_ms") is not None:
+                disk["read_p50_ms"] = bio["p50_ms"]
+                prov["disk.read_p50_ms"] = "measured: PCP bpf/bcc biolatency histogram"
+            if bio.get("p99_ms") is not None:
+                disk["read_p99_ms"] = bio["p99_ms"]
+                prov["disk.read_p99_ms"] = "measured: PCP bpf/bcc biolatency histogram"
         ps_rows = pcp.get("persocket") or []
         if not ps_rows:
             return
@@ -439,7 +450,6 @@ class HostTelemetryCollector:
                         by_pair[(parts[0], parts[1])] = ps
                         break
         rtts: List[float] = []
-        prov = result.setdefault("platform", {}).setdefault("provenance", {})
         for idx, s in enumerate(sockets):
             match = by_pair.get((str(s.get("local", "")), str(s.get("remote", ""))))
             if match is None and idx < len(ps_rows):
@@ -601,6 +611,7 @@ class HostTelemetryCollector:
             },
         }
         result["platform"] = self.platform_info()
+        result["platform"]["vocabulary"] = vocabulary_for_os(result["platform"].get("os", "windows"))
         result["collector"] = self._self_measurement(wall_start)
         result["pcp"] = self.pcp_bridge.snapshot()
         self._merge_pcp_persocket(result)
