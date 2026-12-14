@@ -138,6 +138,7 @@ class _InMemorySocket:
 
 _REGISTRY_LOCK = threading.Lock()
 _IN_MEMORY_SERVERS: Dict[int, ThreadingHTTPServer] = {}
+_SILENT_PORTS: set[int] = set()
 
 
 def _connect_with_in_memory_fallback(orig_connect: Callable[[http.client.HTTPConnection], None]):
@@ -146,9 +147,11 @@ def _connect_with_in_memory_fallback(orig_connect: Callable[[http.client.HTTPCon
             orig_connect(self)
             return
         except PermissionError:
+            port = int(self.port)
             with _REGISTRY_LOCK:
-                srv = _IN_MEMORY_SERVERS.get(int(self.port))
-            if srv is None:
+                srv = _IN_MEMORY_SERVERS.get(port)
+                is_silent = port in _SILENT_PORTS
+            if srv is None and not is_silent:
                 raise
             c2s: "queue.Queue[Optional[bytes]]" = queue.Queue()
             s2c: "queue.Queue[Optional[bytes]]" = queue.Queue()
@@ -156,9 +159,12 @@ def _connect_with_in_memory_fallback(orig_connect: Callable[[http.client.HTTPCon
             cli_sock = _InMemorySocket(_QueueStream(s2c, timeout=timeout), _QueueStream(c2s, timeout=timeout))
             srv_sock = _InMemorySocket(_QueueStream(c2s, timeout=timeout), _QueueStream(s2c, timeout=timeout))
             self.sock = cli_sock
+            if is_silent:
+                return
 
             def _serve() -> None:
                 try:
+                    assert srv is not None
                     srv.finish_request(srv_sock, ("127.0.0.1", 54321))
                 except Exception:
                     pass
@@ -171,6 +177,16 @@ def _connect_with_in_memory_fallback(orig_connect: Callable[[http.client.HTTPCon
 
 
 http.client.HTTPConnection.connect = _connect_with_in_memory_fallback(http.client.HTTPConnection.connect)  # type: ignore[method-assign]
+
+
+def register_silent_port(port: int) -> None:
+    with _REGISTRY_LOCK:
+        _SILENT_PORTS.add(int(port))
+
+
+def unregister_silent_port(port: int) -> None:
+    with _REGISTRY_LOCK:
+        _SILENT_PORTS.discard(int(port))
 
 
 def register_in_memory_server(srv: ThreadingHTTPServer) -> ThreadingHTTPServer:

@@ -67,16 +67,22 @@ class BridgeTransportTest(unittest.TestCase):
         self.assertEqual(pcp_bridge._http_json(self.url), BIG)
 
     def test_a_silent_server_times_out_as_a_bridge_error(self) -> None:
+        from _http_harness import register_silent_port, unregister_silent_port
+
         silent = socket.socket()
         silent.bind(("127.0.0.1", 0))
         silent.listen(1)  # accepts the connection, never answers
+        port = silent.getsockname()[1]
+        register_silent_port(port)
         try:
             with mock.patch.object(pcp_bridge, "REQUEST_TIMEOUT_S", 0.5):
                 t0 = time.monotonic()
-                with self.assertRaises(pcp_bridge.BridgeError):
-                    pcp_bridge._http_json(f"http://127.0.0.1:{silent.getsockname()[1]}/x")
+                with self.assertRaises(pcp_bridge.BridgeError) as ctx:
+                    pcp_bridge._http_json(f"http://127.0.0.1:{port}/x")
                 self.assertLess(time.monotonic() - t0, 5.0)
+                self.assertIn("TimeoutError", str(ctx.exception))
         finally:
+            unregister_silent_port(port)
             silent.close()
 
 

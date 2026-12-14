@@ -235,6 +235,8 @@ class LivePmproxyTest(unittest.TestCase):
 
 class LiveGuardClassificationTest(unittest.TestCase):
     def test_connection_failure_skips_while_http_error_reply_fails(self) -> None:
+        from unittest import mock
+
         self.assertTrue(is_connection_failure("ConnectionRefusedError: [Errno 111] Connection refused"))
         self.assertTrue(is_connection_failure("TimeoutError: timed out"))
         self.assertTrue(is_connection_failure("PermissionError: [WinError 10013] Forbidden"))
@@ -242,6 +244,20 @@ class LiveGuardClassificationTest(unittest.TestCase):
         self.assertFalse(is_connection_failure("HTTP 400 from /pmapi/fetch"))
         self.assertFalse(is_connection_failure("HTTP 503 from /pmapi/context"))
         self.assertFalse(is_connection_failure("pmproxy fetch answer has no 'values' list"))
+
+        case = LivePmproxyTest("test_bridge_against_the_local_pmproxy")
+        with mock.patch.object(PmproxyBridge, "poll_once"), mock.patch.object(
+            PmproxyBridge, "snapshot", return_value={"status": "unreachable", "error": "HTTP 400 from /pmapi/fetch"}
+        ):
+            with self.assertRaises(AssertionError) as ctx:
+                case.test_bridge_against_the_local_pmproxy()
+            self.assertIn("HTTP 400", str(ctx.exception))
+
+        with mock.patch.object(PmproxyBridge, "poll_once"), mock.patch.object(
+            PmproxyBridge, "snapshot", return_value={"status": "unreachable", "error": "ConnectionRefusedError: refused"}
+        ):
+            with self.assertRaises(unittest.SkipTest):
+                case.test_bridge_against_the_local_pmproxy()
 
 
 if __name__ == "__main__":
