@@ -355,6 +355,9 @@ class HostTelemetryCollector:
         """
         raise NotImplementedError(f"{type(self).__name__} does not implement _update_psi_and_load")
 
+    def _augment_snapshot(self, result: Dict, w_sec: int) -> None:
+        """Optional per-OS snapshot enrichment before pmie rule evaluation (default: none)."""
+
     def _synthesized_psi_and_load(self, cpu: Dict, mem: Dict, disk: Dict) -> Dict[str, float]:
         """Model PSI and load from utilisation, for OSes or kernels with no PSI of their own.
 
@@ -545,6 +548,7 @@ class HostTelemetryCollector:
         result["platform"] = self.platform_info()
         result["collector"] = self._self_measurement(wall_start)
         result["pcp"] = self.pcp_bridge.snapshot()
+        self._augment_snapshot(result, w_sec)
         result["pmie_rules"] = evaluate_pmie_rules(result)
         fired_crit = sum(1 for r in result["pmie_rules"] if r["fired"] and r["severity"] == "CRIT")
         fired_warn = sum(1 for r in result["pmie_rules"] if r["fired"] and r["severity"] != "CRIT")
