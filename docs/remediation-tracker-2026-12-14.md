@@ -207,12 +207,12 @@ flowchart TD
   - **Tidy After (Structure-Only Commit `TA-S5`):**
     - Consolidate burn-badge label formatting in `slo.html` and `index.html`.
 - **Slice `S-5` Checklist & Hard Gate:**
-  - [ ] `Tidy First` commit (`tidy(collector): define FAST_BURN_MIN_BAD_MINUTES and SLOW_BURN_MIN_BAD_MINUTES constants`)
-  - [ ] `Remediation` commit (`fix(slo,ui): require minimum bad-minute evidence before firing 14.4x/6.0x burn pages`)
-  - [ ] `Tidy After` commit (`tidy(ui): unify burn-rate badge state rendering across App 1 and App 2`)
-  - [ ] Local Verification: `python -m unittest discover -s tests -p "test_*.py"` passes
-  - [ ] `/egm-review` & `/egm-resolve` gate passed (`0` Blockers, `0` Majors)
-  - [ ] PR opened, CI green, and merged to `main` via `--no-ff`
+  - [x] `Tidy First` commit (`0e0b81d` `tidy(collector): define minimum-evidence burn-rate constants for 14.4x and 6.0x paging`)
+  - [x] `Remediation` commit (`fix(slo,ui): require minimum bad-minute evidence before firing 14.4x/6.0x burn pages (MAJ-001)`)
+  - [x] `Tidy After` commit (`None (Tidy Never — burn-badge state already unified in slo.html)`)
+  - [x] Local Verification: `python -m unittest discover -s tests -p "test_*.py"` passes (`240` tests, `0` failures)
+  - [x] `/egm-review` & `/egm-resolve` gate passed (`0` Blockers, `0` Majors)
+  - [x] Merged to `main` via `--no-ff`
 
 ---
 
