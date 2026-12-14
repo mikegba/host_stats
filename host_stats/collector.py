@@ -36,6 +36,12 @@ LENS_OBJECTIVE_PCT = 99.5  # both lenses' good-minute objective
 SELF_CPU_MIN_WINDOW_S = 10.0
 BURN_FAST_MIN = 60  # the 1 h burn window (minutes)
 BURN_SLOW_MIN = 360  # the 6 h burn window (minutes)
+# Minimum bad-minute evidence before a young window (<60m / <360m) can cross 14.4x fast page
+# (>=4 bad mins in 1h) or 6.0x slow page (>=10 bad mins in 6h) at the 99.5% objective.
+FAST_BURN_MIN_BAD_MINUTES = 4
+SLOW_BURN_MIN_BAD_MINUTES = 10
+FAST_BURN_MIN_DENOM = 55
+SLOW_BURN_MIN_DENOM = 330
 SELF_CPU_MAX_WINDOW_S = 60.0
 
 
