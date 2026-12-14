@@ -167,6 +167,17 @@ def _whole(metric: str, value: Any, bounds: Tuple[int, int]) -> int:
     return int(number)
 
 
+def _extract_windows_ext(values: Dict[str, Dict[int, Any]]) -> Dict[str, float]:
+    win_ext: Dict[str, float] = {}
+    for mname in WINDOWS_EXT_METRICS:
+        inst_map = values.get(mname)
+        if inst_map:
+            nums = [_number(mname, v) for v in inst_map.values() if v is not None]
+            if nums:
+                win_ext[mname] = max(nums)
+    return win_ext
+
+
 def summarise(
     values: Dict[str, Dict[int, Any]],
     agent_names: Dict[int, str],
@@ -208,13 +219,7 @@ def summarise(
         "pmie": pmie,
         "pmdasockets": "network.persocket.state" in values,
     }
-    win_ext: Dict[str, float] = {}
-    for mname in WINDOWS_EXT_METRICS:
-        inst_map = values.get(mname)
-        if inst_map:
-            nums = [_number(mname, v) for v in inst_map.values() if v is not None]
-            if nums:
-                win_ext[mname] = max(nums)
+    win_ext = _extract_windows_ext(values)
     if win_ext:
         out["windows_ext"] = win_ext
     return out
