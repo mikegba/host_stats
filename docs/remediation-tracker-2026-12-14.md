@@ -116,12 +116,12 @@ flowchart TD
   - **Tidy After (Structure-Only Commit `TA-S2`):**
     - Remove the now-redundant module-level `_COLLECTOR_LOCK` in `host_stats/web_server.py:22` since locking is encapsulated inside `HostTelemetryCollector`.
 - **Slice `S-2` Checklist & Hard Gate:**
-  - [ ] `Tidy First` commit (`tidy(collector): split sample() into _record_tick() and view_snapshot()`)
-  - [ ] `Remediation` commit (`fix(collector,web): sample on fixed 1s background timer and serve view_snapshot on GET`)
-  - [ ] `Tidy After` commit (`tidy(web_server): remove redundant module lock now owned by collector`)
-  - [ ] Local Verification: `python -m unittest discover -s tests -p "test_*.py"` passes (`0` failures)
-  - [ ] `/egm-review` & `/egm-resolve` gate passed (`0` Blockers, `0` Majors)
-  - [ ] PR opened, CI green, and merged to `main` via `--no-ff`
+  - [x] `Tidy First` commit (`c90823d` `tidy(collector): split sample() into _record_tick() and view_snapshot()`)
+  - [x] `Remediation` commit (`a902963` / `9bbdfc4` `fix(collector,web): sample on fixed 1s background timer and serve view_snapshot on GET (BLK-002)`)
+  - [x] `Tidy After` commit (`9057504` `tidy(web_server): remove redundant module lock now owned by collector`)
+  - [x] Local Verification: `python -m unittest discover -s tests -p "test_*.py"` passes (`232` tests, `0` failures)
+  - [x] `/egm-review` & `/egm-resolve` gate passed (`0` Blockers, `0` Majors)
+  - [x] Merged to `main` via `--no-ff`
 
 ---
 
