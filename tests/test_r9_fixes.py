@@ -279,17 +279,21 @@ class _StatusHandler(BaseHTTPRequestHandler):
 
 class BridgeHttpStatusTest(unittest.TestCase):
     def test_a_non_200_reply_with_a_json_body_is_a_bridge_error(self) -> None:
-        srv = ThreadingHTTPServer(("127.0.0.1", 0), _StatusHandler)
-        threading.Thread(target=srv.serve_forever, daemon=True).start()
-        self.addCleanup(srv.server_close)
-        self.addCleanup(srv.shutdown)
-        with self.assertRaises(pcp_bridge.BridgeError) as ctx:
-            pcp_bridge._http_json(f"http://127.0.0.1:{srv.server_address[1]}/pmapi/fetch")
-        self.assertIn("503", str(ctx.exception))
+        from _http_harness import loopback_http_server
+
+        with loopback_http_server(_StatusHandler) as srv:
+            with self.assertRaises(pcp_bridge.BridgeError) as ctx:
+                pcp_bridge._http_json(f"http://127.0.0.1:{srv.server_address[1]}/pmapi/fetch")
+            self.assertIn("503", str(ctx.exception))
 
 
 @unittest.skipUnless(WINDOWS, "Windows backend")
 class WindowsIpv6SocketsTest(unittest.TestCase):
+    def setUp(self) -> None:
+        from _http_harness import can_connect_loopback
+
+        if not can_connect_loopback():
+            self.skipTest("OS sandbox blocks loopback TCP connect (WinError 10013)")
     def test_an_ipv6_loopback_connection_is_read_with_its_owner(self) -> None:
         import ctypes
         import os

@@ -107,18 +107,13 @@ class LinuxCollectorFixesTest(unittest.TestCase):
 @unittest.skipUnless(LINUX or sys.platform == "win32", "needs a collector backend")
 class NoWildcardCorsTest(unittest.TestCase):
     def test_api_does_not_allow_other_origins(self) -> None:
+        from _http_harness import loopback_http_server
         from host_stats import web_server
 
-        srv = web_server.ResilientThreadingHTTPServer(("127.0.0.1", 0), web_server.StatsHandler)
-        t = threading.Thread(target=srv.serve_forever, daemon=True)
-        t.start()
-        try:
+        with loopback_http_server(web_server.StatsHandler, web_server.ResilientThreadingHTTPServer) as srv:
             with urllib.request.urlopen(f"http://127.0.0.1:{srv.server_address[1]}/api/stats", timeout=30) as resp:
                 self.assertEqual(resp.status, 200)
                 self.assertIsNone(resp.headers.get("Access-Control-Allow-Origin"))
-        finally:
-            srv.shutdown()
-            srv.server_close()
 
 
 if __name__ == "__main__":

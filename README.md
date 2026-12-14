@@ -52,8 +52,8 @@ signal. SLI-A7 judges NIC state, TCP retransmissions (over up to the last 60 s, 
 more than 50 segments/s) and CLOSE-WAIT; per-socket RTT is shown but not judged, because its P99 is in
 practice the slowest connection, so it measures the distance to one peer rather than this host.
 
-To start the web server at boot as a systemd user service (including under WSL2), see
-[`deploy/linux/README.md`](deploy/linux/README.md).
+To start the web server at boot as a systemd user service on Linux (including under WSL2), see
+[`deploy/linux/README.md`](deploy/linux/README.md). To start the web server automatically on Windows via Task Scheduler (and optionally start the PCP Windows services), see [`deploy/windows/README.md`](deploy/windows/README.md).
 
 For Grafana, `python grafana/generate_dashboard.py` also writes a Linux dashboard
 (`grafana/pcp_linux_host_and_socket_health_dashboard.json`) and Linux recording/alert rules
