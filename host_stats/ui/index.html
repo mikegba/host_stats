@@ -315,6 +315,7 @@
             // The budget and burn charts follow the scenario's own figures (sims only; issue #4 removes them).
             c.slo.lens_a.budget_history = c.slo.lens_a.budget_history.map((v, i) => i >= tailStart ? c.slo.lens_a.budget_left_min : v);
             c.slo.burn_fast_history = c.slo.burn_fast_history.map((v, i) => i >= tailStart ? 19.4 : v);
+            c.slo.burn_slow_history = c.slo.burn_slow_history.map((v, i) => i >= tailStart ? 7.2 : v);
             c.slo.slis.forEach(s => { if (s.id === "SLI-A5") { s.good = false; s.compliance_pct = 93.3; s.detail = osText("Commit 95.2% (>=92%), Mem Full PSI 24.6% (>10%)", "Backing 95.2% (>=92%), Mem Full PSI 24.6% (>10%)"); } });
           }
           return c;
@@ -350,6 +351,7 @@
             // The budget and burn charts follow the scenario's own figures (sims only; issue #4 removes them).
             c.slo.lens_a.budget_history = c.slo.lens_a.budget_history.map((v, i) => i >= tailStart ? c.slo.lens_a.budget_left_min : v);
             c.slo.burn_fast_history = c.slo.burn_fast_history.map((v, i) => i >= tailStart ? 16.5 : v);
+            c.slo.burn_slow_history = c.slo.burn_slow_history.map((v, i) => i >= tailStart ? 6.4 : v);
             c.slo.slis.forEach(s => { if (s.id === "SLI-A4") { s.good = false; s.compliance_pct = 93.3; s.detail = "CPU PSI 42.0% (>25%), IRQ Full PSI 26.2% (>15%)"; } });
           }
           return c;
@@ -809,10 +811,11 @@
         const cls = r.fired
           ? (r.severity === "CRIT" ? "border-rose-500/50 bg-rose-500/15 text-rose-200" : "border-amber-500/50 bg-amber-500/15 text-amber-200")
           : "border-slate-800 glass-panel text-slate-400";
+        const unmeasured = String(r.value || "").startsWith("not measured");
         return `
           <div data-metric="${r.metric}" onmouseenter="showTooltip(this.dataset.metric)" class="p-2 rounded-xl border ${cls} flex items-center justify-between text-xs font-mono cursor-pointer">
             <span class="font-bold truncate">${r.id} • ${r.name}</span>
-            <span class="font-bold shrink-0 ml-2">${r.fired ? `[${r.severity}] ${r.value}` : `OK (${r.value})`}</span>
+            <span class="font-bold shrink-0 ml-2">${r.fired ? `[${r.severity}] ${r.value}` : (unmeasured ? `NOT JUDGED (${r.value})` : `OK (${r.value})`)}</span>
           </div>
         `;
       }).join("");
