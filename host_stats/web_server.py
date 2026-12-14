@@ -19,7 +19,6 @@ from urllib.parse import parse_qs, urlparse
 from .collector import create_collector
 
 _COLLECTOR = create_collector(history_len=3600)
-_COLLECTOR_LOCK = threading.Lock()
 _UI_DIR = Path(__file__).resolve().parent / "ui"
 _UI_PILL_PATH = _UI_DIR / "index.html"
 _UI_SLO_PATH = _UI_DIR / "slo.html"
@@ -97,8 +96,7 @@ class StatsHandler(BaseHTTPRequestHandler):
                     window_sec = int(qs.get("window", ["60"])[0])
                 except (ValueError, IndexError):
                     window_sec = 60
-                with _COLLECTOR_LOCK:
-                    snap = _COLLECTOR.view_snapshot(window_sec=window_sec)
+                snap = _COLLECTOR.view_snapshot(window_sec=window_sec)
                 payload = json.dumps(snap).encode("utf-8")
                 self._safe_write(200, "application/json", payload)
             elif clean_path in ("/", "/index.html", "/pill"):
