@@ -261,6 +261,26 @@ class BurnWindowTest(unittest.TestCase):
     def test_no_judged_minute_gives_no_rate(self) -> None:
         self.assertEqual(burn_rates([None] * 10, objective_pct=99.5), (None, None))
 
+    def test_minimum_evidence_floor_prevents_single_bad_minute_page(self) -> None:
+        from host_stats.collector import FAST_BURN_MIN_DENOM, SLOW_BURN_MIN_DENOM
+
+        # 1, 2, or 3 bad minutes on a young collector stay below 14.4x; 4 bad minutes cross 14.4x
+        for bad_cnt in (1, 2, 3):
+            fast, _ = burn_rates(
+                [0] * bad_cnt,
+                objective_pct=99.5,
+                min_window_fast=FAST_BURN_MIN_DENOM,
+                min_window_slow=SLOW_BURN_MIN_DENOM,
+            )
+            self.assertLess(fast, 14.4, f"{bad_cnt} bad minutes must not page")
+        fast_4, _ = burn_rates(
+            [0] * 4,
+            objective_pct=99.5,
+            min_window_fast=FAST_BURN_MIN_DENOM,
+            min_window_slow=SLOW_BURN_MIN_DENOM,
+        )
+        self.assertGreaterEqual(fast_4, 14.4, "4 bad minutes in 1h crosses the 14.4x page threshold")
+
 
 class _StatusHandler(BaseHTTPRequestHandler):
     """Answers every request with a valid JSON body and a non-200 status."""

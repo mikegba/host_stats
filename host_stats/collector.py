@@ -623,7 +623,12 @@ class HostTelemetryCollector:
         self.slo_budget_b_history.append(float(budget_b_left))
         # Burn rates (Lens A): bad fraction of the judged minutes in the last 1h / 6h, divided by
         # the error-budget fraction (0.5% at 99.5%). None until a minute in the window is judged.
-        burn_fast, burn_slow = burn_rates(judged_a, objective_pct=LENS_OBJECTIVE_PCT)
+        burn_fast, burn_slow = burn_rates(
+            judged_a,
+            objective_pct=LENS_OBJECTIVE_PCT,
+            min_window_fast=FAST_BURN_MIN_DENOM,
+            min_window_slow=SLOW_BURN_MIN_DENOM,
+        )
         self.slo_burn_fast_history.append(burn_fast)
         self.slo_burn_slow_history.append(burn_slow)
 
@@ -849,28 +854,37 @@ def minute_compliance_pct(
     return round(100.0 * sum(judged) / len(judged), 2)
 
 
-def burn_rate(minutes: "List[Optional[int]]", objective_pct: float) -> Optional[float]:
+def burn_rate(
+    minutes: "List[Optional[int]]", objective_pct: float, min_denominator: int = 1
+) -> Optional[float]:
     """Error-budget burn rate over ``minutes`` (1 good, 0 bad, None unknown).
 
-    The bad fraction of the judged minutes divided by the error-budget fraction
+    The bad fraction of the judged minutes (or ``min_denominator`` when a young window holds
+    fewer judged minutes than the minimum-evidence floor) divided by the error-budget fraction
     (``1 - objective``): 1.0 spends the budget exactly at the sustainable pace. None when the
     window has no judged minute.
     """
     judged = [m for m in minutes if m is not None]
     if not judged:
         return None
-    bad_fraction = judged.count(0) / len(judged)
+    denom = max(len(judged), int(min_denominator))
+    bad_fraction = judged.count(0) / denom
     return round(bad_fraction / ((100.0 - objective_pct) / 100.0), 3)
 
 
-def burn_rates(minutes: "List[Optional[int]]", objective_pct: float) -> "Tuple[Optional[float], Optional[float]]":
+def burn_rates(
+    minutes: "List[Optional[int]]",
+    objective_pct: float,
+    min_window_fast: int = 1,
+    min_window_slow: int = 1,
+) -> "Tuple[Optional[float], Optional[float]]":
     """The fast (last :data:`BURN_FAST_MIN` minutes) and slow (last :data:`BURN_SLOW_MIN`) burn rates.
 
     ``minutes`` are oldest first, the current minute last; each window is scored by :func:`burn_rate`.
     """
     return (
-        burn_rate(minutes[-BURN_FAST_MIN:], objective_pct=objective_pct),
-        burn_rate(minutes[-BURN_SLOW_MIN:], objective_pct=objective_pct),
+        burn_rate(minutes[-BURN_FAST_MIN:], objective_pct=objective_pct, min_denominator=min_window_fast),
+        burn_rate(minutes[-BURN_SLOW_MIN:], objective_pct=objective_pct, min_denominator=min_window_slow),
     )
 
 
