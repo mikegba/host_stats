@@ -291,7 +291,7 @@ class LiveGuardClassificationTest(unittest.TestCase):
         c = create_collector(history_len=60)
         self.addCleanup(c.close)
         snap = _minimal_snapshot("linux")
-        snap["platform"]["provenance"]["network.rtt"] = "unavailable: sock_diag failed"
+        snap["platform"]["provenance"] = {"network.rtt": "unavailable: sock_diag failed"}
         snap["network"]["sockets"] = [
             {"local": "127.0.0.1:443", "remote": "127.0.0.1:50000", "rtt_ms": None, "sendq_b": None, "recvq_b": None, "pid": -1}
         ]

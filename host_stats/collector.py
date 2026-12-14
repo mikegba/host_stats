@@ -439,6 +439,7 @@ class HostTelemetryCollector:
                         by_pair[(parts[0], parts[1])] = ps
                         break
         rtts: List[float] = []
+        prov = result.setdefault("platform", {}).setdefault("provenance", {})
         for idx, s in enumerate(sockets):
             match = by_pair.get((str(s.get("local", "")), str(s.get("remote", ""))))
             if match is None and idx < len(ps_rows):
@@ -446,7 +447,7 @@ class HostTelemetryCollector:
             if match is not None:
                 if match.get("rtt_ms") is not None and (
                     s.get("rtt_ms") is None
-                    or str(result["platform"]["provenance"].get("network.rtt", "")).startswith(("synthesized", "unavailable"))
+                    or str(prov.get("network.rtt", "")).startswith(("synthesized", "unavailable"))
                 ):
                     s["rtt_ms"] = match["rtt_ms"]
                 if match.get("sendq_b") is not None and s.get("sendq_b") is None:
@@ -457,12 +458,12 @@ class HostTelemetryCollector:
                     s["pid"] = match["pid"]
             if isinstance(s.get("rtt_ms"), (int, float)):
                 rtts.append(float(s["rtt_ms"]))
-        if rtts and str(result["platform"]["provenance"].get("network.rtt", "")).startswith(("synthesized", "unavailable")):
+        if rtts and str(prov.get("network.rtt", "")).startswith(("synthesized", "unavailable")):
             rtts.sort()
             net["rtt_p50_ms"] = round(rtts[len(rtts) // 2], 2)
             net["rtt_p95_ms"] = round(rtts[min(len(rtts) - 1, int(len(rtts) * 0.95))], 2)
             net["rtt_p99_ms"] = round(rtts[-1], 2)
-            result["platform"]["provenance"]["network.rtt"] = "measured: pmdasockets (network.persocket.round_trip.rtt) via pmproxy"
+            prov["network.rtt"] = "measured: pmdasockets (network.persocket.round_trip.rtt) via pmproxy"
 
     def _slice_augmented_histories(self, out: Dict, w_sec: int) -> None:
         """Optional per-OS history slicing for augmented snapshot sections (default: none)."""
