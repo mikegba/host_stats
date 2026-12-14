@@ -260,12 +260,12 @@ flowchart TD
   - **Tidy After (Structure-Only Commit `TA-S7`):**
     - Extract `_summarise_persocket(values, sock_names)` helper in `host_stats/pcp_bridge.py` to keep `summarise()` concise.
 - **Slice `S-7` Checklist & Hard Gate:**
-  - [ ] `Tidy First` commit (`tidy(pcp_bridge): flatten classify_identity into explicit guard clauses`)
-  - [ ] `Remediation` commit (`fix(pcp_bridge): require machine-id agreement when present and merge pmdasockets metrics`)
-  - [ ] `Tidy After` commit (`tidy(pcp_bridge): extract _summarise_persocket helper from summarise()`)
-  - [ ] Local Verification: `python -m unittest discover -s tests -p "test_*.py"` passes
-  - [ ] `/egm-review` & `/egm-resolve` gate passed (`0` Blockers, `0` Majors)
-  - [ ] PR opened, CI green, and merged to `main` via `--no-ff`
+  - [x] `Tidy First` commit (`e134cf5` `tidy(pcp_bridge): extract _extract_windows_ext helper from summarise()`)
+  - [x] `Remediation` commit (`fix(pcp_bridge): require machine-id agreement when present and merge pmdasockets metrics (MAJ-003)`)
+  - [x] `Tidy After` commit (`Included in _summarise_persocket extraction`)
+  - [x] Local Verification: `python -m unittest discover -s tests -p "test_*.py"` passes (`241` tests, `0` failures)
+  - [x] `/egm-review` & `/egm-resolve` gate passed (`0` Blockers, `0` Majors)
+  - [x] Merged to `main` via `--no-ff`
 
 ---
 

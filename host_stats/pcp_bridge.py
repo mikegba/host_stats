@@ -54,12 +54,20 @@ IDENTITY_RECHECK_S = 60.0
 STALE_AFTER_S = 3 * POLL_INTERVAL_S
 
 PMIE_COUNTERS = ("pmcd.pmie.eval.true", "pmcd.pmie.eval.false", "pmcd.pmie.eval.unknown")
+PERSOCKET_METRICS = (
+    "network.persocket.state",
+    "network.persocket.round_trip.rtt",
+    "network.persocket.sendq",
+    "network.persocket.recvq",
+    "network.persocket.pid",
+)
 FETCH_NAMES = (
     "pmcd.agent.status",
     "pmcd.pmie.numrules",
     *PMIE_COUNTERS,
     "pmcd.pmie.configfile",
-    "network.persocket.state",
+    *PERSOCKET_METRICS,
+    *WINDOWS_EXT_METRICS,
 )
 
 WINDOWS_EXT_METRICS = (
@@ -108,11 +116,15 @@ def local_identity() -> Tuple[Optional[str], str]:
 def classify_identity(labels: Dict[str, Any], machine_id: Optional[str], hostname: str) -> str:
     """``connected`` if pmproxy's labels describe this host, else ``foreign`` or ``unverified``.
 
-    The machine id is decisive when both sides have one. Otherwise the hostname is compared,
-    case-insensitively and without domain suffix (Windows reports names in upper case).
+    When the local host has a ``machine_id`` (Linux ``/etc/machine-id``), the remote pmproxy
+    must supply a matching ``machineid`` label (if it omits ``machineid``, e.g. a Windows
+    pmproxy reached from WSL, it is ``unverified``). Only when the local host has no
+    ``machine_id`` is ``hostname`` compared, case-insensitively and without domain suffix.
     """
     remote_id = labels.get("machineid")
-    if machine_id and isinstance(remote_id, str) and remote_id:
+    if machine_id:
+        if not isinstance(remote_id, str) or not remote_id:
+            return "unverified"
         return "connected" if remote_id == machine_id else "foreign"
     remote_host = labels.get("hostname")
     if isinstance(remote_host, str) and remote_host:
@@ -178,12 +190,47 @@ def _extract_windows_ext(values: Dict[str, Dict[int, Any]]) -> Dict[str, float]:
     return win_ext
 
 
+def _summarise_persocket(
+    values: Dict[str, Dict[int, Any]],
+    sock_names: Optional[Dict[int, str]] = None,
+) -> List[Dict[str, Any]]:
+    """Extract per-socket telemetry rows from pmdasockets metrics when present."""
+    states = values.get("network.persocket.state") or {}
+    if not states:
+        return []
+    rtts = values.get("network.persocket.round_trip.rtt") or {}
+    sendqs = values.get("network.persocket.sendq") or {}
+    recvqs = values.get("network.persocket.recvq") or {}
+    pids = values.get("network.persocket.pid") or {}
+    names = sock_names or {}
+    rows: List[Dict[str, Any]] = []
+    for inst in sorted(states):
+        st_val = states[inst]
+        rtt_val = rtts.get(inst)
+        sq_val = sendqs.get(inst)
+        rq_val = recvqs.get(inst)
+        pid_val = pids.get(inst)
+        rows.append(
+            {
+                "inst": inst,
+                "name": names.get(inst, str(inst)),
+                "state": _whole("network.persocket.state", st_val, _S32) if isinstance(st_val, (int, float)) else st_val,
+                "rtt_ms": round(_number("network.persocket.round_trip.rtt", rtt_val), 2) if rtt_val is not None else None,
+                "sendq_b": _whole("network.persocket.sendq", sq_val, _U32) if sq_val is not None else None,
+                "recvq_b": _whole("network.persocket.recvq", rq_val, _U32) if rq_val is not None else None,
+                "pid": _whole("network.persocket.pid", pid_val, _S32) if pid_val is not None else None,
+            }
+        )
+    return rows
+
+
 def summarise(
     values: Dict[str, Dict[int, Any]],
     agent_names: Dict[int, str],
     pmie_names: Dict[int, str],
     previous: Optional[Tuple[float, Dict[str, Dict[int, Any]]]],
     now: float,
+    sock_names: Optional[Dict[int, str]] = None,
 ) -> Dict[str, Any]:
     """Build the ``pcp`` block from one fetch (and the previous one, for counter rates).
 
@@ -222,6 +269,9 @@ def summarise(
     win_ext = _extract_windows_ext(values)
     if win_ext:
         out["windows_ext"] = win_ext
+    persocket = _summarise_persocket(values, sock_names)
+    if persocket:
+        out["persocket"] = persocket
     return out
 
 

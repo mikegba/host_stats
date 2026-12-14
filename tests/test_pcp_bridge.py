@@ -81,6 +81,11 @@ class IdentityTest(unittest.TestCase):
     def test_no_identity_labels_is_unverified(self) -> None:
         self.assertEqual(classify_identity({}, MID, "testhost"), "unverified")
         self.assertEqual(classify_identity({"machineid": "", "hostname": ""}, MID, "testhost"), "unverified")
+        self.assertEqual(
+            classify_identity({"hostname": "testhost"}, MID, "testhost"),
+            "unverified",
+            "when local host has a machine_id, remote must also supply machineid (prevents WSL matching Windows host)",
+        )
 
 
 class PollTest(unittest.TestCase):
@@ -258,6 +263,45 @@ class LiveGuardClassificationTest(unittest.TestCase):
         ):
             with self.assertRaises(unittest.SkipTest):
                 case.test_bridge_against_the_local_pmproxy()
+
+    def test_persocket_metrics_summarised_and_merged_into_snapshot(self) -> None:
+        from host_stats.collector import create_collector
+        from test_linux_collector import _minimal_snapshot
+
+        values = {
+            "pmcd.agent.status": {154: 0},
+            "network.persocket.state": {1: 5},
+            "network.persocket.round_trip.rtt": {1: 14.5},
+            "network.persocket.sendq": {1: 2048},
+            "network.persocket.recvq": {1: 512},
+            "network.persocket.pid": {1: 4242},
+        }
+        summary = pcp_bridge.summarise(
+            values,
+            {154: "sockets"},
+            {},
+            None,
+            1000.0,
+            sock_names={1: "127.0.0.1:443->127.0.0.1:50000"},
+        )
+        self.assertTrue(summary["pmdasockets"])
+        self.assertEqual(len(summary["persocket"]), 1)
+        self.assertEqual(summary["persocket"][0]["rtt_ms"], 14.5)
+
+        c = create_collector(history_len=60)
+        self.addCleanup(c.close)
+        snap = _minimal_snapshot("linux")
+        snap["platform"]["provenance"]["network.rtt"] = "unavailable: sock_diag failed"
+        snap["network"]["sockets"] = [
+            {"local": "127.0.0.1:443", "remote": "127.0.0.1:50000", "rtt_ms": None, "sendq_b": None, "recvq_b": None, "pid": -1}
+        ]
+        snap["pcp"] = {"status": "connected", "persocket": summary["persocket"]}
+        c._merge_pcp_persocket(snap)
+        self.assertEqual(snap["network"]["sockets"][0]["rtt_ms"], 14.5)
+        self.assertEqual(snap["network"]["sockets"][0]["sendq_b"], 2048)
+        self.assertEqual(snap["network"]["sockets"][0]["pid"], 4242)
+        self.assertEqual(snap["network"]["rtt_p99_ms"], 14.5)
+        self.assertIn("pmdasockets", snap["platform"]["provenance"]["network.rtt"])
 
 
 if __name__ == "__main__":
