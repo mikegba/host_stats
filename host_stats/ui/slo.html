@@ -938,6 +938,16 @@
       return svg + legendHtml;
     }
 
+    function isSnapshotStale(d) {
+      return Boolean(d._simulated_stale);
+    }
+
+    function computeNetworkVerdictLevel(d, rttHigh, retransPct, closeWait) {
+      return (closeWait >= 50 || rttHigh(150)) ? "CRITICAL"
+        : (rttHigh(100) || (retransPct != null && retransPct >= 1.0)) ? "WARNING"
+        : rttHigh(50) ? "WATCH" : "OK";
+    }
+
     function renderAll(d) {
       window._lastRenderedData = d;
       catalog = d.pcp_catalog || d.catalog || catalog;
@@ -945,7 +955,7 @@
       applyStaticOsText();
       renderSourceButtons();
       document.querySelectorAll("[data-rule-count]").forEach(el => { el.textContent = String((d.pmie_rules || []).length); });
-      const isStale = Boolean(d._simulated_stale);
+      const isStale = isSnapshotStale(d);
       const isPaused = selectedRefreshMs === 0;
 
       // BAND 0: Clocks & Freshness
@@ -1017,9 +1027,7 @@
       const ioLevel = (ioFull >= 25 || ioSome >= 40 || rP99 >= 25 || wP99 >= 25) ? "CRITICAL"
         : (ioSome >= 15 || rP99 >= 15 || wP99 >= 15) ? "WARNING"
         : (ioSome >= 5) ? "WATCH" : "OK";
-      const netLevel = (closeWait >= 50 || rttHigh(150)) ? "CRITICAL"
-        : (rttHigh(100) || (retransPct != null && retransPct >= 1.0)) ? "WARNING"
-        : rttHigh(50) ? "WATCH" : "OK";
+      const netLevel = computeNetworkVerdictLevel(d, rttHigh, retransPct, closeWait);
 
       const severityOrder = { CRITICAL: 4, WARNING: 3, WATCH: 2, OK: 1, UNKNOWN: 5 };
       const worstSub = [memLevel, cpuLevel, ioLevel, netLevel].sort((a, b) => severityOrder[b] - severityOrder[a])[0];
