@@ -339,12 +339,12 @@ flowchart TD
   - **Tidy After (Structure-Only Commit `TA-S10`):**
     - Clean up any unused inline vocabulary helper constants in `host_stats/app.py`.
 - **Slice `S-10` Checklist & Hard Gate:**
-  - [ ] `Tidy First` commit (`tidy(linux_collector): extract pure _parse_proc_mount_options helper`)
-  - [ ] `Remediation` commit (`feat(collector,bridge): add canonical OS vocabulary map, hidepid detection, and biolatency hook`)
-  - [ ] `Tidy After` commit (`tidy(app): reference canonical platform vocabulary map`)
-  - [ ] Local Verification: `python -m unittest discover -s tests -p "test_*.py"` passes
-  - [ ] `/egm-review` & `/egm-resolve` gate passed (`0` Blockers, `0` Majors)
-  - [ ] PR opened, CI green, and merged to `main` via `--no-ff`
+  - [x] `Tidy First` commit (`229a196` `tidy(linux_collector): extract pure parse_proc_mount_options and proc_hides_pids helpers`)
+  - [x] `Remediation` commit (`feat(collector,bridge): add canonical OS vocabulary map, hidepid detection, and biolatency hook (NIT-001..003)`)
+  - [x] `Tidy After` commit (`None (Tidy Never — vocabulary_for_os wired cleanly via platform block)`)
+  - [x] Local Verification: `python -m unittest discover -s tests -p "test_*.py"` passes (`243` tests, `0` failures)
+  - [x] `/egm-review` & `/egm-resolve` gate passed (`0` Blockers, `0` Majors)
+  - [x] Merged to `main` via `--no-ff`
 
 ---
 

@@ -31,7 +31,10 @@ from __future__ import annotations
 
 import os
 import platform
-import pwd
+try:
+    import pwd
+except ImportError:
+    pwd = None  # type: ignore[assignment]
 import re
 import socket
 import struct
@@ -242,7 +245,15 @@ _INTERPRETERS = re.compile(r"^(python[0-9.]*|pypy[0-9.]*|node|perl|ruby|java|bas
 _NAME_MAX = 40
 
 
-def socket_owner_hidden(pid: int, sock_uid: int, inode: int, denied_uids: Set[int]) -> bool:
+def socket_owner_hidden(
+    pid: int,
+    sock_uid: int,
+    inode: int,
+    denied_uids: Set[int],
+    *,
+    hidepid_active: bool = False,
+    self_uid: Optional[int] = None,
+) -> bool:
     """Whether the OS hid a socket's owning process from this collector.
 
     A socket's owner is found by matching its inode in ``/proc/<pid>/fd``. ``denied_uids`` are
@@ -255,12 +266,42 @@ def socket_owner_hidden(pid: int, sock_uid: int, inode: int, denied_uids: Set[in
     listener's accept queue, or a socket the kernel owns): never hidden, and counted as
     ``unowned`` by :func:`~host_stats.pcp_catalog.socket_attribution`.
 
-    Limits: refusal is tracked per uid, not per process, so while any process of a uid refuses
-    us, every unmatched socket of that uid counts as hidden. With /proc mounted hidepid=2 (or
-    systemd ProtectProc=invisible) other users' processes are absent from /proc instead of
-    refusing, so their sockets read as unattributed.
+    When ``/proc`` is mounted with ``hidepid=1|2|invisible`` or ``subset=pid``
+    (``hidepid_active=True``), other users' processes are absent from ``/proc`` instead of
+    refusing, so an unmatched socket owned by another uid (`sock_uid != self_uid`) is also
+    classified as hidden.
     """
-    return pid < 0 and inode != 0 and sock_uid in denied_uids
+    if pid >= 0 or inode == 0:
+        return False
+    if sock_uid in denied_uids:
+        return True
+    if hidepid_active and (self_uid is None or sock_uid != self_uid):
+        return True
+    return False
+
+
+def parse_proc_mount_options(mounts_text: str) -> Set[str]:
+    """Return the mount options set for the ``/proc`` procfs mount in ``/proc/mounts``."""
+    opts: Set[str] = set()
+    for line in mounts_text.splitlines():
+        parts = line.split()
+        if len(parts) >= 4 and parts[1] == "/proc" and parts[2] == "proc":
+            opts.update(o.strip() for o in parts[3].split(",") if o.strip())
+    return opts
+
+
+def proc_hides_pids(options: Set[str]) -> bool:
+    """Return True when ``/proc`` mount options hide other users' PIDs (`hidepid` or `subset=pid`)."""
+    for opt in options:
+        if opt == "subset=pid":
+            return True
+        if opt.startswith("hidepid="):
+            val = opt.split("=", 1)[1].lower()
+            if val not in ("0", "off", "noaccess"):
+                return True
+            if val in ("1", "2", "invisible", "noaccess"):
+                return True
+    return False
 
 
 def read_process_names(pids: Set[int]) -> Dict[int, str]:
@@ -586,6 +627,9 @@ class LinuxHostTelemetryCollector(HostTelemetryCollector):
         self._has_irq_psi = _read_optional("/proc/pressure/irq") is not None
         self._sock_diag_error: Optional[str] = None
         self._uid_names: Dict[int, str] = {}
+        self._hidepid_active: bool = (os.geteuid() != 0) and proc_hides_pids(
+            parse_proc_mount_options(_read_optional("/proc/mounts") or "")
+        )
 
     # -- discovery ---------------------------------------------------------
 
@@ -619,6 +663,8 @@ class LinuxHostTelemetryCollector(HostTelemetryCollector):
             if self._sock_diag_error is None
             else f"unavailable: sock_diag failed ({self._sock_diag_error}); /proc/net/tcp has no RTT"
         )
+        if getattr(self, "_hidepid_active", False):
+            sock_src += "; /proc hidepid active (other-uid sockets marked owner_hidden)"
         return {
             "os": "linux",
             "kernel": platform.release(),
@@ -1028,7 +1074,14 @@ class LinuxHostTelemetryCollector(HostTelemetryCollector):
                 {
                     "pid": pid,
                     "process": proc,
-                    "owner_hidden": socket_owner_hidden(pid, s.uid, s.inode, denied_uids),
+                    "owner_hidden": socket_owner_hidden(
+                        pid,
+                        s.uid,
+                        s.inode,
+                        denied_uids,
+                        hidepid_active=getattr(self, "_hidepid_active", False),
+                        self_uid=os.geteuid(),
+                    ),
                     "unowned": s.inode == 0,
                     "local": s.local,
                     "remote": s.remote,

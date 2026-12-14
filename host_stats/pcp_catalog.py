@@ -8,6 +8,35 @@ full -T help text) plus the 32 production windows.pmie alerting rules.
 from __future__ import annotations
 from typing import Callable, Dict, List, Optional, Tuple
 
+#: Authoritative OS vocabulary table shared across App 1, App 2, and the desktop pill (NIT-001).
+OS_VOCABULARY: Dict[str, Dict[str, str]] = {
+    "windows": {
+        "irq_label": "DPC + ISR %",
+        "irq_short": "DPC/ISR",
+        "commit_label": "Commit Limit",
+        "pool_nonpaged_label": "Non-Paged Pool",
+        "pool_paged_label": "Paged Pool",
+        "handles_label": "Executive Handles",
+        "socket_source_label": "RFC 4898 ESTATS",
+    },
+    "linux": {
+        "irq_label": "softirq + hardirq %",
+        "irq_short": "softirq/irq",
+        "commit_label": "CommitLimit / Overcommit",
+        "pool_nonpaged_label": "SUnreclaim Slab",
+        "pool_paged_label": "SReclaimable Slab",
+        "handles_label": "Allocated File Descriptors (file-nr)",
+        "socket_source_label": "NETLINK_SOCK_DIAG tcp_info",
+    },
+}
+
+
+def vocabulary_for_os(os_name: str) -> Dict[str, str]:
+    """Return the canonical UI vocabulary dictionary for ``os_name`` ('linux' or 'windows')."""
+    key = "linux" if str(os_name).lower().startswith("linux") else "windows"
+    return dict(OS_VOCABULARY[key])
+
+
 PCP_METRIC_CATALOG: Dict[str, Dict[str, str]] = {
     # CPU & Kernel Scheduling
     "kernel.all.cpu.util.total": {
