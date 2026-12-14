@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence, Tuple
 
 REPORTING = "max by(host) (hinv_ncpu)"
+KNOWN_HOSTS = "max by(host) (max_over_time(hinv_ncpu[28d]))"
 
 # (name, sli_id, lens, service, good_cond, unknown) where unknown is ("cond", <condition>) or
 # ("alias", <recorded unknown_min name>).
@@ -39,6 +40,11 @@ Composite = Tuple[str, str, str, str, str]
 def _h(metric: str) -> str:
     """One value per host for a per-host scalar metric."""
     return f"max by(host) ({metric})"
+
+
+def missing_input_cond(metric_name: str, window: str = "2m") -> str:
+    """True for a host when ``metric_name`` had no sample in ``window``."""
+    return f"{_h(f'count_over_time({metric_name}[{window}])')} < 1"
 
 
 def _indent(text: str, n: int = 2) -> str:
