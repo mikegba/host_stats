@@ -40,7 +40,7 @@ code, pre { font-family: Consolas, ui-monospace, SFMono-Regular, Menlo, Monaco, 
 .break-all { word-break: break-all; }
 
 /* Display, Position & Overflow */
-.hidden { display: none; }
+.hidden { display: none !important; }
 .block { display: block; }
 .inline-block { display: inline-block; }
 .inline { display: inline; }
