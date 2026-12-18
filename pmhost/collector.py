@@ -24,6 +24,7 @@ from typing import Callable, Dict, List, Optional, Tuple, Union
 from .pcp_bridge import PmproxyBridge
 from .pcp_catalog import (
     compute_psi_impact_themes,
+    evaluate_holistic_verdict,
     evaluate_pmie_rules,
     evaluate_sli_sample,
     metric_catalog_for,
@@ -856,6 +857,11 @@ class HostTelemetryCollector:
             },
             "slis": slis,
         }
+        result["holistic"] = evaluate_holistic_verdict(
+            result,
+            sustained_bad_minutes=bad_a,
+            stale=False,
+        )
         self._last_tick_perf = self._perf_clock()
         self._latest_tick = result
         return result
@@ -964,6 +970,12 @@ class HostTelemetryCollector:
                 },
             }
             self._slice_augmented_histories(out, w_sec)
+            if age_s > 30.0 or bool(out.get("_simulated_stale")):
+                out["holistic"] = evaluate_holistic_verdict(
+                    out,
+                    sustained_bad_minutes=base_slo["lens_a"]["bad_minutes"],
+                    stale=True,
+                )
             return out
 
     def sample(self, window_sec: int = 60) -> Dict:

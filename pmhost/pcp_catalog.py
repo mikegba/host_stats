@@ -1694,3 +1694,143 @@ def order_rules_for_display(rules: List[Dict], limit: Optional[int] = None) -> L
         key=lambda r: (0, _SEVERITY_RANK.get(r.get("severity", ""), 3)) if r.get("fired") else (1, 0),
     )
     return ordered[:limit] if limit is not None else ordered
+
+
+def evaluate_holistic_verdict(
+    snap: Dict,
+    *,
+    posture_lenses: Optional[Dict[str, str]] = None,
+    sustained_bad_minutes: int = 0,
+    stale: bool = False,
+    require_duration: bool = False,
+) -> Dict[str, object]:
+    """Compute the Slide 24 5-Tier Holistic Host Verdict ('Unknown', 'Unhealthy', 'At risk',
+    'Watch', 'Healthy') and the Three Mandatory Adjustment Rules (BL-POSTURE-6):
+      1. Duration Counts: transient (<5m) Lens 1 Impaired stays Degraded/Watch when require_duration=True
+      2. Configuration Amplifies: Hazardous Lens 4 config elevates Lens 1 Degraded -> Impaired
+      3. Blindness Caps Confidence: Blind Lens 6 -> Unknown (Low); Partial or modelled PSI -> Medium
+    """
+    slis = (snap.get("slo") or {}).get("slis") or evaluate_sli_sample(snap)
+    rules = snap.get("pmie_rules") or []
+    sli_by_id = {s.get("id"): s.get("good") for s in slis if isinstance(s, dict)}
+
+    bad_resource_slis = [
+        sid for sid in ("SLI-A4", "SLI-A5", "SLI-A6", "SLI-A7") if sli_by_id.get(sid) is False
+    ]
+    crit_fired = any(r.get("fired") and r.get("severity") == "CRIT" for r in rules)
+    warn_fired = any(r.get("fired") and r.get("severity") == "WARN" for r in rules)
+
+    psi = snap.get("psi") or {}
+    max_some = max(
+        float((psi.get(k) or [0.0])[0] or 0.0)
+        for k in ("cpu.some", "memory.some", "io.some")
+    )
+
+    if len(bad_resource_slis) >= 2:
+        raw_lens1 = "Failing"
+    elif bad_resource_slis or crit_fired:
+        raw_lens1 = "Impaired"
+    elif warn_fired or max_some >= 5.0:
+        raw_lens1 = "Degraded"
+    else:
+        raw_lens1 = "Unimpaired"
+
+    # Rule 1 Adjustment: Duration counts when require_duration=True
+    effective_lens1 = raw_lens1
+    if require_duration and effective_lens1 in ("Impaired", "Failing") and sustained_bad_minutes < 5:
+        effective_lens1 = "Degraded"
+
+    # Compute Lens 6 (Observability Posture) from SLI-B1..B3 & PSI provenance
+    psi_modelled = is_modelled(snap, "psi")
+    b1_good = sli_by_id.get("SLI-B1")
+    b2_good = sli_by_id.get("SLI-B2")
+    b3_good = sli_by_id.get("SLI-B3")
+    if stale or b1_good is False:
+        default_lens6 = "Blind"
+    elif b2_good is not True or b3_good is not True or psi_modelled:
+        default_lens6 = "Partial"
+    else:
+        default_lens6 = "Diagnosable"
+
+    overrides = posture_lenses or {}
+    lens2 = overrides.get("software", "Current")
+    lens3 = overrides.get("patch", "Patched")
+    lens4 = overrides.get("config", "Sound")
+    lens5 = overrides.get("security", "Hardened")
+    lens6 = overrides.get("observability", default_lens6)
+
+    # Rule 2 Adjustment: Hazardous configuration amplifies Degraded -> Impaired
+    config_amplified = False
+    if effective_lens1 == "Degraded" and lens4 == "Hazardous":
+        effective_lens1 = "Impaired"
+        config_amplified = True
+
+    # Rule 3 Adjustment: Blindness / Partial observability caps hypothesis confidence
+    if stale or lens6 == "Blind":
+        conf_cap = "Low"
+    elif lens6 == "Partial" or psi_modelled:
+        conf_cap = "Medium"
+    else:
+        conf_cap = "High"
+
+    lenses = {
+        "lens1_impact": effective_lens1,
+        "lens2_software": lens2,
+        "lens3_patch": lens3,
+        "lens4_config": lens4,
+        "lens5_security": lens5,
+        "lens6_observability": lens6,
+    }
+
+    # First-match-wins 5-tier Holistic Verdict Ladder (Slide 24)
+    if stale or lens6 == "Blind":
+        verdict = "Unknown"
+        reason = "Telemetry stale (>30s)" if stale else "Observability posture is Blind"
+    elif effective_lens1 in ("Impaired", "Failing"):
+        verdict = "Unhealthy"
+        reason = (
+            f"Lens 1 {effective_lens1} (amplified by Hazardous Config)"
+            if config_amplified
+            else f"Lens 1 Resource Impact: {effective_lens1}"
+        )
+    else:
+        worst_exposures = []
+        if lens2 == "End of life":
+            worst_exposures.append("Software: End of life")
+        if lens3 == "Critically exposed":
+            worst_exposures.append("Patch: Critically exposed")
+        if lens4 == "Hazardous":
+            worst_exposures.append("Config: Hazardous")
+        if lens5 == "Weak":
+            worst_exposures.append("Security: Weak")
+        if worst_exposures:
+            verdict = "At risk"
+            reason = ", ".join(worst_exposures)
+        else:
+            mid_exposures = []
+            if effective_lens1 == "Degraded":
+                mid_exposures.append("Lens 1: Degraded")
+            if lens2 == "Lagging":
+                mid_exposures.append("Software: Lagging")
+            if lens3 == "Exposed":
+                mid_exposures.append("Patch: Exposed")
+            if lens4 == "Fragile":
+                mid_exposures.append("Config: Fragile")
+            if lens5 == "Baseline":
+                mid_exposures.append("Security: Baseline")
+            if lens6 == "Partial":
+                mid_exposures.append("Observability: Partial")
+            if mid_exposures:
+                verdict = "Watch"
+                reason = ", ".join(mid_exposures)
+            else:
+                verdict = "Healthy"
+                reason = "Lens 1 Unimpaired; all Exposure Lenses optimal"
+
+    return {
+        "verdict": verdict,
+        "reason": reason,
+        "confidence_cap": conf_cap,
+        "config_amplified": config_amplified,
+        "lenses": lenses,
+    }

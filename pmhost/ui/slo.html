@@ -223,6 +223,7 @@
         </div>
 
         <div id="verdict-tiles" class="grid grid-cols-2 sm:grid-cols-3 gap-2"></div>
+        <div id="holistic-six-lens-strip" class="panel-card border border-slate-800 rounded-xl px-2.5 py-1.5 text-[11px] font-mono"></div>
         <div id="hypothesis-card" class="panel-card border-l-4 border-l-sky-400 border border-slate-800 rounded-xl p-2.5 flex flex-wrap items-center justify-between gap-2"></div>
       </section>
 
@@ -1238,6 +1239,29 @@
           </div>
         </div>
       `).join("");
+
+      // Six-Lens Holistic Verdict Strip (Slide 5 & Slide 24 — BL-POSTURE-6)
+      const hol = d.holistic || {};
+      const hlenses = hol.lenses || {};
+      const effHolVerdict = isStale ? "Unknown" : (hol.verdict || (overallVerdict.badge === "CRITICAL" || overallVerdict.badge === "WARNING" ? "Unhealthy" : "Healthy"));
+      const effHolConf = isStale ? "Low" : (hol.confidence_cap || (psiModelled ? "Medium" : "High"));
+      const holBadgeCls = effHolVerdict === "Healthy" ? "verdict-ok" : (effHolVerdict === "Unhealthy" ? "verdict-crit" : (effHolVerdict === "Unknown" ? "verdict-unknown" : "verdict-warn"));
+      const l1Val = isStale ? "Unknown" : (overallVerdict.badge === "CRITICAL" || overallVerdict.badge === "WARNING" ? "Impaired" : (hlenses.lens1_impact || "Unimpaired"));
+      const l6Val = isStale ? "Blind" : (hlenses.lens6_observability || (psiModelled ? "Partial" : "Diagnosable"));
+      document.getElementById("holistic-six-lens-strip").innerHTML = `
+        <div class="flex flex-wrap items-center justify-between gap-1.5">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="px-1.5 py-0.5 rounded font-bold border ${holBadgeCls}">Holistic: ${effHolVerdict}</span>
+            <span class="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300">1.Impact: <strong>${l1Val}</strong></span>
+            <span class="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 text-slate-300">2.Software: <strong>${hlenses.lens2_software || "Current"}</strong></span>
+            <span class="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 text-slate-300">3.Patch: <strong>${hlenses.lens3_patch || "Patched"}</strong></span>
+            <span class="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 text-slate-300">4.Config: <strong>${hlenses.lens4_config || "Sound"}</strong></span>
+            <span class="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 text-slate-300">5.Security: <strong>${hlenses.lens5_security || "Hardened"}</strong></span>
+            <span class="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 text-slate-300">6.Observe: <strong>${l6Val}</strong></span>
+          </div>
+          <span class="text-[10px] text-slate-400">Conf Cap: <strong class="text-sky-300">${effHolConf}</strong></span>
+        </div>
+      `;
 
       const topCpuProc = d.processes.top_cpu[0] || { name: "system", pid: 4, cpu_pct: 0 };
       const topMemProc = d.processes.top_mem[0] || { name: "system", pid: 4, rss_mb: 0 };

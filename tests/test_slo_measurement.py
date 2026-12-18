@@ -10,7 +10,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
 from pmhost import pcp_catalog  # noqa: E402
-from pmhost.pcp_catalog import evaluate_pmie_rules, evaluate_sli_sample  # noqa: E402
+from pmhost.pcp_catalog import evaluate_holistic_verdict, evaluate_pmie_rules, evaluate_sli_sample  # noqa: E402
 
 IS_LINUX = sys.platform.startswith("linux")
 
@@ -122,6 +122,48 @@ class MinuteComplianceTest(unittest.TestCase):
 
     def test_catalog_no_longer_invents_a_compliance_value(self) -> None:
         self.assertTrue(all(s["compliance_pct"] is None for s in evaluate_sli_sample(_snapshot(HEALTHY))))
+
+    def test_holistic_verdict_ladder_and_three_adjustment_rules(self) -> None:
+        healthy_snap = _snapshot(HEALTHY, platform_os="linux")
+        healthy_snap["platform"]["provenance"] = {"psi": "measured: /proc/pressure/*"}
+        healthy_snap["network"]["interfaces"] = [{"up": True}]
+        healthy_snap["network"]["sockets"] = [{"pid": 10, "process": "python3", "owner_hidden": False}]
+        healthy_snap["network"]["retrans_pct"] = 0.01
+        healthy_snap["network"]["out_segs_per_s"] = 100.0
+        healthy_snap["pmie_rules"] = evaluate_pmie_rules(healthy_snap)
+        hv = evaluate_holistic_verdict(healthy_snap)
+        self.assertEqual(hv["verdict"], "Healthy")
+        self.assertEqual(hv["confidence_cap"], "High")
+
+        # Rule 3: Blind observability forces Unknown + Low confidence cap
+        hv_blind = evaluate_holistic_verdict(healthy_snap, posture_lenses={"observability": "Blind"})
+        self.assertEqual(hv_blind["verdict"], "Unknown")
+        self.assertEqual(hv_blind["confidence_cap"], "Low")
+
+        # Exposure lens at worst level (Critically exposed KEV) while Lens 1 is Unimpaired -> At risk
+        hv_kev = evaluate_holistic_verdict(healthy_snap, posture_lenses={"patch": "Critically exposed"})
+        self.assertEqual(hv_kev["verdict"], "At risk")
+
+        # Rule 2: Hazardous config amplifies Degraded Lens 1 -> Impaired (Unhealthy)
+        deg_snap = dict(healthy_snap, psi=dict(healthy_snap["psi"], **{"memory.some": [6.5, 4.0, 2.0]}))
+        hv_watch = evaluate_holistic_verdict(deg_snap, posture_lenses={"config": "Sound", "observability": "Diagnosable"})
+        self.assertEqual(hv_watch["verdict"], "Watch")
+        hv_amp = evaluate_holistic_verdict(deg_snap, posture_lenses={"config": "Hazardous", "observability": "Diagnosable"})
+        self.assertEqual(hv_amp["verdict"], "Unhealthy")
+        self.assertTrue(hv_amp["config_amplified"])
+
+        # Rule 1: Duration counts when require_duration=True (<5 bad minutes stays Watch)
+        imp_snap = _snapshot(HEALTHY, vol_pct=98.0, platform_os="linux")
+        imp_snap["platform"]["provenance"] = {"psi": "measured: /proc/pressure/*"}
+        imp_snap["network"]["interfaces"] = [{"up": True}]
+        imp_snap["network"]["sockets"] = [{"pid": 10, "process": "python3", "owner_hidden": False}]
+        imp_snap["network"]["retrans_pct"] = 0.01
+        imp_snap["network"]["out_segs_per_s"] = 100.0
+        imp_snap["pmie_rules"] = evaluate_pmie_rules(imp_snap)
+        hv_short = evaluate_holistic_verdict(imp_snap, sustained_bad_minutes=2, require_duration=True)
+        self.assertEqual(hv_short["verdict"], "Watch")
+        hv_sustained = evaluate_holistic_verdict(imp_snap, sustained_bad_minutes=5, require_duration=True)
+        self.assertEqual(hv_sustained["verdict"], "Unhealthy")
 
 
 @unittest.skipUnless(sys.platform.startswith(("linux", "win32")), "needs a collector backend for this OS")
