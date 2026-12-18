@@ -541,8 +541,9 @@ def build_dashboard() -> Dict[str, Any]:
             "options": {
                 "code": {"language": "markdown", "showLineNumbers": False, "showMiniMap": False},
                 "content": (
-                    "#### 2D. What Is Wrong & Cause Hypothesis (Neutral Text — Never Colored as a Status Tile)\n"
+                    "#### 2D. What Is Wrong, Cause Hypothesis & Six-Lens Holistic Posture (Neutral Text — Never Colored as a Status Tile)\n"
                     "- **Worst Subsystem Summary:** Inspect **Band 3 (Summary Signals / Pressure)** below to see whether **Memory**, **CPU/IRQ**, **Storage I/O**, or **Network/Sockets** crossed its dark-amber threshold first.\n"
+                    "- **Six-Lens Holistic Verdict (`Unknown → Unhealthy → At risk → Watch → Healthy`):** Combines live **Lens 1 (Resource Impact)** with **Lens 2 Software Currency** (`Current · Lagging · End of life`), **Lens 3 Patch & KEV Currency** (`Patched · Exposed · Critically exposed` — *a patch counts only when running*), **Lens 4 Configuration Posture** (`Sound · Fragile · Hazardous` — *Hazardous amplifies Degraded to Impaired*), **Lens 5 Security & Defensiveness** (`Hardened · Baseline · Weak`), and **Lens 6 Observability Posture** (`Diagnosable · Partial · Blind`) → **[Inspect Live Six-Lens Strip in `pmhost` `/slo`](http://127.0.0.1:8765/slo)**\n"
                     "- **Cause Class Hypothesis (with Confidence & Evidence Link):**\n"
                     "  - *Hypothesis 1 — Unsupportable Workload (Demand Spike):* High stall pressure (`PSI > threshold`) accompanied by a proportional surge in process CPU/I/O or outbound TCP segments → **[Verify in Band 6 Attribution Tables](#)**\n"
                     "  - *Hypothesis 2 — Insufficient Resource / Hard-Limit Exhaustion:* Stall or allocation failure (`mem.util.commit_pct > 92%`, `filesys.full > 90%`, `free_ptes < 5000`) at normal workload volume → **[Verify in Band 5 Hard-Limit Headroom](#)**\n"
@@ -550,7 +551,7 @@ def build_dashboard() -> Dict[str, Any]:
                 ),
                 "mode": "markdown",
             },
-            "title": "2D. What Is Wrong & Cause Class Hypothesis (With Evidence Links)",
+            "title": "2D. What Is Wrong, Cause Class Hypothesis & Six-Lens Posture? (With Evidence Links)",
             "type": "text",
         }
     )

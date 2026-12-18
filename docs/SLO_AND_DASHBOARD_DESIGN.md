@@ -121,11 +121,11 @@ The Grafana dashboard ([`grafana/pcp_windows_host_and_socket_health_dashboard.js
 
 ---
 
-## 6. Product Backlog: Holistic "Now and Future Risk" Health (Lenses 2–6 Exposure & Posture Assessment)
+## 6. Holistic "Now and Future Risk" Health (Lenses 2–6 Exposure & Posture Assessment, `BL-POSTURE-1..6` — Implemented)
 
 * **Reference:** Mike Gigante, *"Host and Platform Health: Impact, not utilisation — Part 1: A multi-lens assessment · Part 2: Dashboard design and layout"* (`Host_and_Platform_Health.pptx`, Nov 2026).
 
-While `pmhost` currently measures **what hurts workloads right now** (**Lens 1: Resource Impact**, plus live observability contract checks in `SLI-B1..B3`), holistic host and platform health requires combining **current workload impact ("Now")** with **five leading Exposure & Posture lenses ("Future Risk")** that determine *how badly the next fault will hurt, whether damage stays contained, and how fast operators can diagnose it*.
+In addition to measuring **what hurts workloads right now** (**Lens 1: Resource Impact**, plus live observability contract checks in `SLI-B1..B3`), `pmhost` implements **five leading Exposure & Posture lenses ("Future Risk")** (`[pmhost/posture_collector.py:HostPostureEvaluator]` and `[pmhost/pcp_catalog.py:evaluate_holistic_verdict]`) that determine *how badly the next fault will hurt, whether damage stays contained, and how fast operators can diagnose it*.
 
 ### 6.1 The Six-Lens Holistic Health Model: *"One Says What Hurts Now, Five Say What Hurts Next"*
 
@@ -148,16 +148,16 @@ While `pmhost` currently measures **what hurts workloads right now** (**Lens 1: 
 
 | Lens | Core Operational Question | Named Posture Ladder (Best $\to$ Middle $\to$ Worst) | Cadence & Role in Holistic Health |
 | :--- | :--- | :--- | :--- |
-| **1. Resource Impact** *(Live — Implemented)* | *"Are workloads losing time, throughput or correctness right now?"* | `Unimpaired` · `Degraded` · `Impaired` · `Failing` | `1.0s` live sampling (`60s` Good-Minute evaluation). Decides whether workloads are hurting **now**. |
-| **2. Software Currency** *(Backlog)* | *"Is every software layer on a release line its maintainer still fixes?"* | `Current` · `Lagging` · `End of life` | Low-frequency posture scan (`1h–24h`). Tracks days to End of Support (EOS/EOL) across OS, kernel, runtime, and statically linked/vendored binaries. |
-| **3. Patch & Security Currency** *(Backlog)* | *"Are known fixes installed, and actually loaded/running in memory?"* | `Patched` · `Exposed` · `Critically exposed` | Low-frequency posture scan (`15m–6h`). Checks pending patches, reboot-pending / deleted mapped libraries (`needrestart`), CISA KEV catalog, and ASD Essential Eight patch latency. |
-| **4. Configuration Posture** *(Backlog)* | *"Will host or service configuration make the next fault worse?"* | `Sound` · `Fragile` · `Hazardous` | Low-frequency posture scan (`15m–1h`). Every finding names the exact **Lens 1 impact signal** it will produce under stress. |
-| **5. Security & Defensiveness** *(Backlog)* | *"Is the host hard to compromise, and does it contain blast-radius damage?"* | `Hardened` · `Baseline` · `Weak` | Low-frequency posture scan (`1h–24h`). CIS/STIG baseline, MAC (`SELinux`/`AppArmor`/VBS), firewall, EDR health, and per-service cgroup/Job Object limits. |
-| **6. Observability Posture** *(Partially Implemented via `SLI-B1..B3`, Backlog to Complete)* | *"Would we detect, attribute, and explain an impact on a unified timeline?"* | `Diagnosable` · `Partial` · `Blind` | Continuous + config check. Requires **Detected** (all impact signals & `psi=1`), **Attributed** (per-cgroup/PID/socket), and **Explained** (journal/Event Log + local `pmlogger` archive). |
+| **1. Resource Impact** *(Implemented)* | *"Are workloads losing time, throughput or correctness right now?"* | `Unimpaired` · `Degraded` · `Impaired` · `Failing` | `1.0s` live sampling (`60s` Good-Minute evaluation). Decides whether workloads are hurting **now**. |
+| **2. Software Currency** *(Implemented — `BL-POSTURE-1`)* | *"Is every software layer on a release line its maintainer still fixes?"* | `Current` · `Lagging` · `End of life` | Low-frequency TTL-cached posture scan (`900s` in `posture_collector.py`). Tracks days to End of Support (EOS/EOL) across OS, kernel, and runtime. |
+| **3. Patch & Security Currency** *(Implemented — `BL-POSTURE-2`)* | *"Are known fixes installed, and actually loaded/running in memory?"* | `Patched` · `Exposed` · `Critically exposed` | Low-frequency TTL-cached posture scan (`900s`). Checks pending reboot / deleted mapped libraries (`/proc/self/maps`), CISA KEV catalog, and ASD Essential Eight patch latency. |
+| **4. Configuration Posture** *(Implemented — `BL-POSTURE-3`)* | *"Will host or service configuration make the next fault worse?"* | `Sound` · `Fragile` · `Hazardous` | Evaluated in `evaluate_configuration_posture()`. Every finding names the exact **Lens 1 impact signal** it will produce under stress. |
+| **5. Security & Defensiveness** *(Implemented — `BL-POSTURE-4`)* | *"Is the host hard to compromise, and does it contain blast-radius damage?"* | `Hardened` · `Baseline` · `Weak` | Evaluated in `evaluate_security_posture()`. Cross-checks external `LISTEN` sockets against `DEFAULT_APPROVED_LISTEN_PORTS` and CIS controls. |
+| **6. Observability Posture** *(Implemented — `BL-POSTURE-5`)* | *"Would we detect, attribute, and explain an impact on a unified timeline?"* | `Diagnosable` · `Partial` · `Blind` | Evaluated in `evaluate_observability_posture()`. Verifies **Detected** (`SLI-B1` & `psi_measured`), **Attributed** (`SLI-B2`, `SLI-B3`), and **Explained** (`events_timeline`). |
 
 ---
 
-### 6.2 Detailed Backlog Requirements by Exposure Lens (`pmhost`)
+### 6.2 Implemented Specification by Exposure Lens (`pmhost`)
 
 1. **BL-POSTURE-1 (Lens 2 — Software Version Currency & End-of-Support Horizon):**
    - **OS, Kernel & Platform Lifecycle Matrix:** Compare running OS release, minor release/service pack, and kernel track (e.g., Ubuntu HWE kernel `6.17`, Windows Server `2016`/`2019`/`2022`/`2025`, RHEL `8`/`9` full vs. maintenance support, Debian LTS, macOS release, Kubernetes node version) against an offline-bundled, updatable lifecycle catalog (`pmhost/posture_catalog.py`).

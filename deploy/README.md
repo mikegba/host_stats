@@ -11,7 +11,7 @@ OS service and task registration manifests for running the `pmhost` dual-app web
 
 ## Invariants
 
-- Both deployment targets run from a dedicated checkout (`$env:LOCALAPPDATA\pmhost\app` via `[windows/Register-PmhostTask.ps1:$AppDir]` on Windows; `%h/.local/share/pmhost/app` via `[linux/pmhost.service:WorkingDirectory]` on Linux) rather than an active development working tree.
+- Both deployment targets run from a dedicated checkout (`git clone https://github.com/mikegba/pmhost.git` into `$env:LOCALAPPDATA\pmhost\app` via `[windows/Register-PmhostTask.ps1:$AppDir]` on Windows, or into `~/.local/share/pmhost/app` via `[linux/pmhost.service:WorkingDirectory]` on Linux, as step-by-step documented in [`./windows/README.md`](./windows/README.md) and [`./linux/README.md`](./linux/README.md)) rather than an active development working tree.
 - Both deployment targets bind strictly to loopback `127.0.0.1:8765` by default (`[windows/Register-PmhostTask.ps1:$BindHost]`, `[windows/Register-PmhostTask.ps1:$Port]`, `[linux/pmhost.service:ExecStart]`) with unbuffered Python output (`-u` in `[windows/Register-PmhostTask.ps1:$ArgList]`, `Environment=PYTHONUNBUFFERED=1` in `[linux/pmhost.service:Environment]`) and bounded restart-on-failure (`-RestartCount 5` in `[windows/Register-PmhostTask.ps1:$Settings]`, `StartLimitBurst=5` in `[linux/pmhost.service:StartLimitBurst]`).
 
 ## Side Effects
