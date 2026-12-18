@@ -145,12 +145,12 @@ groups:
           (
             (max by(host) (0 * (
               (
-                (100 * max by(host) (rate(kernel_all_pressure_cpu_some_total[1m])) <= 25.0)
+                (max by(host) (rate(kernel_all_pressure_cpu_some_total[1m])) / 1e4 <= 25.0)
                 or on(host) (max by(host) (hinv_ncpu) unless on(host) max by(host) (kernel_all_pressure_cpu_some_total))
               )
               and on(host) (
                 (
-                (100 * max by(host) (rate(kernel_all_pressure_irq_full_total[1m])) <= 15.0)
+                (max by(host) (rate(kernel_all_pressure_irq_full_total[1m])) / 1e4 <= 15.0)
                 or on(host) (max by(host) (hinv_ncpu) unless on(host) max by(host) (kernel_all_pressure_irq_full_total))
               )
               )
@@ -195,7 +195,7 @@ groups:
               and on(host) (max by(host) (max_over_time(mem_windows_low_memory_notification[1m])) == 0)
               and on(host) (
                 (
-                (100 * max by(host) (rate(kernel_all_pressure_memory_full_total[1m])) <= 10.0)
+                (max by(host) (rate(kernel_all_pressure_memory_full_total[1m])) / 1e4 <= 10.0)
                 or on(host) (max by(host) (hinv_ncpu) unless on(host) max by(host) (kernel_all_pressure_memory_full_total))
               )
               )
@@ -238,12 +238,12 @@ groups:
           (
             (max by(host) (0 * (
               (
-                (100 * max by(host) (rate(kernel_all_pressure_io_some_total[1m])) <= 40.0)
+                (max by(host) (rate(kernel_all_pressure_io_some_total[1m])) / 1e4 <= 40.0)
                 or on(host) (max by(host) (hinv_ncpu) unless on(host) max by(host) (kernel_all_pressure_io_some_total))
               )
               and on(host) (
                 (
-                (100 * max by(host) (rate(kernel_all_pressure_io_full_total[1m])) <= 20.0)
+                (max by(host) (rate(kernel_all_pressure_io_full_total[1m])) / 1e4 <= 20.0)
                 or on(host) (max by(host) (hinv_ncpu) unless on(host) max by(host) (kernel_all_pressure_io_full_total))
               )
               )

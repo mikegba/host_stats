@@ -13,18 +13,20 @@ and good/unknown/bad series that never matched). It uses the shared shape in
 - SLI-A1 no longer requires zero ``pmcd.pdu_out.error``: pmcd answers every request for a
   metric with no current value with an error PDU (about 700/min on a healthy Linux host), so
   it is not a liveness signal.
-- PSI (``kernel.all.pressure.*``): stock PCP-for-Windows exports none. Every PSI term is an
+- PSI (``kernel.all.pressure.*``): stock PCP-for-Windows exports none; our uplifted
+  ``pmda_windows`` exports ``kernel.all.pressure.*.total`` in microseconds (``PM_TIME_USEC``,
+  matching ``pmdalinux``), so ``% of wall time = rate / 1e4``. Every PSI term is an
   ``optional_term`` (owner decision 2026-12-10): it applies where a PMDA exports PSI and is
   skipped elsewhere, so an SLI is judged on the terms it can measure and never claims a stall
   check it did not make. "Unknown" means the SLI's primary non-PSI input is missing. SLI-B1
-  treats the PSI domain the same way. PSI units are left as designed (``100 * rate`` assumes
-  seconds) until a Windows pmproxy can be checked.
+  treats the PSI domain the same way.
 - The Lens A composite accepts good-or-unknown for SLI-A4..A7.
 - SLI-B2's "every socket has a PID" test could never pass (``count(x == 0) == 0`` is empty,
   not 0, when no socket lacks a PID); it is now ``unless`` any socket lacks one.
 
-The Windows metric names are those this project designed for pmda_windows / pmda_sockets.
-They have NOT been checked against a Windows pmproxy (none was available).
+Every Windows metric name is verified by ``tests/test_windows_grafana.py`` against
+``tests/fixtures/windows_pcp_metric_names.txt`` (extracted from ``pmda_windows``,
+``windows-derived.conf``, ``pmdasockets``, and ``pmcd``).
 """
 
 from __future__ import annotations
@@ -48,8 +50,8 @@ OBS_PROCS = 'instname=~".*(pmcd|pmie|pmlogger|pmproxy|python.*pmhost).*"'
 
 
 def _psi_pct(res: str, kind: str) -> str:
-    """PSI % as designed for the Windows PMDA (100 * rate: assumes a seconds counter)."""
-    return f"100 * {_h(f'rate(kernel_all_pressure_{res}_{kind}_total[1m])')}"
+    """% of wall time stalled from a kernel.all.pressure.*.total microsecond counter (PM_TIME_USEC)."""
+    return f"{_h(f'rate(kernel_all_pressure_{res}_{kind}_total[1m])')} / 1e4"
 
 
 def _psi_term(res: str, kind: str, limit: float) -> str:

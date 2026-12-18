@@ -572,13 +572,13 @@ def build_dashboard() -> Dict[str, Any]:
             targets=[
                 {
                     "datasource": _ds(),
-                    "expr": "100 * rate(kernel_all_pressure_memory_some_total{host=~\"$host\"}[$__rate_interval])",
+                    "expr": "rate(kernel_all_pressure_memory_some_total{host=~\"$host\"}[$__rate_interval]) / 1e4",
                     "legendFormat": "Memory Pressure — some (% wall time stalled)",
                     "refId": "A",
                 },
                 {
                     "datasource": _ds(),
-                    "expr": "100 * rate(kernel_all_pressure_memory_full_total{host=~\"$host\"}[$__rate_interval])",
+                    "expr": "rate(kernel_all_pressure_memory_full_total{host=~\"$host\"}[$__rate_interval]) / 1e4",
                     "legendFormat": "Memory Pressure — full (% wall time all threads thrashing)",
                     "refId": "B",
                 },
@@ -604,13 +604,13 @@ def build_dashboard() -> Dict[str, Any]:
             targets=[
                 {
                     "datasource": _ds(),
-                    "expr": "100 * rate(kernel_all_pressure_cpu_some_total{host=~\"$host\"}[$__rate_interval])",
+                    "expr": "rate(kernel_all_pressure_cpu_some_total{host=~\"$host\"}[$__rate_interval]) / 1e4",
                     "legendFormat": "CPU Pressure — some (% wall time runnable threads delayed)",
                     "refId": "A",
                 },
                 {
                     "datasource": _ds(),
-                    "expr": "100 * rate(kernel_all_pressure_irq_full_total{host=~\"$host\"}[$__rate_interval])",
+                    "expr": "rate(kernel_all_pressure_irq_full_total{host=~\"$host\"}[$__rate_interval]) / 1e4",
                     "legendFormat": "IRQ/DPC Pressure — full (% wall time preempted by ISR+DPC)",
                     "refId": "B",
                 },
@@ -636,13 +636,13 @@ def build_dashboard() -> Dict[str, Any]:
             targets=[
                 {
                     "datasource": _ds(),
-                    "expr": "100 * rate(kernel_all_pressure_io_some_total{host=~\"$host\"}[$__rate_interval])",
+                    "expr": "rate(kernel_all_pressure_io_some_total{host=~\"$host\"}[$__rate_interval]) / 1e4",
                     "legendFormat": "I/O Pressure — some (% wall time >=1 thread blocked on disk)",
                     "refId": "A",
                 },
                 {
                     "datasource": _ds(),
-                    "expr": "100 * rate(kernel_all_pressure_io_full_total{host=~\"$host\"}[$__rate_interval])",
+                    "expr": "rate(kernel_all_pressure_io_full_total{host=~\"$host\"}[$__rate_interval]) / 1e4",
                     "legendFormat": "I/O Pressure — full (% wall time host I/O-bound)",
                     "refId": "B",
                 },

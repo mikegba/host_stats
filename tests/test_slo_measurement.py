@@ -212,6 +212,31 @@ class MinuteComplianceTest(unittest.TestCase):
         self.assertEqual(env["schema"], "pmhost.plane_c.v1")
         self.assertLessEqual(int(env["envelope_bytes"]), 2048)
 
+        # Pluggable external posture JSON feed ingestion (PMHOST_POSTURE_FEED_PATH / feed_path)
+        import json
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmpd:
+            feed_file = Path(tmpd) / "posture_feed.json"
+            feed_file.write_text(
+                json.dumps(
+                    {
+                        "days_to_eos": -10,
+                        "pending_reboot": True,
+                        "kev_cves": ["CVE-2026-9999"],
+                        "patch_latency_days": 45.0,
+                        "failed_controls": ["CIS-SSH-01", "CIS-FW-02"],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            ext_eval = HostPostureEvaluator(ttl_sec=60.0, feed_path=feed_file)
+            ext_env = ext_eval.evaluate(snap, force=True)
+            self.assertEqual(ext_env["lenses"]["software"], "End of life")  # type: ignore[index]
+            self.assertEqual(ext_env["lenses"]["patch"], "Critically exposed")  # type: ignore[index]
+            self.assertIn("CVE-2026-9999", ext_env["patch"]["kev_cves"])  # type: ignore[index]
+            self.assertIn("CIS-SSH-01", ext_env["security"]["failed_controls"])  # type: ignore[index]
+
 
 @unittest.skipUnless(sys.platform.startswith(("linux", "win32")), "needs a collector backend for this OS")
 class CollectorBlockIntegrationTest(unittest.TestCase):

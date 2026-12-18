@@ -15,9 +15,17 @@ sys.path.insert(0, str(GRAFANA))
 
 from grafana.generate_dashboard import build_dashboard  # noqa: E402
 from linux_dashboard import iter_exprs  # noqa: E402
+from tests.test_linux_grafana import metric_names  # noqa: E402
 from windows_rules import SLIS, build_rules_yaml  # noqa: E402
 
 RULE_EXPRS = re.compile(r"expr: \|\n((?: {10}.*\n)+)")
+
+
+def _windows_fixture_names() -> set[str]:
+    """Metrics exported by uplifted pmda_windows (Domain 90, including Cluster 6 PSI),
+    windows-derived.conf, pmdasockets (Domain 154), and pmcd on Windows."""
+    lines = (REPO_ROOT / "tests" / "fixtures" / "windows_pcp_metric_names.txt").read_text(encoding="utf-8").splitlines()
+    return {line for line in lines if line and not line.startswith("#")} | {"up", "pcp_host_planned_maintenance"}
 
 
 class WindowsRulesTest(unittest.TestCase):
@@ -74,6 +82,13 @@ class WindowsDashboardTest(unittest.TestCase):
     def test_legends_use_pmproxy_instname(self) -> None:
         dash = json.dumps(build_dashboard())
         self.assertNotIn("{{instance}}", dash)
+
+    def test_every_queried_metric_exists_on_windows_pcp(self) -> None:
+        known = _windows_fixture_names()
+        all_exprs = list(self.exprs) + RULE_EXPRS.findall(build_rules_yaml())
+        self.assertGreater(len(all_exprs), 80)
+        unknown = {n for e in all_exprs for n in metric_names(e) if n not in known}
+        self.assertEqual(unknown, set())
 
 
 if __name__ == "__main__":

@@ -14,6 +14,7 @@ Cached with a configurable TTL (default 900s = 15m) so the 1.0s collector tick l
 
 from __future__ import annotations
 
+import html
 import json
 import os
 import platform
@@ -39,6 +40,31 @@ OS_LIFECYCLE_CATALOG: Dict[str, Dict[str, object]] = {
 DEFAULT_APPROVED_LISTEN_PORTS = frozenset(
     {22, 53, 80, 135, 139, 443, 445, 1433, 3389, 5040, 5432, 7680, 8765, 8775, 44321, 44322, 44323}
 )
+
+
+def default_posture_feed_path() -> Path:
+    """Resolve optional external posture JSON feed path (PMHOST_POSTURE_FEED_PATH or OS state dir)."""
+    env_p = os.environ.get("PMHOST_POSTURE_FEED_PATH")
+    if env_p:
+        return Path(env_p)
+    if sys.platform == "win32":
+        base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+        return Path(base) / "pmhost" / "posture_feed.json"
+    return Path.home() / ".local" / "state" / "pmhost" / "posture_feed.json"
+
+
+def load_external_posture_feed(feed_path: Optional[Path] = None) -> Dict[str, object]:
+    """Safely read an optional <=64 KiB JSON posture drop-file produced by external KEV/package/OpenSCAP scanners."""
+    target = feed_path if feed_path is not None else default_posture_feed_path()
+    try:
+        with target.open("rb") as f:
+            raw = f.read(65537)
+        if len(raw) > 65536:
+            return {}
+        data = json.loads(raw.decode("utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
 
 
 def _check_windows_reboot_pending() -> Tuple[bool, List[str]]:
@@ -346,8 +372,13 @@ def evaluate_observability_posture(snap: Dict) -> Dict[str, object]:
 class HostPostureEvaluator:
     """TTL-cached evaluator producing the Plane C posture_envelope (<= 2 KB) off the 1.0s hot path."""
 
-    def __init__(self, ttl_sec: float = POSTURE_CACHE_TTL_S) -> None:
+    def __init__(
+        self,
+        ttl_sec: float = POSTURE_CACHE_TTL_S,
+        feed_path: Optional[Path] = None,
+    ) -> None:
         self.ttl_sec = max(0.0, float(ttl_sec))
+        self.feed_path = feed_path
         self._last_eval_mono: Optional[float] = None
         self._cached_base: Optional[Dict[str, object]] = None
 
@@ -360,9 +391,37 @@ class HostPostureEvaluator:
             or self._last_eval_mono is None
             or (now_mono - self._last_eval_mono) >= self.ttl_sec
         ):
+            ext = load_external_posture_feed(self.feed_path)
+            eos_override = ext.get("days_to_eos") if isinstance(ext.get("days_to_eos"), int) else None
+            reboot_override = ext.get("pending_reboot") if isinstance(ext.get("pending_reboot"), bool) else None
+            libs_override = ext.get("deleted_libs") if isinstance(ext.get("deleted_libs"), int) else None
+            raw_kevs = ext.get("kev_cves")
+            kev_override = (
+                [html.escape(str(c)[:32], quote=True) for c in raw_kevs[:10] if isinstance(c, str)]
+                if isinstance(raw_kevs, list)
+                else None
+            )
+            lat_days = (
+                float(ext["patch_latency_days"])
+                if isinstance(ext.get("patch_latency_days"), (int, float))
+                else 1.5
+            )
+            raw_ctrls = ext.get("failed_controls")
+            ext_controls = (
+                [html.escape(str(c)[:64], quote=True) for c in raw_ctrls[:10] if isinstance(c, str)]
+                if isinstance(raw_ctrls, list)
+                else []
+            )
             self._cached_base = {
-                "software": evaluate_software_currency(os_name),
-                "patch": evaluate_patch_currency(os_name),
+                "software": evaluate_software_currency(os_name, days_to_eos_override=eos_override),
+                "patch": evaluate_patch_currency(
+                    os_name,
+                    pending_reboot_override=reboot_override,
+                    deleted_libs_override=libs_override,
+                    kev_cves_override=kev_override,
+                    patch_latency_days=lat_days,
+                ),
+                "ext_failed_controls": ext_controls,
             }
             self._last_eval_mono = now_mono
 
@@ -370,6 +429,12 @@ class HostPostureEvaluator:
         patch_info = self._cached_base["patch"]  # type: ignore[index]
         cfg_info = evaluate_configuration_posture(snap)
         sec_info = evaluate_security_posture(snap)
+        ext_ctrls = self._cached_base.get("ext_failed_controls") or []
+        if isinstance(ext_ctrls, list) and ext_ctrls:
+            merged_ctrls = list(sec_info.get("failed_controls") or []) + list(ext_ctrls)  # type: ignore[arg-type]
+            sec_info["failed_controls"] = merged_ctrls[:10]
+            if sec_info.get("state") == "Hardened":
+                sec_info["state"] = "Weak" if len(merged_ctrls) >= 2 else "Baseline"
         obs_info = evaluate_observability_posture(snap)
 
         lenses = {

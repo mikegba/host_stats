@@ -1171,7 +1171,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "100 * rate(kernel_all_pressure_memory_some_total{host=~\"$host\"}[$__rate_interval])",
+          "expr": "rate(kernel_all_pressure_memory_some_total{host=~\"$host\"}[$__rate_interval]) / 1e4",
           "legendFormat": "Memory Pressure \u2014 some (% wall time stalled)",
           "refId": "A"
         },
@@ -1180,7 +1180,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "100 * rate(kernel_all_pressure_memory_full_total{host=~\"$host\"}[$__rate_interval])",
+          "expr": "rate(kernel_all_pressure_memory_full_total{host=~\"$host\"}[$__rate_interval]) / 1e4",
           "legendFormat": "Memory Pressure \u2014 full (% wall time all threads thrashing)",
           "refId": "B"
         }
@@ -1282,7 +1282,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "100 * rate(kernel_all_pressure_cpu_some_total{host=~\"$host\"}[$__rate_interval])",
+          "expr": "rate(kernel_all_pressure_cpu_some_total{host=~\"$host\"}[$__rate_interval]) / 1e4",
           "legendFormat": "CPU Pressure \u2014 some (% wall time runnable threads delayed)",
           "refId": "A"
         },
@@ -1291,7 +1291,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "100 * rate(kernel_all_pressure_irq_full_total{host=~\"$host\"}[$__rate_interval])",
+          "expr": "rate(kernel_all_pressure_irq_full_total{host=~\"$host\"}[$__rate_interval]) / 1e4",
           "legendFormat": "IRQ/DPC Pressure \u2014 full (% wall time preempted by ISR+DPC)",
           "refId": "B"
         }
@@ -1393,7 +1393,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "100 * rate(kernel_all_pressure_io_some_total{host=~\"$host\"}[$__rate_interval])",
+          "expr": "rate(kernel_all_pressure_io_some_total{host=~\"$host\"}[$__rate_interval]) / 1e4",
           "legendFormat": "I/O Pressure \u2014 some (% wall time >=1 thread blocked on disk)",
           "refId": "A"
         },
@@ -1402,7 +1402,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "100 * rate(kernel_all_pressure_io_full_total{host=~\"$host\"}[$__rate_interval])",
+          "expr": "rate(kernel_all_pressure_io_full_total{host=~\"$host\"}[$__rate_interval]) / 1e4",
           "legendFormat": "I/O Pressure \u2014 full (% wall time host I/O-bound)",
           "refId": "B"
         }
