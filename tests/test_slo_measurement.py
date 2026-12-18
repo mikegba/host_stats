@@ -11,6 +11,14 @@ sys.path.insert(0, str(REPO_ROOT))
 
 from pmhost import pcp_catalog  # noqa: E402
 from pmhost.pcp_catalog import evaluate_holistic_verdict, evaluate_pmie_rules, evaluate_sli_sample  # noqa: E402
+from pmhost.posture_collector import (  # noqa: E402
+    HostPostureEvaluator,
+    evaluate_configuration_posture,
+    evaluate_observability_posture,
+    evaluate_patch_currency,
+    evaluate_security_posture,
+    evaluate_software_currency,
+)
 
 IS_LINUX = sys.platform.startswith("linux")
 
@@ -164,6 +172,45 @@ class MinuteComplianceTest(unittest.TestCase):
         self.assertEqual(hv_short["verdict"], "Watch")
         hv_sustained = evaluate_holistic_verdict(imp_snap, sustained_bad_minutes=5, require_duration=True)
         self.assertEqual(hv_sustained["verdict"], "Unhealthy")
+
+    def test_six_lens_posture_evaluators_and_plane_c_envelope(self) -> None:
+        # BL-POSTURE-1: Software Currency
+        self.assertEqual(evaluate_software_currency("linux", days_to_eos_override=400)["state"], "Current")
+        self.assertEqual(evaluate_software_currency("linux", days_to_eos_override=90)["state"], "Lagging")
+        self.assertEqual(evaluate_software_currency("linux", days_to_eos_override=-5)["state"], "End of life")
+
+        # BL-POSTURE-2: Patch Currency ("A patch counts only when running" + KEV + Essential Eight)
+        p_ok = evaluate_patch_currency("linux", pending_reboot_override=False, deleted_libs_override=0, kev_cves_override=[])
+        self.assertEqual(p_ok["state"], "Patched")
+        self.assertTrue(p_ok["essential_eight_sla_met"])
+
+        p_reboot = evaluate_patch_currency("linux", pending_reboot_override=True, deleted_libs_override=2, kev_cves_override=[])
+        self.assertEqual(p_reboot["state"], "Exposed")
+
+        p_kev = evaluate_patch_currency("windows", pending_reboot_override=False, kev_cves_override=["CVE-2024-38063"])
+        self.assertEqual(p_kev["state"], "Critically exposed")
+        self.assertFalse(p_kev["essential_eight_sla_met"])
+
+        # BL-POSTURE-3: Configuration Posture
+        snap = _snapshot(HEALTHY, platform_os="linux")
+        snap["platform"]["provenance"] = {"psi": "synthesized: model"}
+        cfg = evaluate_configuration_posture(snap)
+        self.assertEqual(cfg["state"], "Fragile")
+        self.assertTrue(any("Lens 6" in f["amplifies_lens1"] or "memory" in f["amplifies_lens1"] for f in cfg["findings"]))
+
+        # BL-POSTURE-4: Security Posture (unapproved external listener detection)
+        snap["network"]["sockets"] = [
+            {"state": "LISTEN", "local": "0.0.0.0:4444", "process": "nc", "pid": 99, "owner_hidden": False}
+        ]
+        sec = evaluate_security_posture(snap)
+        self.assertEqual(sec["state"], "Baseline")
+        self.assertEqual(len(sec["unapproved_listeners"]), 1)
+
+        # F-BL-POSTURE-1: Plane C envelope size <= 2048 bytes
+        evaluator = HostPostureEvaluator(ttl_sec=60.0)
+        env = evaluator.evaluate(snap)
+        self.assertEqual(env["schema"], "pmhost.plane_c.v1")
+        self.assertLessEqual(int(env["envelope_bytes"]), 2048)
 
 
 @unittest.skipUnless(sys.platform.startswith(("linux", "win32")), "needs a collector backend for this OS")

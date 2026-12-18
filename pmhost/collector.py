@@ -30,6 +30,7 @@ from .pcp_catalog import (
     metric_catalog_for,
     vocabulary_for_os,
 )
+from .posture_collector import HostPostureEvaluator
 from .slo_store import (
     SloStoreError,
     default_slo_state_path,
@@ -100,6 +101,7 @@ class HostTelemetryCollector:
         # Stop the poller when this collector is closed or garbage-collected (the finalizer holds
         # only the bridge's stop method, never the collector).
         self._bridge_finalizer = weakref.finalize(self, self.pcp_bridge.stop)
+        self.posture_evaluator = HostPostureEvaluator()
 
         self._prev_cpu: Optional[List[Tuple[int, int, int, int, int]]] = None
         self._prev_net_time: float = 0.0
@@ -857,8 +859,11 @@ class HostTelemetryCollector:
             },
             "slis": slis,
         }
+        posture_env = self.posture_evaluator.evaluate(result)
+        result["posture"] = posture_env
         result["holistic"] = evaluate_holistic_verdict(
             result,
+            posture_lenses=posture_env.get("lenses"),  # type: ignore[arg-type]
             sustained_bad_minutes=bad_a,
             stale=False,
         )
@@ -971,8 +976,10 @@ class HostTelemetryCollector:
             }
             self._slice_augmented_histories(out, w_sec)
             if age_s > 30.0 or bool(out.get("_simulated_stale")):
+                posture_lenses = (out.get("posture") or {}).get("lenses")
                 out["holistic"] = evaluate_holistic_verdict(
                     out,
+                    posture_lenses=posture_lenses if isinstance(posture_lenses, dict) else None,
                     sustained_bad_minutes=base_slo["lens_a"]["bad_minutes"],
                     stale=True,
                 )
