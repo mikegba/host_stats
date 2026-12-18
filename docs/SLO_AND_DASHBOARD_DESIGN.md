@@ -1,6 +1,6 @@
 # Customer-Centric Good-Minute SLI/SLO & Human-Centered Grafana Dashboard Design
 
-* **Scope:** `pmda_windows` (Domain 79/90), `pmda_sockets` (Domain 154), PCP Control Plane (`pmcd`, `pmlogger`, `pmie`, `pmproxy`), and `host_stats`
+* **Scope:** `pmda_windows` (Domain 79/90), `pmda_sockets` (Domain 154), PCP Control Plane (`pmcd`, `pmlogger`, `pmie`, `pmproxy`), and `pmhost`
 * **Dashboard JSON:** [`grafana/pcp_windows_host_and_socket_health_dashboard.json`](../grafana/pcp_windows_host_and_socket_health_dashboard.json)
 * **Generator & CI Linter:** [`grafana/generate_dashboard.py`](../grafana/generate_dashboard.py)
 * **Recording & Burn-Rate Alert Rules:** [`grafana/pcp_windows_slo_recording_and_alert_rules.yml`](../grafana/pcp_windows_slo_recording_and_alert_rules.yml)
@@ -27,7 +27,7 @@ Every SLI and SLO in this architecture belongs to one of two complementary lense
 
 1. **Lens A — The Availability & Resilience Lens**:
    *Question:* *"Is this product/service/platform available and responding in the manner expected of a modern, resilient, and well-designed application?"*
-   - Covers both the **Observability Service itself** (`pmcd`, `pmda_windows`, `pmda_sockets`, `pmie`, `pmproxy`, `host_stats` liveness, sample freshness $\le 30\text{s}$, and overhead $<2\%$ CPU) and the **Windows Host & Network Platform** serving workloads (freedom from severe CPU/IRQ/Memory/Storage PSI stalls, freedom from hard-limit exhaustion of Commit Limit/Volumes/PTEs/Handles, and healthy TCP/per-socket transport).
+   - Covers both the **Observability Service itself** (`pmcd`, `pmda_windows`, `pmda_sockets`, `pmie`, `pmproxy`, `pmhost` liveness, sample freshness $\le 30\text{s}$, and overhead $<2\%$ CPU) and the **Windows Host & Network Platform** serving workloads (freedom from severe CPU/IRQ/Memory/Storage PSI stalls, freedom from hard-limit exhaustion of Commit Limit/Volumes/PTEs/Handles, and healthy TCP/per-socket transport).
 2. **Lens B — The Functional / Intent / Value Lens ("Intent Lens")**:
    *Question:* *"How well did we meet the criteria the product/service was meant to provide/deliver? Did it actually do each of the things users expected it to be able to do, and how often?"*
    - Evaluates whether the observability stack delivered its functional value proposition every minute:
@@ -79,7 +79,7 @@ For a **99.50% objective** (**201 bad minutes** allowed in 28 days = 40,320 minu
 
 The Grafana dashboard ([`grafana/pcp_windows_host_and_socket_health_dashboard.json`](../grafana/pcp_windows_host_and_socket_health_dashboard.json)) follows the exact canonical band order and incorporates all fixes from the guide's three adversarial reviews:
 
-1. **Band 0 — Header (`y=0`)**: States purpose, audience, question answered, local + UTC time zone, native resolution (`10s` PCP / `1m` step), coverage (`Reporting N of M`), privilege mode (`ELEVATED ESTATS` vs. `NON-ADMIN BASE`), and links to this glossary/runbook and the live `host_stats` UI.
+1. **Band 0 — Header (`y=0`)**: States purpose, audience, question answered, local + UTC time zone, native resolution (`10s` PCP / `1m` step), coverage (`Reporting N of M`), privilege mode (`ELEVATED ESTATS` vs. `NON-ADMIN BASE`), and links to this glossary/runbook and the live `pmhost` UI.
 2. **Band 1 — SLO Compliance & Error Budget (`y=4`)**:
    - **Panel 1A:** 28-day rolling compliance (`% of Good Minutes`) for **Lens A (Availability & Resilience)** and **Lens B (Functional Intent & Attribution)** on a fixed `98.5%..100%` y-axis over `90d` at a `4h` step with a dashed dark-amber objective line at `99.5%`.
    - **Panel 1B:** Separate panel (no dual y-axes!) for **28-Day Error Budget Remaining in Integer Minutes** (`0..201 min`), showing rolling recovery as 28-day-old bad minutes age out.
@@ -125,7 +125,7 @@ The Grafana dashboard ([`grafana/pcp_windows_host_and_socket_health_dashboard.js
 
 * **Reference:** Mike Gigante, *"Host and Platform Health: Impact, not utilisation — Part 1: A multi-lens assessment · Part 2: Dashboard design and layout"* (`Host_and_Platform_Health.pptx`, Nov 2026).
 
-While `host_stats` currently measures **what hurts workloads right now** (**Lens 1: Resource Impact**, plus live observability contract checks in `SLI-B1..B3`), holistic host and platform health requires combining **current workload impact ("Now")** with **five leading Exposure & Posture lenses ("Future Risk")** that determine *how badly the next fault will hurt, whether damage stays contained, and how fast operators can diagnose it*.
+While `pmhost` currently measures **what hurts workloads right now** (**Lens 1: Resource Impact**, plus live observability contract checks in `SLI-B1..B3`), holistic host and platform health requires combining **current workload impact ("Now")** with **five leading Exposure & Posture lenses ("Future Risk")** that determine *how badly the next fault will hurt, whether damage stays contained, and how fast operators can diagnose it*.
 
 ### 6.1 The Six-Lens Holistic Health Model: *"One Says What Hurts Now, Five Say What Hurts Next"*
 
@@ -157,10 +157,10 @@ While `host_stats` currently measures **what hurts workloads right now** (**Lens
 
 ---
 
-### 6.2 Detailed Backlog Requirements by Exposure Lens (`host_stats`)
+### 6.2 Detailed Backlog Requirements by Exposure Lens (`pmhost`)
 
 1. **BL-POSTURE-1 (Lens 2 — Software Version Currency & End-of-Support Horizon):**
-   - **OS, Kernel & Platform Lifecycle Matrix:** Compare running OS release, minor release/service pack, and kernel track (e.g., Ubuntu HWE kernel `6.17`, Windows Server `2016`/`2019`/`2022`/`2025`, RHEL `8`/`9` full vs. maintenance support, Debian LTS, macOS release, Kubernetes node version) against an offline-bundled, updatable lifecycle catalog (`host_stats/posture_catalog.py`).
+   - **OS, Kernel & Platform Lifecycle Matrix:** Compare running OS release, minor release/service pack, and kernel track (e.g., Ubuntu HWE kernel `6.17`, Windows Server `2016`/`2019`/`2022`/`2025`, RHEL `8`/`9` full vs. maintenance support, Debian LTS, macOS release, Kubernetes node version) against an offline-bundled, updatable lifecycle catalog (`pmhost/posture_catalog.py`).
    - **Days-to-EOL Countdown & Classification:**
      - `Current`: On an actively maintained release line with $> 180$ days to EOL/EOS and within supported minor/service-pack distance.
      - `Lagging`: Within $1–180$ days of EOL/EOS, or running a superseded minor release/service pack where vendor patches only land on the latest minor.
@@ -193,14 +193,14 @@ While `host_stats` currently measures **what hurts workloads right now** (**Lens
 
 4. **BL-POSTURE-4 (Lens 5 — Security & Defensiveness Baseline):**
    - Score host defensiveness against published baselines (**CIS Benchmark / DISA STIG** via OpenSCAP reports or built-in lightweight read-only checks):
-     - **Attack Surface & Listener Hygiene:** Cross-check `host_stats` live listening sockets (`LISTEN`) against an approved listener policy and verify a default-deny host firewall is active (`nftables`/`iptables`/`ufw`, Windows Defender Firewall profiles, macOS `pf`).
+     - **Attack Surface & Listener Hygiene:** Cross-check `pmhost` live listening sockets (`LISTEN`) against an approved listener policy and verify a default-deny host firewall is active (`nftables`/`iptables`/`ufw`, Windows Defender Firewall profiles, macOS `pf`).
      - **Remote Access & Privilege:** SSH key-only authentication (`PasswordAuthentication no`, `PermitRootLogin no`), bastion source restrictions.
      - **Mandatory Access Control & Kernel Hardening:** Verify `SELinux` (`Enforcing`) or `AppArmor` on Linux, Virtualization-Based Security (`VBS` / `HVCI` / Credential Guard) on Windows, `SIP` on macOS, UEFI Secure Boot, and baseline kernel hardening `sysctl`s (`kernel.kptr_restrict`, `kernel.dmesg_restrict`, `kernel.yama.ptrace_scope`, `net.ipv4.conf.all.rp_filter`).
      - **Service Sandboxing & Blast-Radius Limits (Link to Lens 1):** Check `systemd` unit exposure/sandboxing and verify that services have explicit `MemoryMax`, `CPUWeight`, and `TasksMax` (or Windows Job Object limits). *Without per-service blast-radius limits, one service's runaway workload becomes host-wide Lens 1 impact (`Weak` / `Fragile`).*
      - **Audit & EDR Liveness:** Verify `auditd` / Windows Security Event Log forwarding and EDR sensor process/service health (while correlating EDR CPU/DPC/minifilter overhead in Lens 1).
 
 5. **BL-POSTURE-5 (Lens 6 — Complete Observability Posture & Unified Event Timeline):**
-   - Upgrade `host_stats`'s existing `SLI-B1..B3` into the explicit **Lens 6 (`Diagnosable` · `Partial` · `Blind`)** ladder:
+   - Upgrade `pmhost`'s existing `SLI-B1..B3` into the explicit **Lens 6 (`Diagnosable` · `Partial` · `Blind`)** ladder:
      - **Detected:** All Lens 1 impact signals are measured natively (including kernel PSI `psi=1`, OOM/refaults/NUMA misses, listen overflows, TCP timeouts, and optional `bpf`/`bcc` biolatency histograms).
      - **Attributed:** Per-service/cgroup pressure & throttling (`cgroup.pressure.*`, `cgroup.cpusched.*`), per-process faults/run-delay/I/O, and per-socket peer RTT/retransmits (`pmdasockets` / elevated RFC 4898 ESTATS).
      - **Explained:** High-signal OS/kernel/package/deploy events ingested onto the **same timeline** as resource metrics (Linux `systemd` journal OOM/driver/service events; Windows Event Log IDs `2004` Resource-Exhaustion-Detector, `129`/`153` StorPort reset/timeout, `4231` Tcpip port exhaustion, `1000`/`1002` Application crash/hang, `6008` unexpected shutdown) backed by local `pmlogger` archive retention.
@@ -216,6 +216,6 @@ While `host_stats` currently measures **what hurts workloads right now** (**Lens
      1. *Duration Counts:* A signal must be sustained for $\ge 5\text{ minutes}$ (or recur on $\ge 3$ days) before setting the host verdict.
      2. *Configuration Amplifies:* A `Hazardous` Lens 4 setting in the same subsystem raises a Lens 1 `Degraded` state to `Impaired` (and thus `Unhealthy`).
      3. *Blindness Caps Confidence:* Missing data is always `Unknown` (never `Unimpaired`), and `Partial` observability (Lens 6) caps the Band 2 Cause Hypothesis confidence badge (`Medium`/`Low`).
-   - **UI Integration in `host_stats` (`/` Pill Bar, `/slo` Band 2 Verdict Strip, & Grafana):**
+   - **UI Integration in `pmhost` (`/` Pill Bar, `/slo` Band 2 Verdict Strip, & Grafana):**
      - Render the compact 6-Lens Posture Strip (`[Host Verdict]` | `[1. Impact]` `[2. Software]` `[3. Patch]` `[4. Config]` `[5. Security]` `[6. Observe]`) in Band 2 of `/slo` and the Grafana dashboard, plus a dedicated Posture Flyout in App 1 (`/`), evaluated on a low-frequency background timer (`15m–60m`) persisted in `--state-file` so the `1.0s` collector loop incurs zero extra overhead.
 

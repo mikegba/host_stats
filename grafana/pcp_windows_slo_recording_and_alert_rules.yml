@@ -42,7 +42,7 @@ groups:
         expr: |
           (
             (max by(host) (0 * (
-              (min by(host) (min_over_time(up{job=~"pcp-pmproxy|host_stats"}[1m])) == 1)
+              (min by(host) (min_over_time(up{job=~"pcp-pmproxy|pmhost"}[1m])) == 1)
               and on(host) (max by(host) (max_over_time(pmcd_agent_status{instname=~"windows|sockets"}[1m])) == 0)
             )) + 1)
             or on(host) (0 * max by(host) (max_over_time(hinv_ncpu[28d])))
@@ -110,7 +110,7 @@ groups:
           (
             (max by(host) (0 * (
               (max by(host) (max_over_time(pmcd_cputime_per_pdu_in[1m])) < 500)
-              and on(host) (sum by(host) (rate(process_psinfo_cpu_time{instname=~".*(pmcd|pmie|pmlogger|pmproxy|python.*host_stats).*"}[1m])) / on(host) max by(host) (hinv_ncpu) < 0.02)
+              and on(host) (sum by(host) (rate(process_psinfo_cpu_time{instname=~".*(pmcd|pmie|pmlogger|pmproxy|python.*pmhost).*"}[1m])) / on(host) max by(host) (hinv_ncpu) < 0.02)
               and on(host) (sum by(host) (process_memory_rss{instname=~".*(pmcd|pmie|pmlogger|pmproxy).*"}) < 268435456)
             )) + 1)
             or on(host) (0 * max by(host) (max_over_time(hinv_ncpu[28d])))

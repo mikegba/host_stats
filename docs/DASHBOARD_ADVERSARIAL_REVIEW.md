@@ -1,4 +1,4 @@
-# Multi-Lens Adversarial Review: `host_stats` (App 1 & App 2) and Grafana Dashboards
+# Multi-Lens Adversarial Review: `pmhost` (App 1 & App 2) and Grafana Dashboards
 
 **Reference Standards Audited Against:**
 1. **John O'Shea**, *Building dashboards for operational visibility* (Amazon Builders' Library / AWS Builder Center)

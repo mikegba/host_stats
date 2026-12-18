@@ -8,8 +8,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from host_stats.collector import SLO_WINDOW_MIN, create_collector
-from host_stats.slo_store import SCHEMA_VERSION, serialize_slo_state
+from pmhost.collector import SLO_WINDOW_MIN, create_collector
+from pmhost.slo_store import SCHEMA_VERSION, serialize_slo_state
 
 
 class _Clock:

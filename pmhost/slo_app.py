@@ -1,6 +1,6 @@
 """
-Companion App 2 Launcher (`python -m host_stats.slo_app`):
-Starts the host_stats Dual-App HTTP server if not already listening on the requested port
+Companion App 2 Launcher (`python -m pmhost.slo_app`):
+Starts the pmhost Dual-App HTTP server if not already listening on the requested port
 and opens the 9-Band Good-Minute SLO & Impact-First Health Dashboard (`http://127.0.0.1:8765/slo`).
 """
 
@@ -23,7 +23,7 @@ def _port_is_open(host: str, port: int) -> bool:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Launch host_stats App 2: 9-Band Good-Minute SLO & Impact-First Health Dashboard"
+        description="Launch pmhost App 2: 9-Band Good-Minute SLO & Impact-First Health Dashboard"
     )
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
@@ -38,7 +38,7 @@ def main() -> None:
     already_running = _port_is_open(args.host, args.port)
 
     if already_running:
-        print(f"host_stats server already active on {args.host}:{args.port} -> opening {url}")
+        print(f"pmhost server already active on {args.host}:{args.port} -> opening {url}")
         if not args.no_browser:
             webbrowser.open(url)
         return
@@ -48,7 +48,7 @@ def main() -> None:
     srv.allowed_hosts = allowed_hosts(args.host, args.allow_host)
     _COLLECTOR.attach_slo_state_file(args.state_file)
     _COLLECTOR.start_sampler(interval_s=1.0)
-    print(f"Starting host_stats App 2 (9-Band Good-Minute SLO & Impact Dashboard) at {url}")
+    print(f"Starting pmhost App 2 (9-Band Good-Minute SLO & Impact Dashboard) at {url}")
     if not args.no_browser:
         threading.Timer(0.6, lambda: webbrowser.open(url)).start()
     try:

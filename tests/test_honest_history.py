@@ -11,8 +11,8 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
-from host_stats import collector as collector_mod  # noqa: E402
-from host_stats.collector import HostTelemetryCollector, burn_rate, minute_compliance_pct  # noqa: E402
+from pmhost import collector as collector_mod  # noqa: E402
+from pmhost.collector import HostTelemetryCollector, burn_rate, minute_compliance_pct  # noqa: E402
 
 HAS_BACKEND = sys.platform.startswith(("linux", "win32"))
 

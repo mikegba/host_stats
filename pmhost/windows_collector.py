@@ -1,5 +1,5 @@
 """
-Windows NT / Win32 / IP Helper / PSAPI telemetry backend for host_stats.
+Windows NT / Win32 / IP Helper / PSAPI telemetry backend for pmhost.
 
 Collects CPU (per-core + DPC/ISR), memory (physical, commit, pools), disks and volumes,
 network interfaces, per-socket TCP endpoints with owning PID, and top processes via ctypes.
@@ -197,7 +197,7 @@ TCP_STATES = {
 
 
 class WindowsHostTelemetryCollector(HostTelemetryCollector):
-    """host_stats collector backed by the NT / Win32 APIs (see the module docstring)."""
+    """pmhost collector backed by the NT / Win32 APIs (see the module docstring)."""
 
     def _init_platform(self) -> None:
         """Bind the Win32/NT DLLs used by the native query methods."""

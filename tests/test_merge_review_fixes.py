@@ -15,7 +15,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(REPO_ROOT / "tests"))
 
-from host_stats.pcp_catalog import evaluate_sli_sample  # noqa: E402
+from pmhost.pcp_catalog import evaluate_sli_sample  # noqa: E402
 from test_linux_collector import _minimal_snapshot  # noqa: E402
 
 LINUX = sys.platform.startswith("linux")
@@ -23,7 +23,7 @@ LINUX = sys.platform.startswith("linux")
 
 class SocketAttributionSummaryTest(unittest.TestCase):
     def test_unresolved_pid_hidden_and_pid_zero(self) -> None:
-        from host_stats.pcp_catalog import socket_attribution
+        from pmhost.pcp_catalog import socket_attribution
 
         sockets = [
             {"pid": 10, "owner_hidden": False},   # attributed
@@ -49,7 +49,7 @@ class SocketAttributionSummaryTest(unittest.TestCase):
 @unittest.skipUnless(LINUX, "Linux backend")
 class LinuxCollectorFixesTest(unittest.TestCase):
     def test_psi_disabled_at_boot_starts_and_marks_psi_synthesized(self) -> None:
-        import host_stats.linux_collector as lc
+        import pmhost.linux_collector as lc
 
         real = lc._read_optional
         # psi=0: /proc/pressure exists but its files cannot be read.
@@ -61,8 +61,8 @@ class LinuxCollectorFixesTest(unittest.TestCase):
         self.assertTrue(prov["psi.irq.full"].startswith("synthesized"))
 
     def test_attribution_covers_sockets_beyond_the_eight_shown(self) -> None:
-        import host_stats.linux_collector as lc
-        from host_stats.collector import create_collector
+        import pmhost.linux_collector as lc
+        from pmhost.collector import create_collector
 
         c = create_collector(history_len=60)
         me = os.getpid()
@@ -78,15 +78,15 @@ class LinuxCollectorFixesTest(unittest.TestCase):
         self.assertEqual(net["attribution"], {"sockets": 9, "hidden": 0, "unowned": 0, "unattributed": 1})
 
     def test_first_warm_up_sample_records_nothing(self) -> None:
-        from host_stats.collector import create_collector
+        from pmhost.collector import create_collector
 
         c = create_collector(history_len=60)
         recorded = [v for v in c.cpu_history if v is not None]
         self.assertEqual(len(recorded), 1, "only the second warm-up sample (with baselines) is recorded")
 
     def test_start_up_minute_boundary_keeps_lens_and_sli_histories_aligned(self) -> None:
-        import host_stats.collector as col
-        from host_stats.collector import create_collector
+        import pmhost.collector as col
+        from pmhost.collector import create_collector
 
         # The clock reads 59.99 s into a minute when the collector anchors, then 60.5 s.
         base = [None]
@@ -108,7 +108,7 @@ class LinuxCollectorFixesTest(unittest.TestCase):
 class NoWildcardCorsTest(unittest.TestCase):
     def test_api_does_not_allow_other_origins(self) -> None:
         from _http_harness import loopback_http_server
-        from host_stats import web_server
+        from pmhost import web_server
 
         with loopback_http_server(web_server.StatsHandler, web_server.ResilientThreadingHTTPServer) as srv:
             with urllib.request.urlopen(f"http://127.0.0.1:{srv.server_address[1]}/api/stats", timeout=30) as resp:

@@ -9,8 +9,8 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
-from host_stats import pcp_catalog  # noqa: E402
-from host_stats.pcp_catalog import evaluate_pmie_rules, evaluate_sli_sample  # noqa: E402
+from pmhost import pcp_catalog  # noqa: E402
+from pmhost.pcp_catalog import evaluate_pmie_rules, evaluate_sli_sample  # noqa: E402
 
 IS_LINUX = sys.platform.startswith("linux")
 
@@ -113,7 +113,7 @@ class RuleDisplayOrderTest(unittest.TestCase):
 
 class MinuteComplianceTest(unittest.TestCase):
     def test_compliance_counts_recorded_and_current_minutes(self) -> None:
-        from host_stats.collector import minute_compliance_pct
+        from pmhost.collector import minute_compliance_pct
 
         self.assertEqual(minute_compliance_pct([], True), 100.0)
         self.assertEqual(minute_compliance_pct([], False), 0.0)
@@ -127,7 +127,7 @@ class MinuteComplianceTest(unittest.TestCase):
 @unittest.skipUnless(sys.platform.startswith(("linux", "win32")), "needs a collector backend for this OS")
 class CollectorBlockIntegrationTest(unittest.TestCase):
     def test_snapshot_carries_real_self_measurements(self) -> None:
-        from host_stats.collector import create_collector
+        from pmhost.collector import create_collector
 
         coll = create_collector(history_len=60)
         snap = coll.sample(window_sec=60)
@@ -142,7 +142,7 @@ class CollectorBlockIntegrationTest(unittest.TestCase):
         self.assertGreaterEqual(block["gap_s"], 0.0)
 
     def test_every_sli_reports_compliance_from_its_minute_history(self) -> None:
-        from host_stats.collector import create_collector
+        from pmhost.collector import create_collector
 
         coll = create_collector(history_len=60)
         slis = coll.sample(window_sec=60)["slo"]["slis"]

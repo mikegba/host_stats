@@ -5,7 +5,7 @@ Features:
 - PSI-driven dynamic color schemes highlighting resource stall impact (Nominal / Contention / Impact)
 - Canonical PCP metric names on every gauge/chart/row
 - Interactive mouseover PCP Help Text (-T) inspector card in every popover
-- Live host_stats rule evaluation & alert badge, plus real PCP pmie status via pmproxy
+- Live pmhost rule evaluation & alert badge, plus real PCP pmie status via pmproxy
 
 OS-specific wording goes through ``_os_text(windows, linux)``, keyed on the snapshot's
 ``platform.os``, so the Windows text is the unchanged literal.
@@ -89,7 +89,7 @@ def popover_badge_width(label: str) -> int:
     """
     return max(104, 6 * len(label) + 12)
 
-class HostStatsDesktopApp:
+class PmhostDesktopApp:
     """Frameless menu-bar micro-widget pill + PCP-aware popover flyouts."""
 
     PILL_W = 630
@@ -105,7 +105,7 @@ class HostStatsDesktopApp:
         self._hover_zones: List[Tuple[int, int, int, int, str]] = []
 
         self.root = tk.Tk()
-        self.root.title(self._os_text("host_stats (PCP Windows)", "host_stats (PCP Linux)"))
+        self.root.title(self._os_text("pmhost (PCP Windows)", "pmhost (PCP Linux)"))
         self.root.overrideredirect(True)
         self.root.attributes("-topmost", True)
         self.root.attributes("-alpha", 0.96)
@@ -136,7 +136,7 @@ class HostStatsDesktopApp:
         self.menu.add_command(label="Dock Top-Right", command=self._dock_top_right)
         self.menu.add_command(label="Dock Bottom-Right (Taskbar)", command=self._dock_bottom_right)
         self.menu.add_separator()
-        self.menu.add_command(label="Quit host_stats", command=self.root.destroy)
+        self.menu.add_command(label="Quit pmhost", command=self.root.destroy)
 
         self.popover = tk.Toplevel(self.root)
         self.popover.overrideredirect(True)
@@ -628,7 +628,7 @@ class HostStatsDesktopApp:
         elif mod == "pmie":
             rules = d["pmie_rules"]
             fired_count = sum(1 for r in rules if r["fired"])
-            c.create_text(14, 19, text=f"host_stats rules ({fired_count} Active)", fill=TEXT_MAIN, font=("Segoe UI", 10, "bold"), anchor="w")
+            c.create_text(14, 19, text=f"pmhost rules ({fired_count} Active)", fill=TEXT_MAIN, font=("Segoe UI", 10, "bold"), anchor="w")
             c.create_text(14, 37, text=describe_pcp(d.get("pcp", {"status": "disabled"}))[:78], fill=TEXT_MUTED, font=("Consolas", 7), anchor="w")
             # Fired rules first, so a fired rule is never hidden behind a quiet one (if more than
             # 10 fire, the lowest-severity fired rules are cut).
@@ -650,5 +650,5 @@ class HostStatsDesktopApp:
 
 
 if __name__ == "__main__":
-    app = HostStatsDesktopApp()
+    app = PmhostDesktopApp()
     app.run()

@@ -19,8 +19,8 @@ sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(REPO_ROOT / "tests"))
 
 from _http_harness import register_in_memory_server, unregister_in_memory_server  # noqa: E402
-from host_stats import pcp_bridge  # noqa: E402
-from host_stats.pcp_catalog import evaluate_sli_sample  # noqa: E402
+from pmhost import pcp_bridge  # noqa: E402
+from pmhost.pcp_catalog import evaluate_sli_sample  # noqa: E402
 from test_linux_collector import _minimal_snapshot  # noqa: E402
 
 LINUX = sys.platform.startswith("linux")
@@ -121,8 +121,8 @@ class SliB3Test(unittest.TestCase):
 @unittest.skipUnless(LINUX, "Linux backend")
 class CollectorR7Test(unittest.TestCase):
     def test_first_recorded_minute_is_not_split_by_the_next_sample(self) -> None:
-        import host_stats.collector as col
-        from host_stats.collector import create_collector
+        import pmhost.collector as col
+        from pmhost.collector import create_collector
 
         times = iter([120.0 + 59.99, 120.0 + 60.5, 120.0 + 61.0, 120.0 + 62.0])
         cur = [120.0 + 59.99]
@@ -140,7 +140,7 @@ class CollectorR7Test(unittest.TestCase):
         self.assertTrue(all(len(h) == 0 for h in c._sli_minutes.values()))
 
     def test_warm_up_primes_every_source_before_the_first_recorded_sample(self) -> None:
-        import host_stats.linux_collector as lc
+        import pmhost.linux_collector as lc
 
         calls = []
         real = lc.LinuxHostTelemetryCollector._query_cpu
@@ -156,7 +156,7 @@ class CollectorR7Test(unittest.TestCase):
         self.assertEqual(len([v for v in c.cpu_history if v is not None]), 1)
 
     def test_masked_or_partial_pressure_files_fall_back_to_the_model(self) -> None:
-        import host_stats.linux_collector as lc
+        import pmhost.linux_collector as lc
 
         real = lc._read_optional
         cases = {
@@ -170,7 +170,7 @@ class CollectorR7Test(unittest.TestCase):
                 self.assertTrue(c.platform_info()["provenance"]["psi"].startswith("synthesized"), name)
 
     def test_close_stops_the_bridge_thread(self) -> None:
-        from host_stats.collector import create_collector
+        from pmhost.collector import create_collector
 
         c = create_collector(history_len=60)
         thread = c.pcp_bridge._thread

@@ -1,5 +1,5 @@
 """
-Persistent Good-Minute SLO state store for host_stats.
+Persistent Good-Minute SLO state store for pmhost.
 
 Serializes and validates the collector's rolling SLO minute history (Lens A, Lens B, and
 per-SLI minute rings plus the active clock minute's in-progress state) to a local JSON
@@ -26,14 +26,14 @@ class SloStoreError(Exception):
 
 def default_slo_state_path() -> Path:
     """Return the default per-user state file path for the running OS."""
-    env_override = os.environ.get("HOST_STATS_SLO_STATE_PATH", "").strip()
+    env_override = os.environ.get("PMHOST_SLO_STATE_PATH", "").strip()
     if env_override and env_override.lower() not in ("off", "none", "0", "false"):
         return Path(env_override)
     if sys.platform == "win32":
         base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
-        return Path(base) / "host_stats" / "slo_state.json"
+        return Path(base) / "pmhost" / "slo_state.json"
     state_home = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
-    return Path(state_home) / "host_stats" / "slo_state.json"
+    return Path(state_home) / "pmhost" / "slo_state.json"
 
 
 def _validate_minute_val(val: Any, field: str) -> Optional[int]:

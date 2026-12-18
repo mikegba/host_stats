@@ -1,6 +1,6 @@
-# host_stats on Linux — Windows→Linux Signal Mapping
+# pmhost on Linux — Windows→Linux Signal Mapping
 
-`host_stats` runs on Windows and Linux from one code base. `collector.create_collector()`
+`pmhost` runs on Windows and Linux from one code base. `collector.create_collector()`
 returns the backend for the running OS:
 
 | OS | Backend | Source of truth |
@@ -16,9 +16,9 @@ both web apps and the `tkinter` pill are shared. Every snapshot carries a `platf
 ## Running on Linux
 
 ```bash
-python3 -m host_stats.web_server --port 8765      # App 1 at /, App 2 at /slo, JSON at /api/stats
-python3 -m host_stats.slo_app                      # starts the server if needed and opens /slo
-python3 -m host_stats.app                          # native tkinter pill (needs an X11/Wayland display)
+python3 -m pmhost.web_server --port 8765      # App 1 at /, App 2 at /slo, JSON at /api/stats
+python3 -m pmhost.slo_app                      # starts the server if needed and opens /slo
+python3 -m pmhost.app                          # native tkinter pill (needs an X11/Wayland display)
 python3 -m unittest discover -s tests -p "test_*.py"
 python3 tests/validate_dashboards.py               # needs: pip install playwright && playwright install chromium
 ```
@@ -151,10 +151,10 @@ the same way.
 
 ### PCP pmproxy bridge (slice 4)
 
-`host_stats/pcp_bridge.py` enriches each snapshot with a `pcp` block from pmproxy's REST API: PMDA
+`pmhost/pcp_bridge.py` enriches each snapshot with a `pcp` block from pmproxy's REST API: PMDA
 health, real pmie activity, and whether pmdasockets is present. It uses nothing from a pmproxy whose
 `machineid` (else `hostname`) label does not match this host. It never blocks `sample()`. The UIs now
-call host_stats' own Python rules "host_stats rules" (they were labelled `windows.pmie` and
+call pmhost' own Python rules "pmhost rules" (they were labelled `windows.pmie` and
 `linux.pmie`, but they are not pmie), and show the real pmie line beside them.
 
 ## Grafana on Linux
@@ -205,7 +205,7 @@ rules. All were also rendered in Grafana 13.1.3.
 | :--- | :--- | :--- |
 | PSI | `rate(kernel_all_pressure_*_total) / 1e4` | The counters are microseconds (checked against `/proc/pressure/cpu`) |
 | CPU shares | `rate(kernel_all_cpu_*) / 10 / ncpu` | The counters are milliseconds |
-| SLI-A4 | `cpu.some` and `irq.full` PSI, plus hypervisor steal `<= 10%`. Where irq PSI is absent, the irq+softirq share stands in, applied with `unless` so it can never rescue a failing irq PSI | Per-core softirq pinning is a diagnostic (panel 4B.2), as in the host_stats verdict. Steal is CPU capacity a VM was promised and did not get; panel 4B.1 charts it |
+| SLI-A4 | `cpu.some` and `irq.full` PSI, plus hypervisor steal `<= 10%`. Where irq PSI is absent, the irq+softirq share stands in, applied with `unless` so it can never rescue a failing irq PSI | Per-core softirq pinning is a diagnostic (panel 4B.2), as in the pmhost verdict. Steal is CPU capacity a VM was promised and did not get; panel 4B.1 charts it |
 | SLI-A5 | RAM + swap backing pressure. `vfs.files.max <= 0` means no ceiling | CommitLimit is unenforced in heuristic overcommit. `vfs.files.max` is 32-bit and wraps to -1 at the LONG_MAX default |
 | SLI-A1 | No `pmcd.pdu_out.error` term | pmcd answers every no-value request with an error PDU, about 700 a minute on a healthy host |
 | SLI-A7 | Fails only on NICs that are admin-up but not running | `network.interface.up` is the admin flag. Disabled NICs (WSL mirrors them from Windows) would fail every minute |
@@ -245,7 +245,7 @@ Fix the rule, or install the PMDA it needs. To disable it: a rule inside the con
 `START GENERATED SECTION` ... `END GENERATED SECTION` block is managed by pmieconf
 (`pmieconf -f <configfile> modify <rule> enabled no`; `pmieconf -f <configfile> list <rule>` shows
 whether pmieconf knows it). A rule below that block is hand-maintained: pmieconf reports "no group
-or rule names match" for it, so edit or comment it out in the file. host_stats deliberately does not
+or rule names match" for it, so edit or comment it out in the file. pmhost deliberately does not
 relax SLI-A2: an unknown evaluation is a rule that cannot see what it was written to watch.
 
 ## Deferred Work Register
@@ -258,7 +258,7 @@ relax SLI-A2: an unknown evaluation is a rule that cannot see what it was writte
 | ~~Disk P50/P99 are temporal, not per-I/O~~ Resolved (Slice S-10): `pcp_bridge.py` queries optional `bpf.biolatency` / `bcc.disk.all.lat` metrics and `collector.py` upgrades `disk.read_p50_ms` / `disk.read_p99_ms` and their `platform.provenance` to `measured: PCP bpf/bcc biolatency histogram` when present | — | Closed |
 | ~~Hard-coded SLIs A2/A3 and per-SLI `compliance_pct` 100/95~~ Resolved (P1): A2/A3 are measured from the collector's own `collector` block (collection time, host CPU share, RSS), missing measurements are not good, and each SLI's compliance comes from its own minute history. A1 stays good per sample by construction and says so; minutes with no sample at all are counted as unknown minutes (P3) | — | Closed |
 | ~~README's "PCP pmproxy bridge" is not implemented~~ Resolved in slice 4 (`pcp_bridge.py`); the README now describes what it does | — | Closed |
-| ~~Two copies of the OS-specific UI text (inline `osText` pairs in each HTML file and in the pill)~~ Resolved (Slice S-10): canonical `OS_VOCABULARY` and `vocabulary_for_os()` defined in `host_stats/pcp_catalog.py` and served in `snapshot["platform"]["vocabulary"]` | — | Closed |
+| ~~Two copies of the OS-specific UI text (inline `osText` pairs in each HTML file and in the pill)~~ Resolved (Slice S-10): canonical `OS_VOCABULARY` and `vocabulary_for_os()` defined in `pmhost/pcp_catalog.py` and served in `snapshot["platform"]["vocabulary"]` | — | Closed |
 | ~~Pill's rules popover shows the first 10 rules only~~ Resolved (P1): `order_rules_for_display()` puts fired rules first (CRIT, WARN, INFO), so a fired rule is never hidden behind a quiet one (if more rules fire than the cap of 10, the lowest-severity fired rules are cut) | — | Closed |
 | ~~Process names on Linux come from `comm`~~ Resolved (P1): `process_display_name()` uses `/proc/<pid>/cmdline` (argv[0] basename, plus the module or script for interpreters, rewritten titles kept), falling back to `comm` for kernel threads | — | Closed |
 | ~~FS-01 fires at `> 90%` but SLI-A6 fails at `>= 90%`~~ Resolved (P1): one constant `FS_FULL_PCT` and one comparison (`>=`); a test checks both agree at 89.9, 90.0 and 90.1 | — | Closed |
@@ -312,6 +312,6 @@ relax SLI-A2: an unknown evaluation is a rule that cannot see what it was writte
 | ~~History rings advance once per request, not per second: with two clients a "1m" window covers about 30 s, and an idle stretch closes up with no gap~~ Resolved (Slice S-2): `start_sampler(1.0)` advances history rings on a steady `1.0 s` monotonic timer and `view_snapshot()` serves the latest snapshot to all clients without advancing the rings | — | Closed |
 | ~~Bridge: a malformed or truncated pmproxy reply (ValueError, http.client.IncompleteRead) escaped `poll_once` and killed the poller while the published status stayed "connected"~~ Resolved (R7): pmproxy is read over http.client without `Connection: close`, which pmproxy 7.1.1 answers in full (urllib's `Connection: close` got replies cut at the first chunk, about 4 KB, which this host's fetch now exceeds); every per-poll failure is published as "unreachable" or "error" with its reason; a connected block older than 3 polls reads "stale"; `collector.close()` (also run when a collector is garbage-collected) stops the poller | — | Closed |
 | ~~Bridge (pre-existing): the hostname fallback accepts a same-named Windows pmproxy from WSL when the remote has no machine id~~ Resolved (Slice S-7): `classify_identity()` in `pcp_bridge.py` requires `machineid` agreement whenever the local host has a `machine_id` (returning `"unverified"` if the remote omits `machineid`) | — | Closed |
-| ~~`tests/test_pcp_bridge.py` live test skips on any "unreachable" status, an HTTP error reply included (an intermittent "HTTP Error 400" was seen in R1; since R7 the bridge no longer uses urllib and the test passes against the reference host's pmproxy, and with HOST_STATS_PMPROXY=off it skips as "disabled")~~ Resolved (Slice S-1): `is_connection_failure()` in `tests/_http_harness.py` skips only on transport/connect failure (`ConnectionRefusedError`, `TimeoutError`, `PermissionError`, `OSError`) and fails the test when `pmproxy` returns an HTTP error status (`HTTP 4xx/5xx`) or malformed reply; loopback HTTP tests also include an in-memory socket fallback when the OS sandbox blocks TCP `connect()` (`WinError 10013`) | — | Closed |
-| **Holistic "Now and Future Risk" Health — Exposure & Posture Lenses 2–6 (`Host_and_Platform_Health.pptx`):** Extend `host_stats` beyond live Lens 1 (Resource Impact) and baseline Lens 6 checks to evaluate the non-live / slow-moving Exposure Lenses on a low-frequency background cadence (`15m–60m`, persisted in `--state-file`): **Lens 2 Software Currency** (`Current` · `Lagging` · `End of life`, days to EOS/EOL across OS, kernel, and vendored/statically-linked runtimes), **Lens 3 Patch & Security Currency** (`Patched` · `Exposed` · `Critically exposed`, checking pending updates, reboot-pending / deleted shared libraries still mapped in memory, CISA KEV catalog, and ASD Essential Eight `48h`/`2w`/`1m` patch latency SLAs), **Lens 4 Configuration Posture** (`Sound` · `Fragile` · `Hazardous`, linking dirty limits, THP sync defrag, hard cgroup CPU quotas, small listen backlogs, small NIC rings, and missing swap/OOM policy to their downstream Lens 1 impact signals), **Lens 5 Security & Defensiveness** (`Hardened` · `Baseline` · `Weak`, CIS/STIG baseline, approved listeners, MAC/SELinux/AppArmor/VBS, EDR liveness, and per-service cgroup/Job Object blast-radius limits), **Lens 6 Observability Posture** (`Diagnosable` · `Partial` · `Blind`, including Linux journal / Windows Event Log IDs `2004, 129, 153, 4231, 1000, 1002, 6008` on a unified timeline), and the **5-tier Holistic Host Verdict ladder** (`Unknown` $\to$ `Unhealthy` $\to$ `At risk` $\to$ `Watch` $\to$ `Healthy` with the 3 adjustment rules: duration counts, hazardous config amplifies Degraded to Impaired, and blindness caps confidence) | Planned feature backlog (`BL-POSTURE-1..6`) | Full specification in [`docs/SLO_AND_DASHBOARD_DESIGN.md` §6](SLO_AND_DASHBOARD_DESIGN.md#6-product-backlog-holistic-now-and-future-risk-health-lenses-26-exposure--posture-assessment) |
+| ~~`tests/test_pcp_bridge.py` live test skips on any "unreachable" status, an HTTP error reply included (an intermittent "HTTP Error 400" was seen in R1; since R7 the bridge no longer uses urllib and the test passes against the reference host's pmproxy, and with PMHOST_PMPROXY=off it skips as "disabled")~~ Resolved (Slice S-1): `is_connection_failure()` in `tests/_http_harness.py` skips only on transport/connect failure (`ConnectionRefusedError`, `TimeoutError`, `PermissionError`, `OSError`) and fails the test when `pmproxy` returns an HTTP error status (`HTTP 4xx/5xx`) or malformed reply; loopback HTTP tests also include an in-memory socket fallback when the OS sandbox blocks TCP `connect()` (`WinError 10013`) | — | Closed |
+| **Holistic "Now and Future Risk" Health — Exposure & Posture Lenses 2–6 (`Host_and_Platform_Health.pptx`):** Extend `pmhost` beyond live Lens 1 (Resource Impact) and baseline Lens 6 checks to evaluate the non-live / slow-moving Exposure Lenses on a low-frequency background cadence (`15m–60m`, persisted in `--state-file`): **Lens 2 Software Currency** (`Current` · `Lagging` · `End of life`, days to EOS/EOL across OS, kernel, and vendored/statically-linked runtimes), **Lens 3 Patch & Security Currency** (`Patched` · `Exposed` · `Critically exposed`, checking pending updates, reboot-pending / deleted shared libraries still mapped in memory, CISA KEV catalog, and ASD Essential Eight `48h`/`2w`/`1m` patch latency SLAs), **Lens 4 Configuration Posture** (`Sound` · `Fragile` · `Hazardous`, linking dirty limits, THP sync defrag, hard cgroup CPU quotas, small listen backlogs, small NIC rings, and missing swap/OOM policy to their downstream Lens 1 impact signals), **Lens 5 Security & Defensiveness** (`Hardened` · `Baseline` · `Weak`, CIS/STIG baseline, approved listeners, MAC/SELinux/AppArmor/VBS, EDR liveness, and per-service cgroup/Job Object blast-radius limits), **Lens 6 Observability Posture** (`Diagnosable` · `Partial` · `Blind`, including Linux journal / Windows Event Log IDs `2004, 129, 153, 4231, 1000, 1002, 6008` on a unified timeline), and the **5-tier Holistic Host Verdict ladder** (`Unknown` $\to$ `Unhealthy` $\to$ `At risk` $\to$ `Watch` $\to$ `Healthy` with the 3 adjustment rules: duration counts, hazardous config amplifies Degraded to Impaired, and blindness caps confidence) | Planned feature backlog (`BL-POSTURE-1..6`) | Full specification in [`docs/SLO_AND_DASHBOARD_DESIGN.md` §6](SLO_AND_DASHBOARD_DESIGN.md#6-product-backlog-holistic-now-and-future-risk-health-lenses-26-exposure--posture-assessment) |
 

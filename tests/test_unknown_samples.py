@@ -15,8 +15,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(REPO_ROOT / "tests"))
 
-from host_stats.collector import fold_minute, minute_compliance_pct  # noqa: E402
-from host_stats.pcp_catalog import evaluate_sli_sample  # noqa: E402
+from pmhost.collector import fold_minute, minute_compliance_pct  # noqa: E402
+from pmhost.pcp_catalog import evaluate_sli_sample  # noqa: E402
 from test_linux_collector import _minimal_snapshot  # noqa: E402
 
 
@@ -106,7 +106,7 @@ class SocketAttributionTest(unittest.TestCase):
 @unittest.skipUnless(sys.platform.startswith("linux"), "linux_collector imports pwd")
 class LinuxOwnerHiddenTest(unittest.TestCase):
     def test_owner_is_hidden_only_where_the_os_refused_this_collector(self) -> None:
-        from host_stats.linux_collector import socket_owner_hidden
+        from pmhost.linux_collector import socket_owner_hidden
 
         # denied_uids: uids of processes whose /proc/<pid>/fd this collector could not read.
         self.assertTrue(socket_owner_hidden(pid=-1, sock_uid=113, inode=4242, denied_uids={113}))
@@ -118,7 +118,7 @@ class LinuxOwnerHiddenTest(unittest.TestCase):
         self.assertFalse(socket_owner_hidden(pid=77, sock_uid=113, inode=4242, denied_uids={113}), "owner found")
 
     def test_scan_reports_the_uids_it_was_refused(self) -> None:
-        from host_stats.linux_collector import scan_socket_owners
+        from pmhost.linux_collector import scan_socket_owners
 
         def refused_uids() -> set:
             uids = set()
@@ -146,8 +146,8 @@ class LinuxOwnerHiddenTest(unittest.TestCase):
     def test_live_socket_owner_hidden_follows_the_scan(self) -> None:
         import socket as sk
 
-        import host_stats.linux_collector as lc
-        from host_stats.collector import create_collector
+        import pmhost.linux_collector as lc
+        from pmhost.collector import create_collector
 
         # Our own loopback connection with a deep send queue (the peer never reads), so it is
         # among the few sockets the collector shows (deepest send queue first).
@@ -186,7 +186,7 @@ class LinuxOwnerHiddenTest(unittest.TestCase):
                 s.close()
 
     def test_without_kernel_psi_the_irq_term_is_marked_synthesized(self) -> None:
-        from host_stats.collector import create_collector
+        from pmhost.collector import create_collector
 
         c = create_collector(history_len=60)
         c._has_kernel_psi = False
@@ -247,7 +247,7 @@ class SynthesizedPsiTest(unittest.TestCase):
 @unittest.skipUnless(sys.platform.startswith("linux"), "needs a real backend")
 class CollectorWindowTest(unittest.TestCase):
     def setUp(self) -> None:
-        from host_stats.collector import create_collector
+        from pmhost.collector import create_collector
 
         self.c = create_collector(history_len=60)
 
@@ -328,7 +328,7 @@ class CollectorWindowTest(unittest.TestCase):
             self.assertNotIn("budget_28d_min", s, s["id"])
 
     def test_history_plus_the_current_minute_is_the_1440_minute_window(self) -> None:
-        from host_stats.collector import SLO_WINDOW_MIN
+        from pmhost.collector import SLO_WINDOW_MIN
 
         snap = self.c.sample(60)
         self.assertEqual(self.c.slo_minutes_a.maxlen, SLO_WINDOW_MIN - 1)

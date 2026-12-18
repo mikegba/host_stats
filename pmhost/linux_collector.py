@@ -1,5 +1,5 @@
 """
-Linux telemetry backend for host_stats.
+Linux telemetry backend for pmhost.
 
 Produces the same snapshot schema as the Windows NT collector (so the shared catalog,
 pmie rules, SLI/SLO engine and both web UIs work unchanged), but sources every value
@@ -264,7 +264,7 @@ def socket_owner_hidden(
     was refused (running as root or with CAP_DAC_READ_SEARCH, say), it is genuinely
     unattributed. A socket with inode 0 is held by no process (a connection still waiting in a
     listener's accept queue, or a socket the kernel owns): never hidden, and counted as
-    ``unowned`` by :func:`~host_stats.pcp_catalog.socket_attribution`.
+    ``unowned`` by :func:`~pmhost.pcp_catalog.socket_attribution`.
 
     When ``/proc`` is mounted with ``hidepid=1|2|invisible`` or ``subset=pid``
     (``hidepid_active=True``), other users' processes are absent from ``/proc`` instead of
@@ -596,7 +596,7 @@ def _username(uid: int) -> str:
 
 
 class LinuxHostTelemetryCollector(HostTelemetryCollector):
-    """host_stats collector backed by Linux /proc, /sys and sock_diag.
+    """pmhost collector backed by Linux /proc, /sys and sock_diag.
 
     Inherits the history rings, rollups, pmie/SLI evaluation and good-minute SLO engine
     from :class:`HostTelemetryCollector` and overrides only the raw kernel queries.

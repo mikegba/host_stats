@@ -1,5 +1,5 @@
 """
-End-to-end Playwright & Grafana Linter validation suite for host_stats:
+End-to-end Playwright & Grafana Linter validation suite for pmhost:
 1. Grafana Dashboard CI Linter (`grafana/generate_dashboard.py`)
 2. App 1 ('/'): 4K 16:9 Widescreen Menu-Bar Pill & 3-Across Time-Series Popover Flyouts
 3. App 2 ('/slo'): 4K 16:9 Widescreen 9-Band Good-Minute SLO & Impact Health Dashboard
@@ -33,7 +33,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
 from grafana.generate_dashboard import build_dashboard, lint_dashboard  # noqa: E402
-from host_stats.pcp_catalog import compute_psi_impact_themes  # noqa: E402
+from pmhost.pcp_catalog import compute_psi_impact_themes  # noqa: E402
 
 EDGE_CANDIDATES = [
     r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
@@ -358,7 +358,7 @@ def main() -> None:
     port = _free_port()
     base_url = f"http://127.0.0.1:{port}"
     server_proc = subprocess.Popen(
-        [sys.executable, "-m", "host_stats.web_server", "--port", str(port)],
+        [sys.executable, "-m", "pmhost.web_server", "--port", str(port)],
         cwd=str(REPO_ROOT),
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
@@ -414,7 +414,7 @@ def main() -> None:
                 app1_texts.append(page1.inner_text("#popover-card"))
             _assert_os_vocabulary(server_os, "App 1 /", app1_texts, "CPU & NT Kernel Scheduler")
             # Case-insensitive: the heading is CSS-uppercased and inner_text applies text-transform.
-            assert "host_stats rule alerts" in "\n".join(app1_texts).lower(), "App 1: host_stats rule label missing"
+            assert "pmhost rule alerts" in "\n".join(app1_texts).lower(), "App 1: pmhost rule label missing"
 
             page1.locator("#pill-bar > button").nth(0).click()
             page1.wait_for_timeout(200)

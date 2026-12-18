@@ -1,4 +1,4 @@
-# host_stats
+# pmhost
 
 ## Overview
 
@@ -30,7 +30,7 @@ Core Python package providing the OS-independent telemetry collector and Good-Mi
 - **Web Server & App Launchers (`web_server.py`, `slo_app.py`, `app.py`)**:
   - `[web_server.py:ResilientThreadingHTTPServer]`, `[web_server.py:StatsHandler]`, `[web_server.py:allowed_hosts]`, `[web_server.py:host_header_name]`, `[web_server.py:LOOPBACK_HOSTS]`, `[web_server.py:main]`: Serves App 1 (`/`, `/index.html`, `/pill` from [`./ui/index.html`](./ui/index.html)), App 2 (`/slo`, `/slo.html`, `/health` from [`./ui/slo.html`](./ui/slo.html)), offline styles (`/static/tailwind.css` from [`./ui/tailwind.css`](./ui/tailwind.css)), and JSON telemetry (`/api/stats?window=<sec>`).
   - `[slo_app.py:main]`: Starts `[web_server.py:ResilientThreadingHTTPServer]` if the target port is not already open (`[slo_app.py:_port_is_open]`) and opens `/slo` in the default browser.
-  - `[app.py:HostStatsDesktopApp]`, `[app.py:psi_prefix]`, `[app.py:sparkline_runs]`, `[app.py:popover_badge_width]`: Native `tkinter` frameless always-on-top micro-widget pill and diagnostic popover flyouts.
+  - `[app.py:PmhostDesktopApp]`, `[app.py:psi_prefix]`, `[app.py:sparkline_runs]`, `[app.py:popover_badge_width]`: Native `tkinter` frameless always-on-top micro-widget pill and diagnostic popover flyouts.
 
 ## Invariants
 
@@ -44,9 +44,9 @@ Core Python package providing the OS-independent telemetry collector and Good-Mi
 ## Side Effects
 
 - **OS Kernel & System Queries**: `[windows_collector.py:WindowsHostTelemetryCollector]` invokes Win32/NT syscalls (`NtQuerySystemInformation`, `NtQueryTimerResolution`, `CallNtPowerInformation`, `GlobalMemoryStatusEx`, `GetPerformanceInfo`, `GetLogicalDrives`, `GetDiskFreeSpaceExW`, `CreateToolhelp32Snapshot`, `OpenProcess`, `GetProcessMemoryInfo`, `GetProcessTimes`, `GetProcessIoCounters`, `GetIfTable`, `GetExtendedTcpTable`); `[linux_collector.py:LinuxHostTelemetryCollector]` reads `/proc`, `/sys`, calls `os.statvfs`, and opens `AF_NETLINK` (`NETLINK_SOCK_DIAG`) sockets.
-- **Background Threads**: `[pcp_bridge.py:PmproxyBridge.start]` spawns daemon thread `"pmproxy-bridge"` polling `HOST_STATS_PMPROXY` (default `http://127.0.0.1:44322`) over HTTP every `5.0 s`; `[collector.py:HostTelemetryCollector.start_sampler]` spawns daemon thread `"host-stats-sampler"` ticking every `1.0 s`.
-- **Filesystem State Persistence**: `[slo_store.py:save_slo_state_file]` creates parent directories and writes `<state_file>.tmp.<pid>` before atomically replacing `<state_file>` (`%LOCALAPPDATA%\host_stats\slo_state.json` on Windows, `~/.local/state/host_stats/slo_state.json` on Linux, or `HOST_STATS_SLO_STATE_PATH`) via `os.replace`.
-- **Network Listener & GUI Windows**: `[web_server.py:main]` and `[slo_app.py:main]` bind a TCP listener (`127.0.0.1:8765` by default), and `[slo_app.py:main]` opens the system web browser unless `--no-browser` is passed; `[app.py:HostStatsDesktopApp]` creates top-level `tkinter` GUI windows.
+- **Background Threads**: `[pcp_bridge.py:PmproxyBridge.start]` spawns daemon thread `"pmproxy-bridge"` polling `PMHOST_PMPROXY` (default `http://127.0.0.1:44322`) over HTTP every `5.0 s`; `[collector.py:HostTelemetryCollector.start_sampler]` spawns daemon thread `"pmhost-sampler"` ticking every `1.0 s`.
+- **Filesystem State Persistence**: `[slo_store.py:save_slo_state_file]` creates parent directories and writes `<state_file>.tmp.<pid>` before atomically replacing `<state_file>` (`%LOCALAPPDATA%\pmhost\slo_state.json` on Windows, `~/.local/state/pmhost/slo_state.json` on Linux, or `PMHOST_SLO_STATE_PATH`) via `os.replace`.
+- **Network Listener & GUI Windows**: `[web_server.py:main]` and `[slo_app.py:main]` bind a TCP listener (`127.0.0.1:8765` by default), and `[slo_app.py:main]` opens the system web browser unless `--no-browser` is passed; `[app.py:PmhostDesktopApp]` creates top-level `tkinter` GUI windows.
 
 ## Verification
 

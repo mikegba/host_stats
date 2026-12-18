@@ -1,11 +1,11 @@
 <#
 .SYNOPSIS
-    Registers or removes the host_stats Windows Scheduled Task (and optional PCP services)
-    so the host_stats web server (http://127.0.0.1:8765/) starts automatically at sign-in / boot.
+    Registers or removes the pmhost Windows Scheduled Task (and optional PCP services)
+    so the pmhost web server (http://127.0.0.1:8765/) starts automatically at sign-in / boot.
 
 .DESCRIPTION
-    Mirrors deploy/linux/host-stats.service on Windows:
-    - Runs from an isolated checkout ($env:LOCALAPPDATA\host-stats\app by default), not a
+    Mirrors deploy/linux/pmhost.service on Windows:
+    - Runs from an isolated checkout ($env:LOCALAPPDATA\pmhost\app by default), not a
       development working tree, so branch switches or unfinished edits never reach the
       running dashboards.
     - Binds strictly to 127.0.0.1:8765 (or -BindHost / -Port) with PYTHONUNBUFFERED=1.
@@ -15,8 +15,8 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$TaskName = "host_stats",
-    [string]$AppDir = (Join-Path $env:LOCALAPPDATA "host-stats\app"),
+    [string]$TaskName = "pmhost",
+    [string]$AppDir = (Join-Path $env:LOCALAPPDATA "pmhost\app"),
     [string]$PythonExe = (Get-Command python -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1),
     [string]$BindHost = "127.0.0.1",
     [int]$Port = 8765,
@@ -42,15 +42,15 @@ if (-not $PythonExe -or -not (Test-Path -LiteralPath $PythonExe)) {
     throw "Python executable not found. Pass -PythonExe C:\path\to\python.exe."
 }
 
-$WebServerModule = Join-Path $AppDir "host_stats\web_server.py"
+$WebServerModule = Join-Path $AppDir "pmhost\web_server.py"
 if (-not (Test-Path -LiteralPath $WebServerModule)) {
     throw "Checkout not found at '$AppDir' (expected '$WebServerModule'). See deploy/windows/README.md."
 }
 
-$LogDir = Join-Path $env:LOCALAPPDATA "host-stats\logs"
+$LogDir = Join-Path $env:LOCALAPPDATA "pmhost\logs"
 New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
 
-$ArgList = "-u -m host_stats.web_server --host $BindHost --port $Port"
+$ArgList = "-u -m pmhost.web_server --host $BindHost --port $Port"
 $Action = New-ScheduledTaskAction -Execute $PythonExe -Argument $ArgList -WorkingDirectory $AppDir
 $Trigger = if ($AtStartup) {
     New-ScheduledTaskTrigger -AtStartup
@@ -70,7 +70,7 @@ Register-ScheduledTask `
     -Action $Action `
     -Trigger $Trigger `
     -Settings $Settings `
-    -Description "host_stats host health and SLO dashboards (http://${BindHost}:${Port})" `
+    -Description "pmhost host health and SLO dashboards (http://${BindHost}:${Port})" `
     -Force | Out-Null
 
 if ($WithPcpServices) {

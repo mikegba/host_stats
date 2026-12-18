@@ -19,8 +19,8 @@ from unittest import mock
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
-from host_stats import collector as collector_mod  # noqa: E402
-from host_stats.pcp_catalog import (  # noqa: E402
+from pmhost import collector as collector_mod  # noqa: E402
+from pmhost.pcp_catalog import (  # noqa: E402
     LINUX_CATALOG_EXCLUDED,
     LINUX_CATALOG_OVERRIDES,
     PCP_METRIC_CATALOG,
@@ -31,7 +31,7 @@ from host_stats.pcp_catalog import (  # noqa: E402
 
 IS_LINUX = sys.platform.startswith("linux")
 if IS_LINUX:
-    from host_stats import linux_collector as lc  # noqa: E402  (imports pwd: Linux only)
+    from pmhost import linux_collector as lc  # noqa: E402  (imports pwd: Linux only)
 
 #: Keys the Windows backend emits per domain (from collector.py's _query_* return dicts).
 #: The Linux backend must emit at least these so the shared catalog, SLIs and UIs work.
@@ -254,7 +254,7 @@ class LinuxParserTest(unittest.TestCase):
     def test_process_display_name(self) -> None:
         name = lc.process_display_name
         self.assertEqual(name(b"/usr/bin/dockerd\x00-H\x00fd://\x00", "dockerd"), "dockerd")
-        self.assertEqual(name(b"/usr/bin/python3\x00-m\x00host_stats.web_server\x00", "MainThread"), "python3 host_stats.web_server")
+        self.assertEqual(name(b"/usr/bin/python3\x00-m\x00pmhost.web_server\x00", "MainThread"), "python3 pmhost.web_server")
         self.assertEqual(name(b"/usr/bin/python3\x00/opt/app/serve.py\x00--port\x008\x00", "python3"), "python3 serve.py")
         self.assertEqual(name(b"node\x00--max-old-space-size=4096\x00", "node"), "node")
         self.assertEqual(name(b"", "kworker/0:1"), "kworker/0:1", "kernel threads have no cmdline")

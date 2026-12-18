@@ -1,6 +1,6 @@
 # Draft issues for performancecopilot/pcp
 
-Two PCP defects found while porting host_stats to Linux. They are drafted here for the owner
+Two PCP defects found while porting pmhost to Linux. They are drafted here for the owner
 to file. Evidence was captured on 2026-12-10 with PCP 7.1.1, Linux 6.6 (WSL2), 20 CPUs.
 
 ---
@@ -33,7 +33,7 @@ The keep-alive request receives every chunk and the zero-length terminator (curl
 `Connection: close` request stops after the first chunk; curl exit 18 is "partial file".
 
 **Impact.** Clients that send `Connection: close` get truncated metrics, and some report an
-error. Python's `urllib` always does (`http.client.IncompleteRead`): host_stats's own pmproxy
+error. Python's `urllib` always does (`http.client.IncompleteRead`): pmhost's own pmproxy
 bridge hit this once its `/pmapi/fetch` reply grew past one chunk, and now uses `http.client`
 without the header. Prometheus keeps connections alive and is unaffected.
 
@@ -66,5 +66,5 @@ cut -f3 /proc/sys/fs/file-nr
 9223372036854775807
 ```
 
-**Expected.** A 64-bit type, or a documented sentinel for "unlimited". host_stats currently treats `vfs.files.max <= 0` as "no
+**Expected.** A 64-bit type, or a documented sentinel for "unlimited". pmhost currently treats `vfs.files.max <= 0` as "no
 ceiling" (`grafana/linux_rules.py`, `grafana/linux_dashboard.py`).

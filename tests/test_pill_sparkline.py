@@ -15,7 +15,7 @@ except ImportError:
 else:
     HAS_TK = True
 if HAS_TK:
-    from host_stats.app import sparkline_runs  # a missing helper must fail, not skip
+    from pmhost.app import sparkline_runs  # a missing helper must fail, not skip
 
 
 @unittest.skipUnless(HAS_TK, "tkinter is not available on this interpreter")

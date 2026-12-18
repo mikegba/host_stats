@@ -10,9 +10,9 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(REPO_ROOT / "tests"))
 
-from host_stats import collector as collector_mod  # noqa: E402
-from host_stats import pcp_bridge  # noqa: E402
-from host_stats.pcp_catalog import (  # noqa: E402
+from pmhost import collector as collector_mod  # noqa: E402
+from pmhost import pcp_bridge  # noqa: E402
+from pmhost.pcp_catalog import (  # noqa: E402
     LINUX_CATALOG_EXCLUDED,
     PCP_METRIC_CATALOG,
     evaluate_pmie_rules,

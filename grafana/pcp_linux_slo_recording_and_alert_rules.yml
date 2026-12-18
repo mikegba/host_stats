@@ -56,7 +56,7 @@ groups:
         expr: |
           (
             (max by(host) (0 * (
-              (min by(host) (min_over_time(up{job=~"pcp-pmproxy|host_stats"}[1m])) == 1)
+              (min by(host) (min_over_time(up{job=~"pcp-pmproxy|pmhost"}[1m])) == 1)
               and on(host) (max by(host) (max_over_time(pmcd_agent_status{instname=~"linux|proc"}[1m])) == 0)
             )) + 1)
             or on(host) (0 * max by(host) (max_over_time(hinv_ncpu[28d])))
@@ -125,7 +125,7 @@ groups:
             (max by(host) (0 * (
               (max by(host) (max_over_time(pmcd_cputime_per_pdu_in[1m])) < 500)
               and on(host) (
-                sum by(host) (rate(proc_psinfo_utime{instname=~".*(pmcd|pmie|pmlogger|pmproxy|host_stats).*"}[1m]) + rate(proc_psinfo_stime{instname=~".*(pmcd|pmie|pmlogger|pmproxy|host_stats).*"}[1m]))
+                sum by(host) (rate(proc_psinfo_utime{instname=~".*(pmcd|pmie|pmlogger|pmproxy|pmhost).*"}[1m]) + rate(proc_psinfo_stime{instname=~".*(pmcd|pmie|pmlogger|pmproxy|pmhost).*"}[1m]))
                 / 1000 / on(host) max by(host) (hinv_ncpu) < 0.02
               )
               and on(host) (sum by(host) (proc_memory_rss{instname=~".*(pmcd|pmie|pmlogger|pmproxy).*"}) < 262144)

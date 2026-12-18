@@ -9,7 +9,7 @@ import subprocess
 import unittest
 from pathlib import Path
 
-UI = Path(__file__).resolve().parent.parent / "host_stats" / "ui"
+UI = Path(__file__).resolve().parent.parent / "pmhost" / "ui"
 NODE = shutil.which("node")
 
 # Each builder is self-contained apart from these page globals.

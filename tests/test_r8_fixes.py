@@ -19,7 +19,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(REPO_ROOT / "tests"))
 
-from host_stats.pcp_catalog import evaluate_pmie_rules, evaluate_sli_sample  # noqa: E402
+from pmhost.pcp_catalog import evaluate_pmie_rules, evaluate_sli_sample  # noqa: E402
 from test_linux_collector import _minimal_snapshot  # noqa: E402
 
 LINUX = sys.platform.startswith("linux")
@@ -33,7 +33,7 @@ class UnownedSocketsTest(unittest.TestCase):
     """Finding 1: a socket no process holds is counted, not judged."""
 
     def test_unowned_sockets_are_counted_apart_from_unattributed(self) -> None:
-        from host_stats.pcp_catalog import socket_attribution
+        from pmhost.pcp_catalog import socket_attribution
 
         sockets = [
             {"pid": 10, "owner_hidden": False, "unowned": False},  # attributed
@@ -65,7 +65,7 @@ class UnownedSocketsTest(unittest.TestCase):
 
     @unittest.skipUnless(LINUX, "Linux backend")
     def test_live_accept_queue_sockets_are_unowned_and_held_ones_attributed(self) -> None:
-        from host_stats.collector import create_collector
+        from pmhost.collector import create_collector
 
         c = create_collector(history_len=60)
         srv = socket.socket()
@@ -85,14 +85,14 @@ class UnownedSocketsTest(unittest.TestCase):
         self.assertEqual(sorted(s.inode == 0 for s in dump), [False, True, True],
                          "two wait in the accept queue (inode 0); the accepted one has an inode")
         # The summary is over every live socket; judge the ones this test made.
-        from host_stats.linux_collector import socket_owner_hidden
+        from pmhost.linux_collector import socket_owner_hidden
         self.assertFalse(socket_owner_hidden(-1, os.geteuid(), 0, {os.geteuid()}), "inode 0 is never hidden")
         self.assertGreaterEqual(net["attribution"]["unowned"], 2)
 
     @unittest.skipUnless(LINUX, "Linux backend")
     def test_live_records_mark_queued_sockets_unowned(self) -> None:
-        import host_stats.linux_collector as lc
-        from host_stats.collector import create_collector
+        import pmhost.linux_collector as lc
+        from pmhost.collector import create_collector
 
         c = create_collector(history_len=60)
         srv = socket.socket()
@@ -130,7 +130,7 @@ class LateOwnerNamesTest(unittest.TestCase):
     """Finding 2: an owner that started after the process scan is resolved, not unattributed."""
 
     def test_missing_pids_are_looked_up_once_and_named(self) -> None:
-        from host_stats.pcp_catalog import resolve_late_names, socket_attribution
+        from pmhost.pcp_catalog import resolve_late_names, socket_attribution
 
         sockets = [
             {"pid": 10, "process": "known"},
@@ -153,7 +153,7 @@ class LateOwnerNamesTest(unittest.TestCase):
         self.assertEqual(socket_attribution(sockets, set(names))["unattributed"], 1, "only the exited one")
 
     def test_no_lookup_when_every_pid_is_known(self) -> None:
-        from host_stats.pcp_catalog import resolve_late_names
+        from pmhost.pcp_catalog import resolve_late_names
 
         lookup = mock.Mock(return_value={})
         resolve_late_names([{"pid": 10}, {"pid": -1}, {"pid": 0}], {10: "a"}, lookup)
@@ -161,8 +161,8 @@ class LateOwnerNamesTest(unittest.TestCase):
 
     @unittest.skipUnless(LINUX, "Linux backend")
     def test_live_socket_of_a_process_missing_from_the_map_is_attributed(self) -> None:
-        import host_stats.linux_collector as lc
-        from host_stats.collector import create_collector
+        import pmhost.linux_collector as lc
+        from pmhost.collector import create_collector
 
         me = os.getpid()
         self.assertIn(me, lc.read_process_names({me, 2**22 + 12345}), "this process is readable")
@@ -199,7 +199,7 @@ class LateOwnerNamesTest(unittest.TestCase):
 @unittest.skipUnless(sys.platform == "win32", "Windows backend")
 class WindowsLateOwnerNamesTest(unittest.TestCase):
     def test_fresh_snapshot_names_this_process_and_omits_a_missing_pid(self) -> None:
-        from host_stats.collector import create_collector
+        from pmhost.collector import create_collector
 
         c = create_collector(history_len=60)
         try:
@@ -233,7 +233,7 @@ class ModelledPsiTest(unittest.TestCase):
 
     def test_pill_prefix_follows_provenance(self) -> None:
         try:
-            from host_stats.app import psi_prefix
+            from pmhost.app import psi_prefix
         except ImportError as exc:  # tkinter missing on this interpreter
             self.skipTest(f"pill needs tkinter: {exc}")
         self.assertEqual(psi_prefix(self._snap("synthesized: model", "synthesized: model")), "Modelled ")
@@ -244,7 +244,7 @@ class LensRuleWithUnjudgedSliTest(unittest.TestCase):
     """Finding 4: a sample with an unjudged SLI is not a good lens sample."""
 
     def test_unjudged_sli_makes_the_lens_sample_unknown_unless_one_is_bad(self) -> None:
-        from host_stats.collector import lens_sample_state
+        from pmhost.collector import lens_sample_state
 
         self.assertIsNone(lens_sample_state([True, None, True]))
         self.assertIs(lens_sample_state([True, None, False]), False)
@@ -255,7 +255,7 @@ class BridgeStopOnPollerThreadTest(unittest.TestCase):
     """Finding 5: stop() called on the poller thread does not try to join itself."""
 
     def test_stop_from_the_poller_thread_raises_nothing(self) -> None:
-        from host_stats.pcp_bridge import PmproxyBridge
+        from pmhost.pcp_bridge import PmproxyBridge
 
         bridge = PmproxyBridge(base_url="http://127.0.0.1:9", identity=("x", "h"))
         raised = []
@@ -282,7 +282,7 @@ class BridgeValueChecksTest(unittest.TestCase):
         }
 
     def test_bad_values_reject_the_reply(self) -> None:
-        from host_stats.pcp_bridge import BridgeReplyError, summarise
+        from pmhost.pcp_bridge import BridgeReplyError, summarise
 
         for numrules in ("many", 1e308, -1, 1.5, True, math.nan, math.inf, 2**32, [1], None):
             with self.subTest(numrules=numrules), self.assertRaises(BridgeReplyError):
@@ -294,7 +294,7 @@ class BridgeValueChecksTest(unittest.TestCase):
             summarise(self._values(3, true="7"), {}, {}, (0.0, self._values(3)), 1.0)
 
     def test_whole_floats_and_negative_status_are_accepted(self) -> None:
-        from host_stats.pcp_bridge import describe, summarise
+        from pmhost.pcp_bridge import describe, summarise
 
         block = summarise(self._values(33.0, status=-5), {1: "linux"}, {}, (0.0, self._values(33)), 2.0)
         self.assertEqual(block["pmie"][0]["rules"], 33)
@@ -304,7 +304,7 @@ class BridgeValueChecksTest(unittest.TestCase):
         self.assertIn("33 rules", describe(block))
 
     def test_poll_publishes_a_bad_value_as_error(self) -> None:
-        from host_stats.pcp_bridge import PmproxyBridge, describe
+        from pmhost.pcp_bridge import PmproxyBridge, describe
 
         def fetch(url):
             if "/pmapi/context" in url:
@@ -321,7 +321,7 @@ class BridgeValueChecksTest(unittest.TestCase):
         self.assertTrue(describe(block).startswith("PCP pmproxy: error"))
 
     def test_docstring_lists_error_and_urllib_request_is_gone(self) -> None:
-        import host_stats.pcp_bridge as pb
+        import pmhost.pcp_bridge as pb
 
         self.assertIn("``error``", pb.__doc__)
         source = Path(pb.__file__).read_text(encoding="utf-8")
@@ -333,7 +333,7 @@ class UnknownShareOverWindowTest(unittest.TestCase):
     """Finding 7: Unknown Share is a share of the 1440-minute window."""
 
     def test_minutes_not_held_count_as_unknown(self) -> None:
-        from host_stats.collector import SLO_WINDOW_MIN, unknown_share_pct
+        from pmhost.collector import SLO_WINDOW_MIN, unknown_share_pct
 
         self.assertEqual(SLO_WINDOW_MIN, 1440)
         self.assertEqual(unknown_share_pct([1, 1]), round(100.0 * 1438 / 1440, 2))
@@ -344,7 +344,7 @@ class UnknownShareOverWindowTest(unittest.TestCase):
 
     @unittest.skipUnless(LINUX or sys.platform == "win32", "needs a collector backend")
     def test_fresh_collector_reports_almost_all_unknown(self) -> None:
-        from host_stats.collector import create_collector
+        from pmhost.collector import create_collector
 
         c = create_collector(history_len=60)
         try:
@@ -359,7 +359,7 @@ class HostHeaderGuardTest(unittest.TestCase):
     """Finding 8: a request naming another host (DNS rebinding) is refused."""
 
     def test_allowed_names_and_host_parsing(self) -> None:
-        from host_stats.web_server import allowed_hosts, host_header_name
+        from pmhost.web_server import allowed_hosts, host_header_name
 
         self.assertEqual(allowed_hosts("127.0.0.1"), frozenset({"localhost", "127.0.0.1", "::1"}))
         self.assertEqual(allowed_hosts("0.0.0.0", ["Box.LAN", " "]),
@@ -374,7 +374,7 @@ class HostHeaderGuardTest(unittest.TestCase):
     @unittest.skipUnless(LINUX or sys.platform == "win32", "needs a collector backend")
     def test_server_refuses_a_foreign_host_and_serves_loopback(self) -> None:
         from _http_harness import loopback_http_server
-        from host_stats import web_server
+        from pmhost import web_server
 
         with loopback_http_server(web_server.StatsHandler, web_server.ResilientThreadingHTTPServer) as srv:
             port = srv.server_address[1]
@@ -402,7 +402,7 @@ class HostHeaderGuardTest(unittest.TestCase):
     @unittest.skipUnless(LINUX or sys.platform == "win32", "needs a collector backend")
     def test_offline_tailwind_bundle_and_csp_headers(self) -> None:
         from _http_harness import loopback_http_server
-        from host_stats import web_server
+        from pmhost import web_server
 
         for ui_path in (web_server._UI_PILL_PATH, web_server._UI_SLO_PATH):
             html_text = ui_path.read_text(encoding="utf-8")

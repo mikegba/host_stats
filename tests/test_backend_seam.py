@@ -9,7 +9,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
-from host_stats.collector import HostTelemetryCollector  # noqa: E402
+from pmhost.collector import HostTelemetryCollector  # noqa: E402
 
 SEAM = ("_init_platform", "_self_rss_bytes", "platform_info", "_query_cpu", "_query_memory",
         "_query_disks_and_procs", "_query_network_and_sockets", "_update_psi_and_load")
@@ -22,7 +22,7 @@ class SeamTest(unittest.TestCase):
 
     def test_windows_backend_implements_the_whole_seam(self) -> None:
         # Importable on any OS (ctypes.wintypes is pure Python); constructing it needs Windows.
-        from host_stats.windows_collector import WindowsHostTelemetryCollector
+        from pmhost.windows_collector import WindowsHostTelemetryCollector
 
         self.assertTrue(issubclass(WindowsHostTelemetryCollector, HostTelemetryCollector))
         missing = [m for m in SEAM if getattr(WindowsHostTelemetryCollector, m) is getattr(HostTelemetryCollector, m)]
@@ -30,7 +30,7 @@ class SeamTest(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "linux_collector imports pwd")
     def test_linux_backend_implements_the_whole_seam(self) -> None:
-        from host_stats.linux_collector import LinuxHostTelemetryCollector
+        from pmhost.linux_collector import LinuxHostTelemetryCollector
 
         missing = [m for m in SEAM if getattr(LinuxHostTelemetryCollector, m) is getattr(HostTelemetryCollector, m)]
         self.assertEqual(missing, [])
@@ -39,7 +39,7 @@ class SeamTest(unittest.TestCase):
 @unittest.skipUnless(sys.platform.startswith("linux"), "needs the Linux backend")
 class LinuxNoPsiFallbackTest(unittest.TestCase):
     def test_kernel_without_psi_uses_the_shared_model(self) -> None:
-        from host_stats.collector import create_collector
+        from pmhost.collector import create_collector
 
         coll = create_collector(history_len=60)
         coll._has_kernel_psi = False

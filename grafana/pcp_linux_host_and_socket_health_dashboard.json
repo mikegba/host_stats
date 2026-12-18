@@ -53,7 +53,7 @@
       "title": "SLI/SLO & Runbook Guide",
       "tooltip": "Open the Linux Host & Per-Socket SLI/SLO & Runbook Design Specification",
       "type": "link",
-      "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md"
+      "url": "https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md"
     },
     {
       "asDropdown": false,
@@ -65,7 +65,7 @@
       "title": "Severity Glossary",
       "tooltip": "Unified 4-Level Severity Scale & Term Glossary",
       "type": "link",
-      "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#glossary-and-unified-severity-scale"
+      "url": "https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#glossary-and-unified-severity-scale"
     },
     {
       "asDropdown": false,
@@ -74,8 +74,8 @@
       "keepTime": false,
       "tags": [],
       "targetBlank": true,
-      "title": "Live host_stats UI (:8765)",
-      "tooltip": "Open the companion host_stats Desktop/Web Telemetry UI",
+      "title": "Live pmhost UI (:8765)",
+      "tooltip": "Open the companion pmhost Desktop/Web Telemetry UI",
       "type": "link",
       "url": "http://127.0.0.1:8765/"
     }
@@ -95,7 +95,7 @@
           "showLineNumbers": false,
           "showMiniMap": false
         },
-        "content": "### Linux Host & Per-Socket Health Dashboard (`pmdalinux` Domain 60 + `pmdaproc` + `pmdasockets` \u2022 4K 16:9 Widescreen Layout)\n**Audience:** On-call engineer, incident commander, platform/service owner \u00b7 **Question Answered:** *Are we meeting user expectations (`% of good minutes`), what is this host's verdict, which subsystem is hurting, and which process or TCP socket is causing it?* \u00b7 **Time Zone:** Local (`Australia/Melbourne` AEDT/AEST) + `UTC` \u00b7 **Native Resolution:** `10s` PCP / `1m` Incident View (`180` points over `3h`) \u00b7 **90d SLO Range:** `4h` step\n\n\ud83d\udcd6 **[Unified Severity Glossary (Critical \u00b7 Warning \u00b7 Watch \u00b7 OK \u00b7 Unknown)](https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#glossary-and-unified-severity-scale)** \u00b7 \ud83d\udcd8 **[SLI/SLO & Runbook Specification](https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md)** \u00b7 \ud83d\udda5\ufe0f **[Live `host_stats` Micro-Widget & Flyout UI](http://127.0.0.1:8765/)**",
+        "content": "### Linux Host & Per-Socket Health Dashboard (`pmdalinux` Domain 60 + `pmdaproc` + `pmdasockets` \u2022 4K 16:9 Widescreen Layout)\n**Audience:** On-call engineer, incident commander, platform/service owner \u00b7 **Question Answered:** *Are we meeting user expectations (`% of good minutes`), what is this host's verdict, which subsystem is hurting, and which process or TCP socket is causing it?* \u00b7 **Time Zone:** Local (`Australia/Melbourne` AEDT/AEST) + `UTC` \u00b7 **Native Resolution:** `10s` PCP / `1m` Incident View (`180` points over `3h`) \u00b7 **90d SLO Range:** `4h` step\n\n\ud83d\udcd6 **[Unified Severity Glossary (Critical \u00b7 Warning \u00b7 Watch \u00b7 OK \u00b7 Unknown)](https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#glossary-and-unified-severity-scale)** \u00b7 \ud83d\udcd8 **[SLI/SLO & Runbook Specification](https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md)** \u00b7 \ud83d\udda5\ufe0f **[Live `pmhost` Micro-Widget & Flyout UI](http://127.0.0.1:8765/)**",
         "mode": "markdown"
       },
       "title": "0. Header \u2014 Purpose, Audience, Time Zone & Navigation",
@@ -106,7 +106,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Subtitle: Telemetry freshness (<=30s), PSI availability, and whether per-socket tcp_info data (pmdasockets) is present | Bad direction: Stale (>30s) -> Grey Unknown; host-wide only -> Watch.\nPCP Metrics: kernel.all.uptime, network.persocket.round_trip.rtt\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-0-header-and-coverage-interlock",
+      "description": "Subtitle: Telemetry freshness (<=30s), PSI availability, and whether per-socket tcp_info data (pmdasockets) is present | Bad direction: Stale (>30s) -> Grey Unknown; host-wide only -> Watch.\nPCP Metrics: kernel.all.uptime, network.persocket.round_trip.rtt\n\nRunbook: https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-0-header-and-coverage-interlock",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -176,7 +176,7 @@
       "links": [
         {
           "title": "Evidence & Runbook",
-          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-0-header-and-coverage-interlock",
+          "url": "https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-0-header-and-coverage-interlock",
           "targetBlank": true
         }
       ],
@@ -213,7 +213,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Subtitle: Good minutes as a % of judged minutes over rolling 28d (40,320m), shown over 90d at 4h step | Bad direction: Below 99.5% dashed objective line.\nLens A (Availability & Resilience): Pipeline + Host Compute/Mem/Disk + Per-Socket Transport (`slo:pcp_linux_lens_a_availability:compliance_28d_pct`).\nLens B (Functional Intent & Value): 6-Domain Completeness + Same-Minute Process/Socket Attribution + tcp_info Fidelity (`slo:pcp_linux_lens_b_intent:compliance_28d_pct`).\nNote: Fixed y-axis 98.5%..100% (documented exception to zero-based axis rule so 99.5% objective is clearly visible).\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-1-slo-compliance-and-error-budget",
+      "description": "Subtitle: Good minutes as a % of judged minutes over rolling 28d (40,320m), shown over 90d at 4h step | Bad direction: Below 99.5% dashed objective line.\nLens A (Availability & Resilience): Pipeline + Host Compute/Mem/Disk + Per-Socket Transport (`slo:pcp_linux_lens_a_availability:compliance_28d_pct`).\nLens B (Functional Intent & Value): 6-Domain Completeness + Same-Minute Process/Socket Attribution + tcp_info Fidelity (`slo:pcp_linux_lens_b_intent:compliance_28d_pct`).\nNote: Fixed y-axis 98.5%..100% (documented exception to zero-based axis rule so 99.5% objective is clearly visible).\n\nRunbook: https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-1-slo-compliance-and-error-budget",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -277,7 +277,7 @@
       "links": [
         {
           "title": "Open Subsystem Runbook & Metric Specification",
-          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-1-slo-compliance-and-error-budget",
+          "url": "https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-1-slo-compliance-and-error-budget",
           "targetBlank": true
         }
       ],
@@ -335,7 +335,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Subtitle: Remaining error budget in integer minutes (201m allowed at 99.5% over 40,320m; recovers as bad minutes age past 28d) | Bad direction: <= 0 minutes.\nPCP Recording Rules: slo:pcp_linux_lens_a_availability:budget_remaining_28d_min, slo:pcp_linux_lens_b_intent:budget_remaining_28d_min\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-1-slo-compliance-and-error-budget",
+      "description": "Subtitle: Remaining error budget in integer minutes (201m allowed at 99.5% over 40,320m; recovers as bad minutes age past 28d) | Bad direction: <= 0 minutes.\nPCP Recording Rules: slo:pcp_linux_lens_a_availability:budget_remaining_28d_min, slo:pcp_linux_lens_b_intent:budget_remaining_28d_min\n\nRunbook: https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-1-slo-compliance-and-error-budget",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -399,7 +399,7 @@
       "links": [
         {
           "title": "Open Subsystem Runbook & Metric Specification",
-          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-1-slo-compliance-and-error-budget",
+          "url": "https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-1-slo-compliance-and-error-budget",
           "targetBlank": true
         }
       ],
@@ -457,7 +457,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Subtitle: Count of bad minutes per 5m bucket over the active incident window, aligned with impact graphs below | Bad direction: higher (>=1 bad min in 5m + >=4 in 1h pages Fast Burn).\nPCP Recording Rules: slo:pcp_linux_lens_a_availability:bad_min_5m, slo:pcp_linux_lens_b_intent:bad_min_5m\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#multi-window-burn-rate-alerting",
+      "description": "Subtitle: Count of bad minutes per 5m bucket over the active incident window, aligned with impact graphs below | Bad direction: higher (>=1 bad min in 5m + >=4 in 1h pages Fast Burn).\nPCP Recording Rules: slo:pcp_linux_lens_a_availability:bad_min_5m, slo:pcp_linux_lens_b_intent:bad_min_5m\n\nRunbook: https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#multi-window-burn-rate-alerting",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -521,7 +521,7 @@
       "links": [
         {
           "title": "Open Subsystem Runbook & Metric Specification",
-          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#multi-window-burn-rate-alerting",
+          "url": "https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#multi-window-burn-rate-alerting",
           "targetBlank": true
         }
       ],
@@ -568,7 +568,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Subtitle: All 10 SLIs (SLI-A1..A7 Availability + SLI-B1..B3 Intent) with 28d % Good Minutes, Budget Left (min), Last-1h Bad Mins, and Unknown Share % (>5% = Low Confidence) | Bad direction: lower compliance or >5% unknown.\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#sli-and-slo-registry-table",
+      "description": "Subtitle: All 10 SLIs (SLI-A1..A7 Availability + SLI-B1..B3 Intent) with 28d % Good Minutes, Budget Left (min), Last-1h Bad Mins, and Unknown Share % (>5% = Low Confidence) | Bad direction: lower compliance or >5% unknown.\n\nRunbook: https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#sli-and-slo-registry-table",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -611,7 +611,7 @@
       "links": [
         {
           "title": "Attribution & SLO Runbook",
-          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#sli-and-slo-registry-table",
+          "url": "https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#sli-and-slo-registry-table",
           "targetBlank": true
         }
       ],
@@ -657,7 +657,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Subtitle: Overall host resource impact verdict with 30s staleness interlock | Bad direction: Warning (3) or Critical (4); Grey Unknown (0) if stale >30s.\nPCP Metrics: kernel.all.pressure.{cpu,memory,io}.*.total, mem.util.available, mem.util.swap{Total,Free}, filesys.full\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-2-verdict-strip-and-staleness-interlock",
+      "description": "Subtitle: Overall host resource impact verdict with 30s staleness interlock | Bad direction: Warning (3) or Critical (4); Grey Unknown (0) if stale >30s.\nPCP Metrics: kernel.all.pressure.{cpu,memory,io}.*.total, mem.util.available, mem.util.swap{Total,Free}, filesys.full\n\nRunbook: https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-2-verdict-strip-and-staleness-interlock",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -755,7 +755,7 @@
       "links": [
         {
           "title": "Evidence & Runbook",
-          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-2-verdict-strip-and-staleness-interlock",
+          "url": "https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-2-verdict-strip-and-staleness-interlock",
           "targetBlank": true
         }
       ],
@@ -792,7 +792,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Subtitle: Is the observability service (pmcd, pmdalinux, pmdaproc, pmdasockets, pmie, host_stats) alive, fresh, and <2% CPU overhead? | Bad direction: Warning/Critical.\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#lens-a-availability-and-resilience-slis",
+      "description": "Subtitle: Is the observability service (pmcd, pmdalinux, pmdaproc, pmdasockets, pmie, pmhost) alive, fresh, and <2% CPU overhead? | Bad direction: Warning/Critical.\n\nRunbook: https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#lens-a-availability-and-resilience-slis",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -890,7 +890,7 @@
       "links": [
         {
           "title": "Evidence & Runbook",
-          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#lens-a-availability-and-resilience-slis",
+          "url": "https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#lens-a-availability-and-resilience-slis",
           "targetBlank": true
         }
       ],
@@ -927,7 +927,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Subtitle: Did the system deliver all 6 domains, attribute culprit processes/sockets in the same minute, and carry a measured RTT on established sockets? | Bad direction: Warning/Critical.\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#lens-b-functional-intent-and-value-slis",
+      "description": "Subtitle: Did the system deliver all 6 domains, attribute culprit processes/sockets in the same minute, and carry a measured RTT on established sockets? | Bad direction: Warning/Critical.\n\nRunbook: https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#lens-b-functional-intent-and-value-slis",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1025,7 +1025,7 @@
       "links": [
         {
           "title": "Evidence & Runbook",
-          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#lens-b-functional-intent-and-value-slis",
+          "url": "https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#lens-b-functional-intent-and-value-slis",
           "targetBlank": true
         }
       ],
@@ -1082,7 +1082,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Subtitle: Rate of kernel.all.pressure.memory.{some,full}.total as % of wall time | Bad direction: higher (Watch >=1% some, Critical >=10% some or any non-zero full).\nPCP Metrics: kernel.all.pressure.memory.some.total, kernel.all.pressure.memory.full.total (microsecond counters: % = rate / 1e4)\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-3-summary-signals-and-psi-pressure",
+      "description": "Subtitle: Rate of kernel.all.pressure.memory.{some,full}.total as % of wall time | Bad direction: higher (Watch >=1% some, Critical >=10% some or any non-zero full).\nPCP Metrics: kernel.all.pressure.memory.some.total, kernel.all.pressure.memory.full.total (microsecond counters: % = rate / 1e4)\n\nRunbook: https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-3-summary-signals-and-psi-pressure",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1146,7 +1146,7 @@
       "links": [
         {
           "title": "Open Subsystem Runbook & Metric Specification",
-          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-3-summary-signals-and-psi-pressure",
+          "url": "https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-3-summary-signals-and-psi-pressure",
           "targetBlank": true
         }
       ],
@@ -1193,7 +1193,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Subtitle: Rate of kernel.all.pressure.cpu.some.total and kernel.all.pressure.irq.full.total as % of wall time (irq+softirq share of CPU where /proc/pressure/irq is absent) | Bad direction: higher (Warning >=5%, Critical >=25% CPU some or >=15% IRQ full).\nPCP Metrics: kernel.all.pressure.cpu.some.total, kernel.all.pressure.irq.full.total, kernel.all.cpu.intr (Rules: PSI-01, PSI-04)\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-3-summary-signals-and-psi-pressure",
+      "description": "Subtitle: Rate of kernel.all.pressure.cpu.some.total and kernel.all.pressure.irq.full.total as % of wall time (irq+softirq share of CPU where /proc/pressure/irq is absent) | Bad direction: higher (Warning >=5%, Critical >=25% CPU some or >=15% IRQ full).\nPCP Metrics: kernel.all.pressure.cpu.some.total, kernel.all.pressure.irq.full.total, kernel.all.cpu.intr (Rules: PSI-01, PSI-04)\n\nRunbook: https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-3-summary-signals-and-psi-pressure",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1257,7 +1257,7 @@
       "links": [
         {
           "title": "Open Subsystem Runbook & Metric Specification",
-          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-3-summary-signals-and-psi-pressure",
+          "url": "https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-3-summary-signals-and-psi-pressure",
           "targetBlank": true
         }
       ],
@@ -1304,7 +1304,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Subtitle: Rate of kernel.all.pressure.io.{some,full}.total as % of wall time | Bad direction: higher (Warning >=10% some, Critical >=40% some or >=20% full).\nPCP Metrics: kernel.all.pressure.io.some.total, kernel.all.pressure.io.full.total (microsecond counters: % = rate / 1e4; Rule: PSI-03)\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-3-summary-signals-and-psi-pressure",
+      "description": "Subtitle: Rate of kernel.all.pressure.io.{some,full}.total as % of wall time | Bad direction: higher (Warning >=10% some, Critical >=40% some or >=20% full).\nPCP Metrics: kernel.all.pressure.io.some.total, kernel.all.pressure.io.full.total (microsecond counters: % = rate / 1e4; Rule: PSI-03)\n\nRunbook: https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-3-summary-signals-and-psi-pressure",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1368,7 +1368,7 @@
       "links": [
         {
           "title": "Open Subsystem Runbook & Metric Specification",
-          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-3-summary-signals-and-psi-pressure",
+          "url": "https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-3-summary-signals-and-psi-pressure",
           "targetBlank": true
         }
       ],
@@ -1415,7 +1415,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Subtitle: Major page faults (pages read from disk to satisfy a fault) and swap-in pages per second | Bad direction: higher (Warning >=50 pages/s, Critical >=250 pages/s under memory pressure, Rule MEM-03).\nPCP Metrics: mem.vmstat.pgmajfault, mem.vmstat.pswpin\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4a-memory-impact",
+      "description": "Subtitle: Major page faults (pages read from disk to satisfy a fault) and swap-in pages per second | Bad direction: higher (Warning >=50 pages/s, Critical >=250 pages/s under memory pressure, Rule MEM-03).\nPCP Metrics: mem.vmstat.pgmajfault, mem.vmstat.pswpin\n\nRunbook: https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4a-memory-impact",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1479,7 +1479,7 @@
       "links": [
         {
           "title": "Open Subsystem Runbook & Metric Specification",
-          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4a-memory-impact",
+          "url": "https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4a-memory-impact",
           "targetBlank": true
         }
       ],
@@ -1526,7 +1526,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Subtitle: Dirty pages waiting to be written back, and pages under active writeback, as % of RAM | Bad direction: higher (Warning >=10% of RAM, Critical >=15% of RAM, Rule MEM-06).\nPCP Metrics: mem.util.dirty, mem.util.writeback, mem.physmem\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4a-memory-impact",
+      "description": "Subtitle: Dirty pages waiting to be written back, and pages under active writeback, as % of RAM | Bad direction: higher (Warning >=10% of RAM, Critical >=15% of RAM, Rule MEM-06).\nPCP Metrics: mem.util.dirty, mem.util.writeback, mem.physmem\n\nRunbook: https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4a-memory-impact",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1590,7 +1590,7 @@
       "links": [
         {
           "title": "Open Subsystem Runbook & Metric Specification",
-          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4a-memory-impact",
+          "url": "https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4a-memory-impact",
           "targetBlank": true
         }
       ],
@@ -1637,7 +1637,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Subtitle: Allocation stalls per second \u2014 tasks forced to reclaim memory themselves because kswapd could not keep up (the Linux signal of working-set trimming under pressure) | Bad direction: higher (Warning >=1/s, Critical >=10/s, Rule PSI-02).\nPCP Metrics: mem.vmstat.allocstall_{normal,movable,dma32}\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4a-memory-impact",
+      "description": "Subtitle: Allocation stalls per second \u2014 tasks forced to reclaim memory themselves because kswapd could not keep up (the Linux signal of working-set trimming under pressure) | Bad direction: higher (Warning >=1/s, Critical >=10/s, Rule PSI-02).\nPCP Metrics: mem.vmstat.allocstall_{normal,movable,dma32}\n\nRunbook: https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4a-memory-impact",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1700,7 +1700,7 @@
       "links": [
         {
           "title": "Open Subsystem Runbook & Metric Specification",
-          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4a-memory-impact",
+          "url": "https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4a-memory-impact",
           "targetBlank": true
         }
       ],
@@ -1738,7 +1738,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Subtitle: Unreclaimable and reclaimable kernel slab as % of RAM | Bad direction: higher or steady upward slope of unreclaimable slab (Warning >=10% RAM, Critical >=15% RAM, Rule MEM-04).\nPCP Metrics: mem.util.slabUnreclaimable, mem.util.slabReclaimable, mem.physmem\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4a-memory-impact",
+      "description": "Subtitle: Unreclaimable and reclaimable kernel slab as % of RAM | Bad direction: higher or steady upward slope of unreclaimable slab (Warning >=10% RAM, Critical >=15% RAM, Rule MEM-04).\nPCP Metrics: mem.util.slabUnreclaimable, mem.util.slabReclaimable, mem.physmem\n\nRunbook: https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4a-memory-impact",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1802,7 +1802,7 @@
       "links": [
         {
           "title": "Open Subsystem Runbook & Metric Specification",
-          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4a-memory-impact",
+          "url": "https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4a-memory-impact",
           "targetBlank": true
         }
       ],
@@ -1849,7 +1849,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Subtitle: Host-wide softirq (deferred interrupt work), hardirq and hypervisor steal (vCPU runnable but not scheduled) as % of total CPU capacity | Bad direction: higher (interrupts: Warning >=8%, Critical >=15%, Rule CPU-02; steal: >10% breaches SLI-A4, Rule CPU-STEAL).\nPCP Metrics: kernel.all.cpu.irq.soft, kernel.all.cpu.irq.hard, kernel.all.cpu.steal (millisecond counters)\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4b-cpu-impact",
+      "description": "Subtitle: Host-wide softirq (deferred interrupt work), hardirq and hypervisor steal (vCPU runnable but not scheduled) as % of total CPU capacity | Bad direction: higher (interrupts: Warning >=8%, Critical >=15%, Rule CPU-02; steal: >10% breaches SLI-A4, Rule CPU-STEAL).\nPCP Metrics: kernel.all.cpu.irq.soft, kernel.all.cpu.irq.hard, kernel.all.cpu.steal (millisecond counters)\n\nRunbook: https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4b-cpu-impact",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1913,7 +1913,7 @@
       "links": [
         {
           "title": "Open Subsystem Runbook & Metric Specification",
-          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4b-cpu-impact",
+          "url": "https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4b-cpu-impact",
           "targetBlank": true
         }
       ],
@@ -1969,7 +1969,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Subtitle: Per-CPU softirq + hardirq % for the top CPUs vs the median CPU. Diagnostic only: IRQ affinity often pins NIC receive softirq to one CPU by design, so the CPU verdict is PSI-led | Bad direction: any single CPU >=40% sustained (Rule CPU-02).\nPCP Metrics: kernel.percpu.cpu.irq.soft, kernel.percpu.cpu.irq.hard\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4b-cpu-impact",
+      "description": "Subtitle: Per-CPU softirq + hardirq % for the top CPUs vs the median CPU. Diagnostic only: IRQ affinity often pins NIC receive softirq to one CPU by design, so the CPU verdict is PSI-led | Bad direction: any single CPU >=40% sustained (Rule CPU-02).\nPCP Metrics: kernel.percpu.cpu.irq.soft, kernel.percpu.cpu.irq.hard\n\nRunbook: https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4b-cpu-impact",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -2033,7 +2033,7 @@
       "links": [
         {
           "title": "Open Subsystem Runbook & Metric Specification",
-          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4b-cpu-impact",
+          "url": "https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4b-cpu-impact",
           "targetBlank": true
         }
       ],
@@ -2080,7 +2080,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Subtitle: Runnable tasks divided by logical CPUs + 1m load per CPU (Linux load also counts uninterruptible D-state tasks) | Bad direction: higher (Warning >=1.0/CPU, Critical >=2.0/CPU, Rule CPU-05).\nPCP Metrics: kernel.all.runnable, hinv.ncpu, kernel.all.load\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4b-cpu-impact",
+      "description": "Subtitle: Runnable tasks divided by logical CPUs + 1m load per CPU (Linux load also counts uninterruptible D-state tasks) | Bad direction: higher (Warning >=1.0/CPU, Critical >=2.0/CPU, Rule CPU-05).\nPCP Metrics: kernel.all.runnable, hinv.ncpu, kernel.all.load\n\nRunbook: https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4b-cpu-impact",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -2144,7 +2144,7 @@
       "links": [
         {
           "title": "Open Subsystem Runbook & Metric Specification",
-          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4b-cpu-impact",
+          "url": "https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4b-cpu-impact",
           "targetBlank": true
         }
       ],
@@ -2191,7 +2191,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Subtitle: P50 (median) and P01 (slowest) CPU clock as % of the highest clock seen in 24h. PCP has no nominal-max metric; on VMs /proc/cpuinfo MHz is static, so this stays at 100% | Bad direction: lower (<85% Watch, <75% Critical under load, Rule CPU-06).\nPCP Metrics: hinv.cpu.clock\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4b-cpu-impact",
+      "description": "Subtitle: P50 (median) and P01 (slowest) CPU clock as % of the highest clock seen in 24h. PCP has no nominal-max metric; on VMs /proc/cpuinfo MHz is static, so this stays at 100% | Bad direction: lower (<85% Watch, <75% Critical under load, Rule CPU-06).\nPCP Metrics: hinv.cpu.clock\n\nRunbook: https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4b-cpu-impact",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -2255,7 +2255,7 @@
       "links": [
         {
           "title": "Open Subsystem Runbook & Metric Specification",
-          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4b-cpu-impact",
+          "url": "https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4b-cpu-impact",
           "targetBlank": true
         }
       ],
@@ -2302,7 +2302,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Subtitle: Separate Read mode \u2014 P50 (median) and P99 (tail) of per-device mean read latency alongside each device's counter-derived mean (explicitly labelled 'mean' per Guide p.5) | Bad direction: higher (Warning >=15ms, Critical >=35ms).\nPCP Metrics: disk.dev.read_rawactive (ms counter), disk.dev.read\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4c-storage-impact",
+      "description": "Subtitle: Separate Read mode \u2014 P50 (median) and P99 (tail) of per-device mean read latency alongside each device's counter-derived mean (explicitly labelled 'mean' per Guide p.5) | Bad direction: higher (Warning >=15ms, Critical >=35ms).\nPCP Metrics: disk.dev.read_rawactive (ms counter), disk.dev.read\n\nRunbook: https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4c-storage-impact",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -2366,7 +2366,7 @@
       "links": [
         {
           "title": "Open Subsystem Runbook & Metric Specification",
-          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4c-storage-impact",
+          "url": "https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4c-storage-impact",
           "targetBlank": true
         }
       ],
@@ -2422,7 +2422,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Subtitle: Separate Write mode \u2014 P50 (median) and P99 (tail) of per-device mean write latency alongside each device's counter-derived mean (explicitly labelled 'mean' per Guide p.5) | Bad direction: higher (Warning >=15ms, Critical >=35ms).\nPCP Metrics: disk.dev.write_rawactive (ms counter), disk.dev.write\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4c-storage-impact",
+      "description": "Subtitle: Separate Write mode \u2014 P50 (median) and P99 (tail) of per-device mean write latency alongside each device's counter-derived mean (explicitly labelled 'mean' per Guide p.5) | Bad direction: higher (Warning >=15ms, Critical >=35ms).\nPCP Metrics: disk.dev.write_rawactive (ms counter), disk.dev.write\n\nRunbook: https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4c-storage-impact",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -2486,7 +2486,7 @@
       "links": [
         {
           "title": "Open Subsystem Runbook & Metric Specification",
-          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4c-storage-impact",
+          "url": "https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4c-storage-impact",
           "targetBlank": true
         }
       ],
@@ -2542,7 +2542,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Subtitle: Time-weighted mean request queue depth per device (disk.dev.aveq is a millisecond counter: rate / 1000 = mean depth) | Bad direction: higher (Warning >=2, Critical >4 sustained, Rule DSK-02).\nPCP Metrics: disk.dev.aveq\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4c-storage-impact",
+      "description": "Subtitle: Time-weighted mean request queue depth per device (disk.dev.aveq is a millisecond counter: rate / 1000 = mean depth) | Bad direction: higher (Warning >=2, Critical >4 sustained, Rule DSK-02).\nPCP Metrics: disk.dev.aveq\n\nRunbook: https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4c-storage-impact",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -2606,7 +2606,7 @@
       "links": [
         {
           "title": "Open Subsystem Runbook & Metric Specification",
-          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4c-storage-impact",
+          "url": "https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4c-storage-impact",
           "targetBlank": true
         }
       ],
@@ -2644,7 +2644,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Subtitle: Share of wall time each device had I/O in flight (%util). Linux has no split-I/O counter; %util is the saturation signal it does expose. NVMe and RAID devices serve requests in parallel, so 100% there means busy, not necessarily saturated | Bad direction: higher (>80% Watch, >95% Critical sustained, Rule DSK-03).\nPCP Metrics: disk.dev.avactive (ms counter)\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4c-storage-impact",
+      "description": "Subtitle: Share of wall time each device had I/O in flight (%util). Linux has no split-I/O counter; %util is the saturation signal it does expose. NVMe and RAID devices serve requests in parallel, so 100% there means busy, not necessarily saturated | Bad direction: higher (>80% Watch, >95% Critical sustained, Rule DSK-03).\nPCP Metrics: disk.dev.avactive (ms counter)\n\nRunbook: https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4c-storage-impact",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -2708,7 +2708,7 @@
       "links": [
         {
           "title": "Open Subsystem Runbook & Metric Specification",
-          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4c-storage-impact",
+          "url": "https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4c-storage-impact",
           "targetBlank": true
         }
       ],
@@ -2746,7 +2746,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Subtitle: P50 (median) and P99 (tail) per-socket smoothed RTT across connected sockets (RTT > 0) from the kernel's tcp_info (Guide p.5: P50 & P99 together) | Bad direction: higher (Warning >=100ms, Critical >250ms, Rule SCK-01).\nPCP Metrics: network.persocket.round_trip.rtt (pmdasockets)\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4d-network-and-socket-impact",
+      "description": "Subtitle: P50 (median) and P99 (tail) per-socket smoothed RTT across connected sockets (RTT > 0) from the kernel's tcp_info (Guide p.5: P50 & P99 together) | Bad direction: higher (Warning >=100ms, Critical >250ms, Rule SCK-01).\nPCP Metrics: network.persocket.round_trip.rtt (pmdasockets)\n\nRunbook: https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4d-network-and-socket-impact",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -2810,7 +2810,7 @@
       "links": [
         {
           "title": "Open Subsystem Runbook & Metric Specification",
-          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4d-network-and-socket-impact",
+          "url": "https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4d-network-and-socket-impact",
           "targetBlank": true
         }
       ],
@@ -2866,7 +2866,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Subtitle: Rate of network.tcp.retranssegs / network.tcp.outsegs as % (Linux's Tcp counters cover IPv4 and IPv6 together) | Bad direction: higher (Warning >=0.5%, Critical >5% when outsegs >50/s, Rule NET-03).\nPCP Metrics: network.tcp.retranssegs, network.tcp.outsegs\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4d-network-and-socket-impact",
+      "description": "Subtitle: Rate of network.tcp.retranssegs / network.tcp.outsegs as % (Linux's Tcp counters cover IPv4 and IPv6 together) | Bad direction: higher (Warning >=0.5%, Critical >5% when outsegs >50/s, Rule NET-03).\nPCP Metrics: network.tcp.retranssegs, network.tcp.outsegs\n\nRunbook: https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4d-network-and-socket-impact",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -2930,7 +2930,7 @@
       "links": [
         {
           "title": "Open Subsystem Runbook & Metric Specification",
-          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4d-network-and-socket-impact",
+          "url": "https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4d-network-and-socket-impact",
           "targetBlank": true
         }
       ],
@@ -2968,7 +2968,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Subtitle: TCP connection attempt failures + established resets per second (NET-04) and sockets with >=3 unrecovered retransmit timeouts (SCK-03) | Bad direction: higher (Warning >=5/s, Critical >25/s or any socket >=3 timeouts).\nPCP Metrics: network.tcp.attemptfails, network.tcp.estabresets, network.persocket.timer.retrans\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4d-network-and-socket-impact",
+      "description": "Subtitle: TCP connection attempt failures + established resets per second (NET-04) and sockets with >=3 unrecovered retransmit timeouts (SCK-03) | Bad direction: higher (Warning >=5/s, Critical >25/s or any socket >=3 timeouts).\nPCP Metrics: network.tcp.attemptfails, network.tcp.estabresets, network.persocket.timer.retrans\n\nRunbook: https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4d-network-and-socket-impact",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -3032,7 +3032,7 @@
       "links": [
         {
           "title": "Open Subsystem Runbook & Metric Specification",
-          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4d-network-and-socket-impact",
+          "url": "https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4d-network-and-socket-impact",
           "targetBlank": true
         }
       ],
@@ -3079,7 +3079,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Subtitle: P50 (median) and P99 (tail) per-socket Send-Q and Recv-Q buffer backlog in KiB (single unit: KiB, Rule SCK-02) | Bad direction: higher (Warning >=256 KiB, Critical >=1024 KiB).\nPCP Metrics: network.persocket.sendq, network.persocket.recvq\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4d-network-and-socket-impact",
+      "description": "Subtitle: P50 (median) and P99 (tail) per-socket Send-Q and Recv-Q buffer backlog in KiB (single unit: KiB, Rule SCK-02) | Bad direction: higher (Warning >=256 KiB, Critical >=1024 KiB).\nPCP Metrics: network.persocket.sendq, network.persocket.recvq\n\nRunbook: https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4d-network-and-socket-impact",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -3143,7 +3143,7 @@
       "links": [
         {
           "title": "Open Subsystem Runbook & Metric Specification",
-          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4d-network-and-socket-impact",
+          "url": "https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#row-4d-network-and-socket-impact",
           "targetBlank": true
         }
       ],
@@ -3199,7 +3199,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Subtitle: (RAM in use + swap in use) / (RAM + swap), and swap used %. Under the default heuristic overcommit the kernel does not enforce CommitLimit, so committed_AS / commitLimit is not an exhaustion signal; with vm.overcommit_memory=2 also chart mem.util.committed_AS / mem.util.commitLimit | Bad direction: higher (Warning >=85%, Critical >=92% -> OOM killer risk, Rule MEM-02).\nPCP Metrics: mem.physmem, mem.util.available, mem.util.swapTotal, mem.util.swapFree\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-5-hard-limit-headroom",
+      "description": "Subtitle: (RAM in use + swap in use) / (RAM + swap), and swap used %. Under the default heuristic overcommit the kernel does not enforce CommitLimit, so committed_AS / commitLimit is not an exhaustion signal; with vm.overcommit_memory=2 also chart mem.util.committed_AS / mem.util.commitLimit | Bad direction: higher (Warning >=85%, Critical >=92% -> OOM killer risk, Rule MEM-02).\nPCP Metrics: mem.physmem, mem.util.available, mem.util.swapTotal, mem.util.swapFree\n\nRunbook: https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-5-hard-limit-headroom",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -3263,7 +3263,7 @@
       "links": [
         {
           "title": "Open Subsystem Runbook & Metric Specification",
-          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-5-hard-limit-headroom",
+          "url": "https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-5-hard-limit-headroom",
           "targetBlank": true
         }
       ],
@@ -3310,7 +3310,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Subtitle: Percentage of capacity used on each writable local filesystem (read-only filesystems excluded) | Bad direction: higher (Warning >=80%, Critical >=90%, Rule DSK-01 / FS-01).\nPCP Metrics: filesys.full, filesys.readonly, filesys.avail, filesys.capacity\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-5-hard-limit-headroom",
+      "description": "Subtitle: Percentage of capacity used on each writable local filesystem (read-only filesystems excluded) | Bad direction: higher (Warning >=80%, Critical >=90%, Rule DSK-01 / FS-01).\nPCP Metrics: filesys.full, filesys.readonly, filesys.avail, filesys.capacity\n\nRunbook: https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-5-hard-limit-headroom",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -3374,7 +3374,7 @@
       "links": [
         {
           "title": "Open Subsystem Runbook & Metric Specification",
-          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-5-hard-limit-headroom",
+          "url": "https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-5-hard-limit-headroom",
           "targetBlank": true
         }
       ],
@@ -3412,7 +3412,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Subtitle: Open file handles as % of fs.file-max (PRC-01; no series when fs.file-max is unbounded) and tasks (processes + threads, which consume PIDs) as % of kernel.pid_max (PRC-03). Per-process RLIMIT_NOFILE usually bites first; see Band 6 | Bad direction: higher (>=80% Watch, >=95% Critical).\nPCP Metrics: vfs.files.count, vfs.files.max, kernel.all.nprocs, kernel.all.pid_max\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-5-hard-limit-headroom",
+      "description": "Subtitle: Open file handles as % of fs.file-max (PRC-01; no series when fs.file-max is unbounded) and tasks (processes + threads, which consume PIDs) as % of kernel.pid_max (PRC-03). Per-process RLIMIT_NOFILE usually bites first; see Band 6 | Bad direction: higher (>=80% Watch, >=95% Critical).\nPCP Metrics: vfs.files.count, vfs.files.max, kernel.all.nprocs, kernel.all.pid_max\n\nRunbook: https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-5-hard-limit-headroom",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -3476,7 +3476,7 @@
       "links": [
         {
           "title": "Open Subsystem Runbook & Metric Specification",
-          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-5-hard-limit-headroom",
+          "url": "https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-5-hard-limit-headroom",
           "targetBlank": true
         }
       ],
@@ -3523,7 +3523,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Subtitle: Count of TCP connections in CLOSE-WAIT (threshold 50, Rule SCK-04 / SOCK-04) and non-listening TCP connections as % of the default 28,232-port ephemeral range (net.ipv4.ip_local_port_range 32768-60999; adjust if tuned) | Bad direction: higher.\nPCP Metrics: network.tcpconn.*\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-5-hard-limit-headroom",
+      "description": "Subtitle: Count of TCP connections in CLOSE-WAIT (threshold 50, Rule SCK-04 / SOCK-04) and non-listening TCP connections as % of the default 28,232-port ephemeral range (net.ipv4.ip_local_port_range 32768-60999; adjust if tuned) | Bad direction: higher.\nPCP Metrics: network.tcpconn.*\n\nRunbook: https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-5-hard-limit-headroom",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -3587,7 +3587,7 @@
       "links": [
         {
           "title": "Open Subsystem Runbook & Metric Specification",
-          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-5-hard-limit-headroom",
+          "url": "https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-5-hard-limit-headroom",
           "targetBlank": true
         }
       ],
@@ -3634,7 +3634,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Subtitle: Top 10 processes by CPU % of host and page fault rate. Needs pmdaproc access for the scraping client (pmproxy is unauthenticated) | Delivers Intent SLI-B2.\nPCP Metrics: proc.psinfo.{utime,stime,maj_flt,minflt}\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-6-attribution-who-is-causing-it",
+      "description": "Subtitle: Top 10 processes by CPU % of host and page fault rate. Needs pmdaproc access for the scraping client (pmproxy is unauthenticated) | Delivers Intent SLI-B2.\nPCP Metrics: proc.psinfo.{utime,stime,maj_flt,minflt}\n\nRunbook: https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-6-attribution-who-is-causing-it",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -3677,7 +3677,7 @@
       "links": [
         {
           "title": "Attribution & SLO Runbook",
-          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-6-attribution-who-is-causing-it",
+          "url": "https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-6-attribution-who-is-causing-it",
           "targetBlank": true
         }
       ],
@@ -3723,7 +3723,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Subtitle: Top 10 processes by resident set size and read+write I/O throughput. Needs pmdaproc access for the scraping client | Delivers Intent SLI-B2.\nPCP Metrics: proc.memory.rss (Kbyte), proc.io.{read_bytes,write_bytes}\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-6-attribution-who-is-causing-it",
+      "description": "Subtitle: Top 10 processes by resident set size and read+write I/O throughput. Needs pmdaproc access for the scraping client | Delivers Intent SLI-B2.\nPCP Metrics: proc.memory.rss (Kbyte), proc.io.{read_bytes,write_bytes}\n\nRunbook: https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-6-attribution-who-is-causing-it",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -3766,7 +3766,7 @@
       "links": [
         {
           "title": "Attribution & SLO Runbook",
-          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-6-attribution-who-is-causing-it",
+          "url": "https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-6-attribution-who-is-causing-it",
           "targetBlank": true
         }
       ],
@@ -3812,7 +3812,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Subtitle: Per-socket TCP endpoints with owning uid, cgroup and inode, smoothed RTT (ms) and Send-Q bytes from tcp_info. pmdasockets attributes sockets to a uid/cgroup; PID-level attribution is in the host_stats UI (/proc/<pid>/fd) | Delivers Intent SLI-B2 & SLI-B3.\nPCP Metrics: network.persocket.{src,dst,state,uid,cgroup,inode,round_trip.rtt,sendq,timer.retrans,cwnd}\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-6-attribution-who-is-causing-it",
+      "description": "Subtitle: Per-socket TCP endpoints with owning uid, cgroup and inode, smoothed RTT (ms) and Send-Q bytes from tcp_info. pmdasockets attributes sockets to a uid/cgroup; PID-level attribution is in the pmhost UI (/proc/<pid>/fd) | Delivers Intent SLI-B2 & SLI-B3.\nPCP Metrics: network.persocket.{src,dst,state,uid,cgroup,inode,round_trip.rtt,sendq,timer.retrans,cwnd}\n\nRunbook: https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-6-attribution-who-is-causing-it",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -3855,7 +3855,7 @@
       "links": [
         {
           "title": "Attribution & SLO Runbook",
-          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-6-attribution-who-is-causing-it",
+          "url": "https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-6-attribution-who-is-causing-it",
           "targetBlank": true
         }
       ],
@@ -3901,7 +3901,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Subtitle: Rate of systemd journal entries and fired linux.pmie rule evaluations (a gap = missing telemetry; no zero-fill). No PCP metric reports failed systemd units, so unit state is not charted here | Bad direction: higher.\nPCP Metrics: systemd.journal.count (pmdasystemd), pmcd.pmie.eval.true (Rule EVT-01)\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-7-events-and-pmie-alert-timeline",
+      "description": "Subtitle: Rate of systemd journal entries and fired linux.pmie rule evaluations (a gap = missing telemetry; no zero-fill). No PCP metric reports failed systemd units, so unit state is not charted here | Bad direction: higher.\nPCP Metrics: systemd.journal.count (pmdasystemd), pmcd.pmie.eval.true (Rule EVT-01)\n\nRunbook: https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-7-events-and-pmie-alert-timeline",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -3965,7 +3965,7 @@
       "links": [
         {
           "title": "Open Subsystem Runbook & Metric Specification",
-          "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-7-events-and-pmie-alert-timeline",
+          "url": "https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-7-events-and-pmie-alert-timeline",
           "targetBlank": true
         }
       ],
@@ -4022,7 +4022,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "description": "Subtitle: Elastic CPU utilization (context only \u2014 high CPU with 0% CPU pressure is healthy work, not an incident) | Bad direction: context only.\nPCP Metrics: kernel.all.cpu.{user,nice,sys,intr} (millisecond counters)\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-8-collapsed-context-elastic-utilization",
+          "description": "Subtitle: Elastic CPU utilization (context only \u2014 high CPU with 0% CPU pressure is healthy work, not an incident) | Bad direction: context only.\nPCP Metrics: kernel.all.cpu.{user,nice,sys,intr} (millisecond counters)\n\nRunbook: https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-8-collapsed-context-elastic-utilization",
           "fieldConfig": {
             "defaults": {
               "color": {
@@ -4078,7 +4078,7 @@
           "links": [
             {
               "title": "Open Subsystem Runbook & Metric Specification",
-              "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-8-collapsed-context-elastic-utilization",
+              "url": "https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-8-collapsed-context-elastic-utilization",
               "targetBlank": true
             }
           ],
@@ -4134,7 +4134,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "description": "Subtitle: Elastic RAM allocation (used = MemTotal - MemAvailable, page cache, available) | Bad direction: context only.\nPCP Metrics: mem.physmem, mem.util.cached, mem.util.available\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-8-collapsed-context-elastic-utilization",
+          "description": "Subtitle: Elastic RAM allocation (used = MemTotal - MemAvailable, page cache, available) | Bad direction: context only.\nPCP Metrics: mem.physmem, mem.util.cached, mem.util.available\n\nRunbook: https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-8-collapsed-context-elastic-utilization",
           "fieldConfig": {
             "defaults": {
               "color": {
@@ -4189,7 +4189,7 @@
           "links": [
             {
               "title": "Open Subsystem Runbook & Metric Specification",
-              "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-8-collapsed-context-elastic-utilization",
+              "url": "https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-8-collapsed-context-elastic-utilization",
               "targetBlank": true
             }
           ],
@@ -4245,7 +4245,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "description": "Subtitle: Aggregate storage read and write throughput (demand normaliser for storage latency) | Bad direction: context only.\nPCP Metrics: disk.all.read_bytes, disk.all.write_bytes\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-8-collapsed-context-elastic-utilization",
+          "description": "Subtitle: Aggregate storage read and write throughput (demand normaliser for storage latency) | Bad direction: context only.\nPCP Metrics: disk.all.read_bytes, disk.all.write_bytes\n\nRunbook: https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-8-collapsed-context-elastic-utilization",
           "fieldConfig": {
             "defaults": {
               "color": {
@@ -4300,7 +4300,7 @@
           "links": [
             {
               "title": "Open Subsystem Runbook & Metric Specification",
-              "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-8-collapsed-context-elastic-utilization",
+              "url": "https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-8-collapsed-context-elastic-utilization",
               "targetBlank": true
             }
           ],
@@ -4347,7 +4347,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "description": "Subtitle: Physical NIC byte throughput (loopback, veth, docker and bridge interfaces excluded) \u2014 demand normaliser for the retransmit ratio | Bad direction: context only.\nPCP Metrics: network.interface.in.bytes, network.interface.out.bytes\n\nRunbook: https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-8-collapsed-context-elastic-utilization",
+          "description": "Subtitle: Physical NIC byte throughput (loopback, veth, docker and bridge interfaces excluded) \u2014 demand normaliser for the retransmit ratio | Bad direction: context only.\nPCP Metrics: network.interface.in.bytes, network.interface.out.bytes\n\nRunbook: https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-8-collapsed-context-elastic-utilization",
           "fieldConfig": {
             "defaults": {
               "color": {
@@ -4402,7 +4402,7 @@
           "links": [
             {
               "title": "Open Subsystem Runbook & Metric Specification",
-              "url": "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-8-collapsed-context-elastic-utilization",
+              "url": "https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md#band-8-collapsed-context-elastic-utilization",
               "targetBlank": true
             }
           ],
@@ -4455,7 +4455,7 @@
     "pcp",
     "linux",
     "linux_sockets",
-    "host_stats",
+    "pmhost",
     "slo",
     "sli",
     "psi",

@@ -12,8 +12,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(REPO_ROOT / "tests"))
 
-from host_stats.collector import create_collector  # noqa: E402
-from host_stats.pcp_catalog import evaluate_pmie_rules  # noqa: E402
+from pmhost.collector import create_collector  # noqa: E402
+from pmhost.pcp_catalog import evaluate_pmie_rules  # noqa: E402
 from test_linux_collector import _minimal_snapshot  # noqa: E402
 
 
@@ -97,7 +97,7 @@ class FixedTimerSamplerTest(unittest.TestCase):
             self.assertEqual(fs01["value"], "not measured")
             self.assertIn("no local volume", fs01["message"])
 
-        slo_html = (REPO_ROOT / "host_stats" / "ui" / "slo.html").read_text(encoding="utf-8")
+        slo_html = (REPO_ROOT / "pmhost" / "ui" / "slo.html").read_text(encoding="utf-8")
         self.assertIn("ageS > 30", slo_html)
         self.assertIn("5B. Volume Capacity (no local volume)", slo_html)
         self.assertNotIn("rttHigh(150)", slo_html)

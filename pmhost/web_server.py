@@ -1,5 +1,5 @@
 """
-Lightweight HTTP + Dual-App Web UI Server for host_stats (http://127.0.0.1:8765/).
+Lightweight HTTP + Dual-App Web UI Server for pmhost (http://127.0.0.1:8765/).
 Serves:
 - App 1 ('/' and '/index.html'): Interactive Menu-Bar Pill & Diagnostic Popover Flyouts
 - App 2 ('/slo' and '/health'): 9-Band Good-Minute SLO & Impact-First Health Dashboard
@@ -142,7 +142,7 @@ class StatsHandler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="host_stats Dual-App Web UI & JSON telemetry server")
+    parser = argparse.ArgumentParser(description="pmhost Dual-App Web UI & JSON telemetry server")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--allow-host", action="append", default=[], metavar="NAME",
@@ -154,8 +154,8 @@ def main() -> None:
     srv.allowed_hosts = allowed_hosts(args.host, args.allow_host)
     _COLLECTOR.attach_slo_state_file(args.state_file)
     _COLLECTOR.start_sampler(interval_s=1.0)
-    print(f"host_stats App 1 (Menu-Bar Pill & Flyouts) listening on http://{args.host}:{args.port}/")
-    print(f"host_stats App 2 (9-Band Good-Minute SLO Dashboard) listening on http://{args.host}:{args.port}/slo")
+    print(f"pmhost App 1 (Menu-Bar Pill & Flyouts) listening on http://{args.host}:{args.port}/")
+    print(f"pmhost App 2 (9-Band Good-Minute SLO Dashboard) listening on http://{args.host}:{args.port}/slo")
     try:
         srv.serve_forever()
     finally:

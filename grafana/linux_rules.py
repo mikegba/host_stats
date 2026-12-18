@@ -54,16 +54,16 @@ PSI = {
 }
 CPU_INTR_PCT = f"{_h('rate(kernel_all_cpu_intr[1m])')} / 10 / on(host) {REPORTING}"
 CPU_STEAL_PCT = f"{_h('rate(kernel_all_cpu_steal[1m])')} / 10 / on(host) {REPORTING}"
-#: Same threshold as host_stats' CPU-STEAL rule and Linux SLI-A4 (pcp_catalog.STEAL_BREACH_PCT).
+#: Same threshold as pmhost' CPU-STEAL rule and Linux SLI-A4 (pcp_catalog.STEAL_BREACH_PCT).
 STEAL_BREACH_PCT = 10.0
-OBS_PROCS = 'instname=~".*(pmcd|pmie|pmlogger|pmproxy|host_stats).*"'
+OBS_PROCS = 'instname=~".*(pmcd|pmie|pmlogger|pmproxy|pmhost).*"'
 
 # Each SLI: (name, sli_id, lens, service, good_cond, unknown) -- see slo_rules.Sli.
 SLIS: List[Sli] = [
     (
         "sli:pcp_linux_avail_pipeline", "SLI-A1", "availability", "pcp-linux-observability",
         f"""
-(min by(host) (min_over_time(up{{job=~"pcp-pmproxy|host_stats"}}[1m])) == 1)
+(min by(host) (min_over_time(up{{job=~"pcp-pmproxy|pmhost"}}[1m])) == 1)
 and on(host) ({_h('max_over_time(pmcd_agent_status{instname=~"linux|proc"}[1m])')} == 0)
 """,
         (

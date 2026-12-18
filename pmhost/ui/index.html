@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>host_stats — PCP Windows Live Telemetry, PSI &amp; Per-Socket Monitor</title>
+  <title>pmhost — PCP Windows Live Telemetry, PSI &amp; Per-Socket Monitor</title>
   <link rel="stylesheet" href="/static/tailwind.css" />
   <style>
     body {
@@ -36,7 +36,7 @@
             4K 16:9 WIDESCREEN
           </span>
           <div>
-            <span class="text-sm font-bold" id="host-title">host_stats — Live Windows Telemetry</span>
+            <span class="text-sm font-bold" id="host-title">pmhost — Live Windows Telemetry</span>
             <span id="host-clock" class="ml-2 text-xs font-mono text-slate-400"></span>
           </div>
         </div>
@@ -149,11 +149,11 @@
           <p id="tt-help" class="text-[11px] text-slate-400 leading-snug"></p>
         </div>
 
-        <!-- Live host_stats Rule Alert Time Series + Active Rule Evaluator + real PCP pmie status -->
+        <!-- Live pmhost Rule Alert Time Series + Active Rule Evaluator + real PCP pmie status -->
         <div class="glass-card border rounded-xl p-3 space-y-2 shadow-xl">
           <div class="flex items-center justify-between border-b border-slate-800 pb-1.5">
             <span class="text-xs font-bold uppercase tracking-wider text-slate-400">
-              Live <code class="font-mono text-sky-400">host_stats</code> Rule Alerts &amp; Timeline
+              Live <code class="font-mono text-sky-400">pmhost</code> Rule Alerts &amp; Timeline
             </span>
             <span id="pmie-summary-badge" class="text-xs font-mono font-bold px-2 py-0.5 rounded"></span>
           </div>
@@ -186,10 +186,10 @@
 
     // Linux name for the memory pressure series: Committed_AS/CommitLimit is only an
     // enforced limit under strict overcommit (mode 2); otherwise it is RAM+swap backing.
-    // Mirrors host_stats.pcp_bridge.describe(): real PCP pmie status from the pmproxy bridge,
+    // Mirrors pmhost.pcp_bridge.describe(): real PCP pmie status from the pmproxy bridge,
     // or the bridge status and its reason, so a missing pmie line never reads as "pmie is fine".
     function describePcp(pcp) {
-      if (!pcp || pcp.status === "disabled") return "PCP pmproxy bridge: off (HOST_STATS_PMPROXY=off)";
+      if (!pcp || pcp.status === "disabled") return "PCP pmproxy bridge: off (PMHOST_PMPROXY=off)";
       if (pcp.status !== "connected") return `PCP pmproxy: ${pcp.status} — ${pcp.error || "no detail"}`;
       // Same rule as pcp_bridge.describe(): a connected block older than 3 polls (15 s) is stale.
       if (isMeasured(pcp.updated_s_ago) && pcp.updated_s_ago > 15) return `PCP pmproxy: stale — last poll ${pcp.updated_s_ago.toFixed(0)}s ago (the bridge stopped publishing)`;
@@ -211,7 +211,7 @@
     // Static markup: elements carrying data-linux-text swap their text once on Linux.
     function applyStaticOsText() {
       if (staticOsTextApplied || PLATFORM_OS !== "linux") return;
-      document.title = "host_stats — PCP Linux Live Telemetry, PSI & Per-Socket Monitor";
+      document.title = "pmhost — PCP Linux Live Telemetry, PSI & Per-Socket Monitor";
       document.querySelectorAll("[data-linux-text]").forEach(el => { el.textContent = el.dataset.linuxText; });
       staticOsTextApplied = true;
     }
@@ -614,7 +614,7 @@
       applyStaticOsText();
 
       // API strings arrive escaped (escapeApiStrings), so they are set as HTML, not text.
-      document.getElementById("host-title").innerHTML = `host_stats — ${d.hostname} (${d.ncpu} Logical Cores)`;
+      document.getElementById("host-title").innerHTML = `pmhost — ${d.hostname} (${d.ncpu} Logical Cores)`;
       document.getElementById("host-clock").innerHTML = `Updated ${d.timestamp} (${d.utc_timestamp || ''})`;
 
       const srcs = [
@@ -785,7 +785,7 @@
         `;
       }).join("");
 
-      // Right Column: host_stats Rule Alert Time Series + Rule List + real PCP pmie status
+      // Right Column: pmhost Rule Alert Time Series + Rule List + real PCP pmie status
       document.getElementById("pcp-pmie-status").innerHTML = describePcp(d.pcp);
       const badge = document.getElementById("pmie-summary-badge");
       if (firedRules.length === 0) {

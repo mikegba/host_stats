@@ -21,8 +21,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(REPO_ROOT / "tests"))
 
-from host_stats import pcp_bridge  # noqa: E402
-from host_stats.collector import (  # noqa: E402
+from pmhost import pcp_bridge  # noqa: E402
+from pmhost.collector import (  # noqa: E402
     BURN_FAST_MIN,
     BURN_SLOW_MIN,
     SELF_CPU_MIN_WINDOW_S,
@@ -30,7 +30,7 @@ from host_stats.collector import (  # noqa: E402
     burn_rates,
     held_unknown_share_pct,
 )
-from host_stats.pcp_catalog import compute_psi_impact_themes, evaluate_pmie_rules, evaluate_sli_sample  # noqa: E402
+from pmhost.pcp_catalog import compute_psi_impact_themes, evaluate_pmie_rules, evaluate_sli_sample  # noqa: E402
 from test_linux_collector import _minimal_snapshot  # noqa: E402
 
 LINUX = sys.platform.startswith("linux")
@@ -123,8 +123,8 @@ class SliA7TransportTest(unittest.TestCase):
 @unittest.skipUnless(LINUX, "Linux backend")
 class SocketFallbackPublishesNoRttTest(unittest.TestCase):
     def test_fallback_rtt_is_null_and_its_history_a_gap(self) -> None:
-        from host_stats import linux_collector
-        from host_stats.collector import create_collector
+        from pmhost import linux_collector
+        from pmhost.collector import create_collector
 
         def refuse(_family: int) -> list:
             raise OSError(1, "Operation not permitted")
@@ -159,7 +159,7 @@ class HeldUnknownShareTest(unittest.TestCase):
 
     @unittest.skipUnless(LINUX or WINDOWS, "a collector backend")
     def test_both_lenses_publish_it(self) -> None:
-        from host_stats.collector import create_collector
+        from pmhost.collector import create_collector
 
         c = create_collector(history_len=60)
         self.addCleanup(c.close)
@@ -193,7 +193,7 @@ class ModelledPsiThemesTest(unittest.TestCase):
 class PerSliMinuteHistoryTest(unittest.TestCase):
     @unittest.skipUnless(LINUX or WINDOWS, "a collector backend")
     def test_each_sli_compliance_comes_from_its_own_finished_minutes(self) -> None:
-        from host_stats.collector import create_collector
+        from pmhost.collector import create_collector
 
         c = create_collector(history_len=60)
         self.addCleanup(c.close)
@@ -227,7 +227,7 @@ class SliTermBoundaryTest(unittest.TestCase):
 class SelfCpuShareTest(unittest.TestCase):
     @unittest.skipUnless(LINUX or WINDOWS, "a collector backend")
     def test_a3_share_is_of_the_whole_host_not_one_cpu(self) -> None:
-        from host_stats.collector import create_collector
+        from pmhost.collector import create_collector
 
         c = create_collector(history_len=60)
         self.addCleanup(c.close)
@@ -262,7 +262,7 @@ class BurnWindowTest(unittest.TestCase):
         self.assertEqual(burn_rates([None] * 10, objective_pct=99.5), (None, None))
 
     def test_minimum_evidence_floor_prevents_single_bad_minute_page(self) -> None:
-        from host_stats.collector import FAST_BURN_MIN_DENOM, SLOW_BURN_MIN_DENOM
+        from pmhost.collector import FAST_BURN_MIN_DENOM, SLOW_BURN_MIN_DENOM
 
         # 1, 2, or 3 bad minutes on a young collector stay below 14.4x; 4 bad minutes cross 14.4x
         for bad_cnt in (1, 2, 3):
@@ -318,8 +318,8 @@ class WindowsIpv6SocketsTest(unittest.TestCase):
         import ctypes
         import os
 
-        from host_stats.collector import create_collector
-        from host_stats.windows_collector import AF_INET, AF_INET6, MIB_TCP6ROW_OWNER_PID
+        from pmhost.collector import create_collector
+        from pmhost.windows_collector import AF_INET, AF_INET6, MIB_TCP6ROW_OWNER_PID
 
         self.assertEqual(ctypes.sizeof(MIB_TCP6ROW_OWNER_PID), 56, "MIB_TCP6ROW_OWNER_PID is 56 bytes")
         srv = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
@@ -346,8 +346,8 @@ class WindowsIpv6SocketsTest(unittest.TestCase):
         """Linux gives such a socket no owner (inode 0, R8). Does Windows report owning PID 0?"""
         import os
 
-        from host_stats.collector import create_collector
-        from host_stats.windows_collector import AF_INET
+        from pmhost.collector import create_collector
+        from pmhost.windows_collector import AF_INET
 
         srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.addCleanup(srv.close)

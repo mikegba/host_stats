@@ -44,7 +44,7 @@ from slo_rules import (
     optional_term,
 )
 
-OBS_PROCS = 'instname=~".*(pmcd|pmie|pmlogger|pmproxy|python.*host_stats).*"'
+OBS_PROCS = 'instname=~".*(pmcd|pmie|pmlogger|pmproxy|python.*pmhost).*"'
 
 
 def _psi_pct(res: str, kind: str) -> str:
@@ -62,7 +62,7 @@ SLIS: List[Sli] = [
     (
         "sli:pcp_win_avail_pipeline", "SLI-A1", "availability", "pcp-windows-observability",
         f"""
-(min by(host) (min_over_time(up{{job=~"pcp-pmproxy|host_stats"}}[1m])) == 1)
+(min by(host) (min_over_time(up{{job=~"pcp-pmproxy|pmhost"}}[1m])) == 1)
 and on(host) ({_h('max_over_time(pmcd_agent_status{instname=~"windows|sockets"}[1m])')} == 0)
 """,
         (

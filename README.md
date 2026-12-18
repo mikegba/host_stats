@@ -1,16 +1,16 @@
-# host_stats — Glanceable Windows System & Socket Telemetry
+# pmhost — Glanceable Windows System & Socket Telemetry
 
 ## Overview
 
-`host_stats` is a lightweight, high-density system monitor for Windows 10/11 inspired by the visual philosophy of glanceable menu-bar micro-widgets and click-to-expand diagnostic popovers—purpose-built from scratch for the Windows NT kernel and Performance Co-Pilot (PCP).
+`pmhost` is a lightweight, high-density system monitor for Windows 10/11 inspired by the visual philosophy of glanceable menu-bar micro-widgets and click-to-expand diagnostic popovers—purpose-built from scratch for the Windows NT kernel and Performance Co-Pilot (PCP).
 
-> **Clean-Room Implementation:** `host_stats` is 100% original code written specifically for Windows (`ntdll`, `iphlpapi`, `psapi`, `powrprof`, `pdh`, and optional PCP `pmproxy` integration). It shares zero code with `exelban/stats`.
+> **Clean-Room Implementation:** `pmhost` is 100% original code written specifically for Windows (`ntdll`, `iphlpapi`, `psapi`, `powrprof`, `pdh`, and optional PCP `pmproxy` integration). It shares zero code with `exelban/stats`.
 
 ---
 
 ## Visual Philosophy & Architecture
 
-Windows 11 lacks a native equivalent to macOS menu-bar micro-widgets because classic `IDeskBand` taskbar bands were removed in Windows 11 and system tray icons are constrained to `16x16` squares hidden in an overflow flyout. `host_stats` solves this with a **Two-Tier Progressive Disclosure UI**:
+Windows 11 lacks a native equivalent to macOS menu-bar micro-widgets because classic `IDeskBand` taskbar bands were removed in Windows 11 and system tray icons are constrained to `16x16` squares hidden in an overflow flyout. `pmhost` solves this with a **Two-Tier Progressive Disclosure UI**:
 
 1. **Tier 1 — Glanceable Micro-Widget Strip (Always-on-Top Dockable Pill):**
    A compact, borderless, draggable dark pill (`36px` tall) that docks at the top-right screen edge or above the Windows 11 taskbar, displaying 5 independent visual primitives:
@@ -32,20 +32,20 @@ Windows 11 lacks a native equivalent to macOS menu-bar micro-widgets because cla
 
 ## Dual-Engine Telemetry Backend
 
-`host_stats` uses a hybrid collector: an OS-independent engine (`host_stats/collector.py`) with per-OS backends (`host_stats/windows_collector.py`, `host_stats/linux_collector.py`):
+`pmhost` uses a hybrid collector: an OS-independent engine (`pmhost/collector.py`) with per-OS backends (`pmhost/windows_collector.py`, `pmhost/linux_collector.py`):
 - **Standalone Native Win32/NT Engine (Zero Dependencies):** Calls `NtQuerySystemInformation` (`SystemProcessorPerformanceInformation`, `SystemPerformanceInformation`), `NtQueryTimerResolution`, `GlobalMemoryStatusEx`, `GetPerformanceInfo`, `CallNtPowerInformation`, `GetDiskFreeSpaceExW`, `GetIfTable2`, and `GetExtendedTcpTable` directly via `ctypes`. Works out-of-the-box with zero external services required.
-- **PCP `pmproxy` Bridge (Enrichment):** when a `pmproxy` (default `http://127.0.0.1:44322`; set `HOST_STATS_PMPROXY` to change it, or `off`) is reachable, *and* its `machineid`/`hostname` labels show it describes this host, `host_stats` adds a `pcp` block to every snapshot: PMDA health (`pmcd.agent.status`), real `pmie` activity per pmie process (rules and evaluations per second), and whether pmdasockets is installed. Both apps and the pill show it beside `host_stats`' own pmie-style rules. A pmproxy for another host (for example the Windows side of WSL mirrored networking) is reported as `foreign` and ignored. The bridge polls on its own thread and never delays sampling.
+- **PCP `pmproxy` Bridge (Enrichment):** when a `pmproxy` (default `http://127.0.0.1:44322`; set `PMHOST_PMPROXY` to change it, or `off`) is reachable, *and* its `machineid`/`hostname` labels show it describes this host, `pmhost` adds a `pcp` block to every snapshot: PMDA health (`pmcd.agent.status`), real `pmie` activity per pmie process (rules and evaluations per second), and whether pmdasockets is installed. Both apps and the pill show it beside `pmhost`' own pmie-style rules. A pmproxy for another host (for example the Windows side of WSL mirrored networking) is reported as `foreign` and ignored. The bridge polls on its own thread and never delays sampling.
 
 ---
 
 ## Running on Linux
 
-`host_stats` also runs natively on Linux, with no root and no extra dependencies, from the same code
+`pmhost` also runs natively on Linux, with no root and no extra dependencies, from the same code
 base. A Linux backend reads `/proc`, `/sys` and `NETLINK_SOCK_DIAG`, and emits the same `/api/stats` schema,
 so both apps work unchanged:
 
 ```bash
-python3 -m host_stats.web_server --port 8765
+python3 -m pmhost.web_server --port 8765
 ```
 
 On Linux, PSI, load average, disk await/%util, per-socket RTT, send-queue and TCP retransmissions are
@@ -68,31 +68,31 @@ a live pmproxy. The PMDAs they need and the Prometheus scrape config are covered
 
 ## Quick Start — Two Companion Apps in One Repository
 
-`host_stats` provides **two complementary operational UIs** sharing a single telemetry engine (`host_stats/collector.py`, with Windows and Linux backends), canonical PCP metric catalog (`host_stats/pcp_catalog.py`), and Good-Minute SLI/SLO engine:
+`pmhost` provides **two complementary operational UIs** sharing a single telemetry engine (`pmhost/collector.py`, with Windows and Linux backends), canonical PCP metric catalog (`pmhost/pcp_catalog.py`), and Good-Minute SLI/SLO engine:
 
 | Companion App | Target Persona & Use Case | Web Route | Standalone CLI Launcher |
 | :--- | :--- | :--- | :--- |
-| **App 1: Menu-Bar Micro-Widget Pill & Popover Flyouts (4K 16:9 Widescreen)** | Developer / power-user desktop glanceability (`exelban/stats` spirit + side-by-side SLO & 7-module Pill Bar header tier, 3-across widescreen time-series diagnostic popover charts, and `-T` help inspector) | `http://127.0.0.1:8765/` | `python -m host_stats.app` *(native `tkinter` pill)* |
-| **App 2: 9-Band Good-Minute SLO & Impact-First Health Dashboard (4K 16:9 Widescreen)** | On-call engineer / incident commander `< 5s` triage designed for 4K 16:9 landscape monitors (`w-full max-w-[3840px]`): side-by-side Band 1 (SLOs) + Band 2 (Verdict & Hypothesis), side-by-side Band 3 (PSI Pressure) + Band 5 (Hard-Limit Headroom), 2x2 Quad Band 4 (6 time-series charts per horizontal row with `P50`+`P99` percentiles), and side-by-side Band 6 (Attribution) + Band 7 (Events/PMIE) | `http://127.0.0.1:8765/slo` | `python -m host_stats.slo_app` |
+| **App 1: Menu-Bar Micro-Widget Pill & Popover Flyouts (4K 16:9 Widescreen)** | Developer / power-user desktop glanceability (`exelban/stats` spirit + side-by-side SLO & 7-module Pill Bar header tier, 3-across widescreen time-series diagnostic popover charts, and `-T` help inspector) | `http://127.0.0.1:8765/` | `python -m pmhost.app` *(native `tkinter` pill)* |
+| **App 2: 9-Band Good-Minute SLO & Impact-First Health Dashboard (4K 16:9 Widescreen)** | On-call engineer / incident commander `< 5s` triage designed for 4K 16:9 landscape monitors (`w-full max-w-[3840px]`): side-by-side Band 1 (SLOs) + Band 2 (Verdict & Hypothesis), side-by-side Band 3 (PSI Pressure) + Band 5 (Hard-Limit Headroom), 2x2 Quad Band 4 (6 time-series charts per horizontal row with `P50`+`P99` percentiles), and side-by-side Band 6 (Attribution) + Band 7 (Events/PMIE) | `http://127.0.0.1:8765/slo` | `python -m pmhost.slo_app` |
 
 Both web apps include a **1-click header switcher** to toggle instantaneously between App 1 (`/`) and App 2 (`/slo`).
 
 ### 1. Launch the Dual-App Web Server (`/` and `/slo`) + JSON Telemetry API (`/api/stats`)
 ```powershell
-python -m host_stats.web_server --port 8765
+python -m pmhost.web_server --port 8765
 ```
 - **App 1 (Menu-Bar Pill & Flyouts):** Open `http://127.0.0.1:8765/`
 - **App 2 (9-Band Good-Minute SLO & Impact Hierarchy):** Open `http://127.0.0.1:8765/slo`
-- **Fixed-Timer `1.0s` Sampler, Persistent SLO State & Offline Security:** `web_server` runs a steady `1.0 s` background sampling loop (`start_sampler(1.0)`) while `GET /api/stats` reads `view_snapshot(window_sec=...)` without triggering extra samples, persists and hydrates the rolling Good-Minute SLO history across restarts via `--state-file` (`%LOCALAPPDATA%\host_stats\slo_state.json` on Windows, `~/.local/state/host_stats/slo_state.json` on Linux, or `HOST_STATS_SLO_STATE_PATH`; whole minutes while stopped count as `unknown`), serves a bundled local stylesheet (`/static/tailwind.css`) with zero external CDN requests, and sends a strict `Content-Security-Policy` header on all HTML responses.
+- **Fixed-Timer `1.0s` Sampler, Persistent SLO State & Offline Security:** `web_server` runs a steady `1.0 s` background sampling loop (`start_sampler(1.0)`) while `GET /api/stats` reads `view_snapshot(window_sec=...)` without triggering extra samples, persists and hydrates the rolling Good-Minute SLO history across restarts via `--state-file` (`%LOCALAPPDATA%\pmhost\slo_state.json` on Windows, `~/.local/state/pmhost/slo_state.json` on Linux, or `PMHOST_SLO_STATE_PATH`; whole minutes while stopped count as `unknown`), serves a bundled local stylesheet (`/static/tailwind.css`) with zero external CDN requests, and sends a strict `Content-Security-Policy` header on all HTML responses.
 - The server answers only requests addressed to loopback (`127.0.0.1`, `localhost`, `[::1]`) or to its `--host`; it refuses any other `Host` header, which stops DNS-rebinding pages reading the API. With `--host 0.0.0.0`, name each LAN address or name it is reached by with `--allow-host` (repeatable).
 - **Direct App 2 Launcher (starts server if needed and opens `/slo` in browser):**
   ```powershell
-  python -m host_stats.slo_app --port 8765
+  python -m pmhost.slo_app --port 8765
   ```
 
 ### 2. Launch the Native Desktop Pill & Flyout App (`tkinter`)
 ```powershell
-python -m host_stats.app
+python -m pmhost.app
 ```
 - **Click any module** (`CPU`, `RAM`, `DISK`, `NET`, `PSI`, `PMIE`) on the pill bar to open/close its diagnostic popover.
 - **Drag the grip (`⋮⋮`)** on the left edge of the pill to reposition it anywhere on screen.
@@ -102,20 +102,20 @@ python -m host_stats.app
 
 ## 3. Customer-Centric Good-Minute SLOs & Grafana Dashboard
 
-`host_stats` includes a complete **Dashboards-as-Code Grafana Suite** and **Good-Minute SLI/SLO Architecture** built to Lachlan Ness's *"Host and Platform Health Dashboards: Design and Layout Guide"* (Nov 2026) and John O'Shea's operational visibility principles:
+`pmhost` includes a complete **Dashboards-as-Code Grafana Suite** and **Good-Minute SLI/SLO Architecture** built to Lachlan Ness's *"Host and Platform Health Dashboards: Design and Layout Guide"* (Nov 2026) and John O'Shea's operational visibility principles:
 
 - **SLI/SLO & Runbook Design Guide:** [`docs/SLO_AND_DASHBOARD_DESIGN.md`](docs/SLO_AND_DASHBOARD_DESIGN.md)
-- **Narrative Discussion — Uplifted PCP + `host_stats` vs. Default Splunk Observability Cloud:** [`docs/PCP_VS_SPLUNK_OC_DISCUSSION.md`](docs/PCP_VS_SPLUNK_OC_DISCUSSION.md) *(and MS Word [`docs/PCP_VS_SPLUNK_OC_DISCUSSION.docx`](docs/PCP_VS_SPLUNK_OC_DISCUSSION.docx))*
+- **Narrative Discussion — Uplifted PCP + `pmhost` vs. Default Splunk Observability Cloud:** [`docs/PCP_VS_SPLUNK_OC_DISCUSSION.md`](docs/PCP_VS_SPLUNK_OC_DISCUSSION.md) *(and MS Word [`docs/PCP_VS_SPLUNK_OC_DISCUSSION.docx`](docs/PCP_VS_SPLUNK_OC_DISCUSSION.docx))*
 - **Import-Ready Grafana Dashboard JSON (41 Panels, 9 Canonical Bands):** [`grafana/pcp_windows_host_and_socket_health_dashboard.json`](grafana/pcp_windows_host_and_socket_health_dashboard.json)
 - **VictoriaMetrics / Prometheus Recording & Multi-Window Burn-Rate Alert Rules:** [`grafana/pcp_windows_slo_recording_and_alert_rules.yml`](grafana/pcp_windows_slo_recording_and_alert_rules.yml)
 - **Dashboard Generator & CI Linter:** [`grafana/generate_dashboard.py`](grafana/generate_dashboard.py)
 
 ### Two-Lens Good-Minute SLO Model (`% of Minutes Where Expectations Were Met for the Entire Minute`)
 
-SLO compliance is the percentage of judged minutes in which **no judged sample** failed user expectations. The objectives are defined over a 28-day window (`40,320` minutes); `host_stats` itself holds the last 24 hours (`1,440` minutes) in memory, so both apps report compliance and error budget over that window (at `99.50%`, a `7.2`-minute budget). Each sample's verdict is good, bad, or *not judged* when an input it needs was not measured. A minute is bad if any judged sample in it was bad, good if at least one sample was judged and none was bad, and **unknown** if no sample in it could be judged (or there was no sample at all); unknown minutes are excluded from compliance and never counted good. The Unknown Share is a share of the whole 24-hour window, so minutes before the process started count as unknown and the share reads high for the first day. App 2's COVERAGE & FRESHNESS tile judges the unknown share of the minutes held instead, so a young window alone does not make it WATCH. A 28-day view needs archived history, which is planned as PCP-native work (see the register in [`docs/LINUX_PORT.md`](docs/LINUX_PORT.md)).
+SLO compliance is the percentage of judged minutes in which **no judged sample** failed user expectations. The objectives are defined over a 28-day window (`40,320` minutes); `pmhost` itself holds the last 24 hours (`1,440` minutes) in memory, so both apps report compliance and error budget over that window (at `99.50%`, a `7.2`-minute budget). Each sample's verdict is good, bad, or *not judged* when an input it needs was not measured. A minute is bad if any judged sample in it was bad, good if at least one sample was judged and none was bad, and **unknown** if no sample in it could be judged (or there was no sample at all); unknown minutes are excluded from compliance and never counted good. The Unknown Share is a share of the whole 24-hour window, so minutes before the process started count as unknown and the share reads high for the first day. App 2's COVERAGE & FRESHNESS tile judges the unknown share of the minutes held instead, so a young window alone does not make it WATCH. A 28-day view needs archived history, which is planned as PCP-native work (see the register in [`docs/LINUX_PORT.md`](docs/LINUX_PORT.md)).
 
 1. **Lens A — Availability & Resilience Lens (`99.50%` Objective = `201` Bad Minutes / 28d; `7.2` / 24h in-process):**
-   - **Telemetry Service Availability (`SLI-A1..A3`, `99.90%` / `40m`):** In the apps these measure the `host_stats` collector itself: a sample was produced (A1), it was collected within `2 s` with all rules evaluated (A2), and the collector stays under `2%` host CPU (averaged over at least `10 s`) and `256 MiB` RSS (A3). The Grafana rules currently measure the PCP pipeline instead (`pmcd`, `pmie`, PCP daemon overhead); that second definition goes with the PCP-native rework.
+   - **Telemetry Service Availability (`SLI-A1..A3`, `99.90%` / `40m`):** In the apps these measure the `pmhost` collector itself: a sample was produced (A1), it was collected within `2 s` with all rules evaluated (A2), and the collector stays under `2%` host CPU (averaged over at least `10 s`) and `256 MiB` RSS (A3). The Grafana rules currently measure the PCP pipeline instead (`pmcd`, `pmie`, PCP daemon overhead); that second definition goes with the PCP-native rework.
    - **Windows Host & Socket Platform Availability (`SLI-A4..A7`, `99.50%` / `201m`):** Freedom from CPU/IRQ/DPC stalls (`PSI-01`, `PSI-04`), Memory Commit/PTE/Pool exhaustion (`MEM-02`, `PSI-02`), Storage I/O stalls & volume exhaustion (`PSI-03`, `DSK-01`), and TCP retransmission/RTT/backoff anomalies (`NET-03`, `SCK-01..04`).
 2. **Lens B — Functional / Intent / Value Lens (`99.50%` Composite / `99.90%` Coverage):**
    - **Complete Coverage of Every Measured Domain (`SLI-B1`):** Every measured telemetry domain (6; 5 where PSI is synthesized, as on stock Windows) of the 6 (CPU/DPC/Freq/Timer, Memory/Commit/Page Lists, PSI, Disk/Volumes, Network/Per-Socket TCP, and Process/SCM/Handles) delivered every minute with zero blind spots.
@@ -130,7 +130,7 @@ python grafana/generate_dashboard.py
 
 ### 4. Product Backlog — Holistic "Now and Future Risk" Health (Lenses 2–6 Exposure & Posture)
 
-In addition to live **Lens 1 (Resource Impact: "What hurts now")** telemetry, `host_stats` tracks a structured backlog (`BL-POSTURE-1..6`) implementing the five non-live **Exposure & Posture Lenses ("What hurts next / Future Risk")** from *"Host and Platform Health: Impact, not utilisation"*:
+In addition to live **Lens 1 (Resource Impact: "What hurts now")** telemetry, `pmhost` tracks a structured backlog (`BL-POSTURE-1..6`) implementing the five non-live **Exposure & Posture Lenses ("What hurts next / Future Risk")** from *"Host and Platform Health: Impact, not utilisation"*:
 - **Lens 2 — Software Version Currency (`Current` · `Lagging` · `End of life`):** OS, kernel, and vendored/static runtime days-to-EOS/EOL countdowns.
 - **Lens 3 — Patch & Security Currency (`Patched` · `Exposed` · `Critically exposed`):** Pending patches, installed-but-not-loaded fixes (pending reboot or daemons mapping old libraries), CISA KEV matching, and ASD Essential Eight patch-latency SLAs (`48h` / `2w` / `1m`).
 - **Lens 4 — Configuration Posture (`Sound` · `Fragile` · `Hazardous`):** Fault-amplifying settings (large-RAM dirty %, THP sync defrag, hard cgroup CPU quotas, small listen backlogs/NIC rings, missing swap/OOM policy) mapped directly to the Lens 1 impact signals they trigger.
@@ -142,23 +142,23 @@ In addition to live **Lens 1 (Resource Impact: "What hurts now")** telemetry, `h
 
 ## Subdirectories & Boundaries
 
-- **host_stats**: [`./host_stats/README.md`](./host_stats/README.md) — Core Python telemetry package containing the OS-independent collector and Good-Minute SLO engine (`[host_stats/collector.py:HostTelemetryCollector]`, `[host_stats/collector.py:create_collector]`), native Windows (`[host_stats/windows_collector.py:WindowsHostTelemetryCollector]`) and Linux (`[host_stats/linux_collector.py:LinuxHostTelemetryCollector]`) backends, `pmproxy` enrichment bridge (`[host_stats/pcp_bridge.py:PmproxyBridge]`), PCP metric and `pmie`/SLI rule catalog (`[host_stats/pcp_catalog.py:PCP_METRIC_CATALOG]`, `[host_stats/pcp_catalog.py:evaluate_pmie_rules]`, `[host_stats/pcp_catalog.py:evaluate_sli_sample]`), atomic SLO state store (`[host_stats/slo_store.py:save_slo_state_file]`, `[host_stats/slo_store.py:load_slo_state_file]`), dual-app HTTP server (`[host_stats/web_server.py:ResilientThreadingHTTPServer]`, `[host_stats/web_server.py:StatsHandler]`, `[host_stats/slo_app.py:main]`), and native `tkinter` desktop pill (`[host_stats/app.py:HostStatsDesktopApp]`).
+- **pmhost**: [`./pmhost/README.md`](./pmhost/README.md) — Core Python telemetry package containing the OS-independent collector and Good-Minute SLO engine (`[pmhost/collector.py:HostTelemetryCollector]`, `[pmhost/collector.py:create_collector]`), native Windows (`[pmhost/windows_collector.py:WindowsHostTelemetryCollector]`) and Linux (`[pmhost/linux_collector.py:LinuxHostTelemetryCollector]`) backends, `pmproxy` enrichment bridge (`[pmhost/pcp_bridge.py:PmproxyBridge]`), PCP metric and `pmie`/SLI rule catalog (`[pmhost/pcp_catalog.py:PCP_METRIC_CATALOG]`, `[pmhost/pcp_catalog.py:evaluate_pmie_rules]`, `[pmhost/pcp_catalog.py:evaluate_sli_sample]`), atomic SLO state store (`[pmhost/slo_store.py:save_slo_state_file]`, `[pmhost/slo_store.py:load_slo_state_file]`), dual-app HTTP server (`[pmhost/web_server.py:ResilientThreadingHTTPServer]`, `[pmhost/web_server.py:StatsHandler]`, `[pmhost/slo_app.py:main]`), and native `tkinter` desktop pill (`[pmhost/app.py:PmhostDesktopApp]`).
 - **grafana**: [`./grafana/README.md`](./grafana/README.md) — Dashboards-as-Code generator, linter, and Prometheus/VictoriaMetrics Good-Minute SLO recording and burn-rate alert rule compiler (`[grafana/generate_dashboard.py:build_dashboard]`, `[grafana/generate_dashboard.py:lint_dashboard]`, `[grafana/linux_dashboard.py:build_linux_dashboard]`, `[grafana/linux_dashboard.py:lint_linux_dashboard]`, `[grafana/slo_rules.py:build_rules_yaml]`, `[grafana/windows_rules.py:WINDOWS]`, `[grafana/linux_rules.py:LINUX]`).
-- **deploy**: [`./deploy/README.md`](./deploy/README.md) — OS service and task registration manifests for running `host_stats.web_server` from an isolated checkout on Windows ([`./deploy/windows/README.md`](./deploy/windows/README.md), `[deploy/windows/Register-HostStatsTask.ps1:$TaskName]`) and Linux ([`./deploy/linux/README.md`](./deploy/linux/README.md), `[deploy/linux/host-stats.service:ExecStart]`).
+- **deploy**: [`./deploy/README.md`](./deploy/README.md) — OS service and task registration manifests for running `pmhost.web_server` from an isolated checkout on Windows ([`./deploy/windows/README.md`](./deploy/windows/README.md), `[deploy/windows/Register-PmhostTask.ps1:$TaskName]`) and Linux ([`./deploy/linux/README.md`](./deploy/linux/README.md), `[deploy/linux/pmhost.service:ExecStart]`).
 
 ## Invariants
 
-- **Honest History & Three-State Minute Accounting**: Unmeasured intervals before the first sample or across downtime remain `None` (gaps) in `[host_stats/collector.py:HostTelemetryCollector]` and `spanNulls: False` in `[grafana/generate_dashboard.py:_timeseries_panel]`. In both the in-process collector (`[host_stats/collector.py:fold_minute]`, `[host_stats/collector.py:minute_compliance_pct]`) and the Prometheus recording rules (`[grafana/slo_rules.py:_sli_rules]`), every minute is partitioned into `good`, `bad`, or `unknown`, and `unknown` minutes are excluded from compliance denominators rather than counted as good.
-- **Provenance & Optional Source Neutrality**: Signals synthesized when kernel counters or PMDAs are absent (`[host_stats/windows_collector.py:WindowsHostTelemetryCollector.platform_info]`, `[host_stats/linux_collector.py:LinuxHostTelemetryCollector.platform_info]`) are skipped during SLI evaluation (`[host_stats/pcp_catalog.py:_modelled_term]`, `[grafana/slo_rules.py:optional_term]`) and explicitly labeled as modelled (`[host_stats/pcp_catalog.py:is_modelled]`).
-- **Host Identity & Loopback Boundary**: `[host_stats/pcp_bridge.py:classify_identity]` verifies `machineid` / `hostname` before consuming `pmproxy` responses; `[host_stats/web_server.py:StatsHandler._host_allowed]` enforces a strict `Host`-header allowlist (`[host_stats/web_server.py:allowed_hosts]`), omits CORS headers, and serves all HTML with `[host_stats/web_server.py:_HTML_CSP]`.
+- **Honest History & Three-State Minute Accounting**: Unmeasured intervals before the first sample or across downtime remain `None` (gaps) in `[pmhost/collector.py:HostTelemetryCollector]` and `spanNulls: False` in `[grafana/generate_dashboard.py:_timeseries_panel]`. In both the in-process collector (`[pmhost/collector.py:fold_minute]`, `[pmhost/collector.py:minute_compliance_pct]`) and the Prometheus recording rules (`[grafana/slo_rules.py:_sli_rules]`), every minute is partitioned into `good`, `bad`, or `unknown`, and `unknown` minutes are excluded from compliance denominators rather than counted as good.
+- **Provenance & Optional Source Neutrality**: Signals synthesized when kernel counters or PMDAs are absent (`[pmhost/windows_collector.py:WindowsHostTelemetryCollector.platform_info]`, `[pmhost/linux_collector.py:LinuxHostTelemetryCollector.platform_info]`) are skipped during SLI evaluation (`[pmhost/pcp_catalog.py:_modelled_term]`, `[grafana/slo_rules.py:optional_term]`) and explicitly labeled as modelled (`[pmhost/pcp_catalog.py:is_modelled]`).
+- **Host Identity & Loopback Boundary**: `[pmhost/pcp_bridge.py:classify_identity]` verifies `machineid` / `hostname` before consuming `pmproxy` responses; `[pmhost/web_server.py:StatsHandler._host_allowed]` enforces a strict `Host`-header allowlist (`[pmhost/web_server.py:allowed_hosts]`), omits CORS headers, and serves all HTML with `[pmhost/web_server.py:_HTML_CSP]`.
 - **Dashboard-as-Code Parity**: Generated Grafana dashboards and rule files in `grafana/` must pass `[grafana/generate_dashboard.py:lint_dashboard]` and `[grafana/linux_dashboard.py:lint_linux_dashboard]` with zero uncommitted drift (`git diff --exit-code -- grafana/`).
 
 ## Side Effects
 
-- Queries local OS kernel telemetry (`ntdll`, `kernel32`, `psapi`, `iphlpapi`, `powrprof` via `ctypes` in `[host_stats/windows_collector.py:WindowsHostTelemetryCollector]`; `/proc`, `/sys`, `statvfs`, and `NETLINK_SOCK_DIAG` in `[host_stats/linux_collector.py:LinuxHostTelemetryCollector]`).
-- Polls local `pmproxy` (`HOST_STATS_PMPROXY`, default `http://127.0.0.1:44322`) on a background daemon thread (`[host_stats/pcp_bridge.py:PmproxyBridge]`) and samples host metrics every `1.0 s` (`[host_stats/collector.py:HostTelemetryCollector.start_sampler]`).
-- Atomically persists rolling SLO minute state to `%LOCALAPPDATA%\host_stats\slo_state.json` on Windows or `~/.local/state/host_stats/slo_state.json` on Linux (`[host_stats/slo_store.py:save_slo_state_file]`).
-- Serves HTTP routes (`/`, `/slo`, `/api/stats`, `/static/tailwind.css`) on `127.0.0.1:8765` (`[host_stats/web_server.py:main]`, `[host_stats/slo_app.py:main]`), writes generated Grafana JSON/YAML artifacts (`[grafana/generate_dashboard.py:__main__]`), and registers OS startup tasks when invoked via `[deploy/windows/Register-HostStatsTask.ps1:$TaskName]`.
+- Queries local OS kernel telemetry (`ntdll`, `kernel32`, `psapi`, `iphlpapi`, `powrprof` via `ctypes` in `[pmhost/windows_collector.py:WindowsHostTelemetryCollector]`; `/proc`, `/sys`, `statvfs`, and `NETLINK_SOCK_DIAG` in `[pmhost/linux_collector.py:LinuxHostTelemetryCollector]`).
+- Polls local `pmproxy` (`PMHOST_PMPROXY`, default `http://127.0.0.1:44322`) on a background daemon thread (`[pmhost/pcp_bridge.py:PmproxyBridge]`) and samples host metrics every `1.0 s` (`[pmhost/collector.py:HostTelemetryCollector.start_sampler]`).
+- Atomically persists rolling SLO minute state to `%LOCALAPPDATA%\pmhost\slo_state.json` on Windows or `~/.local/state/pmhost/slo_state.json` on Linux (`[pmhost/slo_store.py:save_slo_state_file]`).
+- Serves HTTP routes (`/`, `/slo`, `/api/stats`, `/static/tailwind.css`) on `127.0.0.1:8765` (`[pmhost/web_server.py:main]`, `[pmhost/slo_app.py:main]`), writes generated Grafana JSON/YAML artifacts (`[grafana/generate_dashboard.py:__main__]`), and registers OS startup tasks when invoked via `[deploy/windows/Register-PmhostTask.ps1:$TaskName]`.
 
 ## Verification
 

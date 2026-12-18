@@ -10,7 +10,7 @@ publishes them as the snapshot's ``pcp`` block:
 - pmcd agent health (``pmcd.agent.status``): how many PMDAs are attached and which are not
 - real pmie activity per running pmie process (``pmcd.pmie.*``): rule count and the rate of
   true / false / unknown rule evaluations, so the UI can show pmie itself rather than only
-  host_stats' own pmie-style rules
+  pmhost' own pmie-style rules
 - whether pmdasockets is installed (``network.persocket.*`` present)
 
 Boundary policy. pmproxy is a network peer, so its answers are a trust boundary:
@@ -29,7 +29,7 @@ Boundary policy. pmproxy is a network peer, so its answers are a trust boundary:
   the collector and never blocks ``sample()``: polling runs on its own daemon thread and
   ``snapshot()`` returns the last published result.
 
-Configuration: ``HOST_STATS_PMPROXY`` = base URL (default ``http://127.0.0.1:44322``), or
+Configuration: ``PMHOST_PMPROXY`` = base URL (default ``http://127.0.0.1:44322``), or
 ``off`` to disable the bridge.
 """
 
@@ -327,7 +327,7 @@ class PmproxyBridge:
         identity: Optional[Tuple[Optional[str], str]] = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        configured = base_url if base_url is not None else os.environ.get("HOST_STATS_PMPROXY", DEFAULT_URL)
+        configured = base_url if base_url is not None else os.environ.get("PMHOST_PMPROXY", DEFAULT_URL)
         self.base_url = configured.rstrip("/")
         self.enabled = self.base_url.lower() != "off"
         self._fetch = fetcher
@@ -445,7 +445,7 @@ def describe(block: Dict[str, Any]) -> str:
     """
     status = block.get("status")
     if status == "disabled":
-        return "PCP pmproxy bridge: off (HOST_STATS_PMPROXY=off)"
+        return "PCP pmproxy bridge: off (PMHOST_PMPROXY=off)"
     if status != "connected":
         return f"PCP pmproxy: {status} — {block.get('error') or 'no detail'}"
     age = block.get("updated_s_ago")

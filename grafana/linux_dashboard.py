@@ -171,7 +171,7 @@ PANEL_OVERRIDES: Dict[int, Dict[str, Any]] = {
     },
     8: {
         "desc": (
-            "Subtitle: Is the observability service (pmcd, pmdalinux, pmdaproc, pmdasockets, pmie, host_stats) alive, fresh, and <2% CPU overhead? | Bad direction: Warning/Critical."
+            "Subtitle: Is the observability service (pmcd, pmdalinux, pmdaproc, pmdasockets, pmie, pmhost) alive, fresh, and <2% CPU overhead? | Bad direction: Warning/Critical."
         ),
         "targets": {
             "A": (
@@ -523,7 +523,7 @@ PANEL_OVERRIDES: Dict[int, Dict[str, Any]] = {
         "title": "6C. Which TCP sockets have the highest RTT or Send-Q? (Top 10 Worst Sockets)",
         "desc": (
             "Subtitle: Per-socket TCP endpoints with owning uid, cgroup and inode, smoothed RTT (ms) and Send-Q bytes from tcp_info. pmdasockets attributes sockets to a uid/cgroup; "
-            "PID-level attribution is in the host_stats UI (/proc/<pid>/fd) | Delivers Intent SLI-B2 & SLI-B3.\n"
+            "PID-level attribution is in the pmhost UI (/proc/<pid>/fd) | Delivers Intent SLI-B2 & SLI-B3.\n"
             "PCP Metrics: network.persocket.{src,dst,state,uid,cgroup,inode,round_trip.rtt,sendq,timer.retrans,cwnd}"
         ),
         "targets": {
@@ -697,7 +697,7 @@ def build_linux_dashboard(windows_dashboard: Dict[str, Any]) -> Dict[str, Any]:
 
     dash["title"] = "PCP Linux Host & Per-Socket Health (Good-Minute SLOs & Impact-First Triage)"
     dash["uid"] = "pcp-linux-health-slo"
-    dash["tags"] = ["pcp", "linux", "linux_sockets", "host_stats", "slo", "sli", "psi", "human-centered-design"]
+    dash["tags"] = ["pcp", "linux", "linux_sockets", "pmhost", "slo", "sli", "psi", "human-centered-design"]
     for annotation in dash.get("annotations", {}).get("list", []):
         if annotation.get("name") == "windows.pmie Rule Fired":
             annotation["name"] = "linux.pmie Rule Fired"

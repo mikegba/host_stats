@@ -1,4 +1,4 @@
-name: host_stats CI (Grafana Linter & Playwright 4K Dashboard Verification)
+name: pmhost CI (Grafana Linter & Playwright 4K Dashboard Verification)
 
 on:
   push:

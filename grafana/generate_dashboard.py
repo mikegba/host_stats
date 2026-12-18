@@ -18,9 +18,9 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 
-RUNBOOK_BASE = "https://github.com/mikegba/host_stats/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md"
+RUNBOOK_BASE = "https://github.com/mikegba/pmhost/blob/main/docs/SLO_AND_DASHBOARD_DESIGN.md"
 GLOSSARY_URL = f"{RUNBOOK_BASE}#glossary-and-unified-severity-scale"
-HOST_STATS_UI_URL = "http://127.0.0.1:8765/"
+PMHOST_UI_URL = "http://127.0.0.1:8765/"
 
 # Unified 4-level severity palette + Grey Unknown (WCAG 2.1 AA / 2.2 AA CVD-safe)
 COLOR_UNKNOWN = "#6b7280"   # Grey: stale (>30s) or missing coverage
@@ -254,8 +254,8 @@ def build_dashboard() -> Dict[str, Any]:
                     "📘 **[SLI/SLO & Runbook Specification]("
                     + RUNBOOK_BASE
                     + ")** · "
-                    "🖥️ **[Live `host_stats` Micro-Widget & Flyout UI]("
-                    + HOST_STATS_UI_URL
+                    "🖥️ **[Live `pmhost` Micro-Widget & Flyout UI]("
+                    + PMHOST_UI_URL
                     + ")**"
                 ),
                 "mode": "markdown",
@@ -499,7 +499,7 @@ def build_dashboard() -> Dict[str, Any]:
             panel_id=8,
             title="2B. Availability Lens: Telemetry & Rule Engine",
             subtitle_and_desc=(
-                "Subtitle: Is the observability service (pmcd, pmda_windows, pmda_sockets, pmie, host_stats) alive, fresh, and <2% CPU overhead? | Bad direction: Warning/Critical."
+                "Subtitle: Is the observability service (pmcd, pmda_windows, pmda_sockets, pmie, pmhost) alive, fresh, and <2% CPU overhead? | Bad direction: Warning/Critical."
             ),
             grid_pos={"h": 4, "w": 5, "x": 5, "y": 11},
             expr=(
@@ -1670,10 +1670,10 @@ def build_dashboard() -> Dict[str, Any]:
                 "keepTime": False,
                 "tags": [],
                 "targetBlank": True,
-                "title": "Live host_stats UI (:8765)",
-                "tooltip": "Open the companion host_stats Desktop/Web Telemetry UI",
+                "title": "Live pmhost UI (:8765)",
+                "tooltip": "Open the companion pmhost Desktop/Web Telemetry UI",
                 "type": "link",
-                "url": HOST_STATS_UI_URL,
+                "url": PMHOST_UI_URL,
             },
         ],
         "panels": panels,
@@ -1683,7 +1683,7 @@ def build_dashboard() -> Dict[str, Any]:
             "pcp",
             "windows",
             "windows_sockets",
-            "host_stats",
+            "pmhost",
             "slo",
             "sli",
             "psi",

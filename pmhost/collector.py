@@ -1,5 +1,5 @@
 """
-OS-independent telemetry engine for host_stats.
+OS-independent telemetry engine for pmhost.
 
 ``HostTelemetryCollector`` owns everything that is the same on every OS: the multi-window
 history rings and their rollups, the pmie-style rules and SLI evaluation, the good-minute SLO
@@ -68,7 +68,7 @@ def _resolve_slo_state_path(state_path: Optional[Union[str, os.PathLike]]) -> Op
         if raw.lower() in ("", "off", "none", "0", "false"):
             return None
         return Path(raw)
-    env_raw = os.environ.get("HOST_STATS_SLO_STATE_PATH", "").strip()
+    env_raw = os.environ.get("PMHOST_SLO_STATE_PATH", "").strip()
     if env_raw and env_raw.lower() not in ("off", "none", "0", "false"):
         return Path(env_raw)
     return None
@@ -94,7 +94,7 @@ class HostTelemetryCollector:
         self.ncpu = os.cpu_count() or 1
         self._init_platform()
         # Enrichment from a pmproxy verified to describe this host (polls on its own thread;
-        # HOST_STATS_PMPROXY=off disables it). See pcp_bridge.py for the boundary policy.
+        # PMHOST_PMPROXY=off disables it). See pcp_bridge.py for the boundary policy.
         self.pcp_bridge = PmproxyBridge().start()
         # Stop the poller when this collector is closed or garbage-collected (the finalizer holds
         # only the bridge's stop method, never the collector).
@@ -278,7 +278,7 @@ class HostTelemetryCollector:
                     now_m = time.monotonic()
                     next_t = next_t + step if now_m < next_t + step else now_m + step
 
-            nt = threading.Thread(target=_run, name="host-stats-sampler", daemon=True)
+            nt = threading.Thread(target=_run, name="pmhost-sampler", daemon=True)
             self._sampler_thread_ref[0] = nt
             nt.start()
         return self
@@ -1094,4 +1094,4 @@ def create_collector(
         from .linux_collector import LinuxHostTelemetryCollector
 
         return LinuxHostTelemetryCollector(history_len=history_len, state_path=state_path, clock=clock)
-    raise RuntimeError(f"host_stats has no telemetry backend for platform {sys.platform!r} (supported: win32, linux)")
+    raise RuntimeError(f"pmhost has no telemetry backend for platform {sys.platform!r} (supported: win32, linux)")

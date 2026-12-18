@@ -26,7 +26,7 @@ from linux_dashboard import (  # noqa: E402
 )
 from linux_rules import PMPROXY_SCRAPE_JOBS, SLIS, STEAL_BREACH_PCT, build_rules_yaml  # noqa: E402
 
-from host_stats import pcp_catalog  # noqa: E402
+from pmhost import pcp_catalog  # noqa: E402
 
 PROMQL_WORDS = {
     "by", "on", "without", "ignoring", "group_left", "group_right", "bool", "and", "or", "unless", "offset",
@@ -178,7 +178,7 @@ class LinuxRulesTest(unittest.TestCase):
         uncovered = {n for n in used if not n.startswith(prefixes)}
         self.assertEqual(uncovered, set())
 
-    def test_steal_threshold_matches_host_stats(self) -> None:
+    def test_steal_threshold_matches_pmhost(self) -> None:
         self.assertEqual(STEAL_BREACH_PCT, pcp_catalog.STEAL_BREACH_PCT)
         a4 = self.yaml[self.yaml.index("record: sli:pcp_linux_avail_compute:good_min"):]
         a4 = a4[: a4.index("- record:", 1)]

@@ -92,7 +92,7 @@ In most enterprises using Splunk OC or mixed monitoring tools, Linux and Windows
 
 By introducing **`windows-derived.conf`** and **`sockets-derived.conf`** alongside our `pmda_windows` and `pmda_sockets` uplift, Windows and Linux now share a **single canonical metric vocabulary and inference engine**:
 - `kernel.all.load` (`1m`, `5m`, `15m` EWMA load average), `kernel.all.pressure.{cpu,memory,io,irq}.*`, `kernel.all.cpu.irq.{hard,soft}`, `mem.util.available`, `mem.util.cached`, `disk.dev.queuelen`, and `network.persocket.*` work identically whether the target host is Red Hat Enterprise Linux, Ubuntu, or Windows Server / Windows 11.
-- **`pmie` (Performance Metrics Inference Engine)** runs the production 32-rule [`windows.pmie`](../host_stats/pcp_catalog.py) catalog locally at 1-second resolution (`CPU-01..06`, `MEM-01..06`, `DSK-01..03`, `NET-01..04`, `SCK-01..04`, `PRC-01..03`, `SVC-01`, `EVT-01`, `PSI-01..04`). Rather than waiting for a cloud polling loop to evaluate single-metric thresholds, `pmie` evaluates compound multi-metric expressions locally on the host and emits pre-computed verdicts so dashboards, tickets, and weekly audits never disagree.
+- **`pmie` (Performance Metrics Inference Engine)** runs the production 32-rule [`windows.pmie`](../pmhost/pcp_catalog.py) catalog locally at 1-second resolution (`CPU-01..06`, `MEM-01..06`, `DSK-01..03`, `NET-01..04`, `SCK-01..04`, `PRC-01..03`, `SVC-01`, `EVT-01`, `PSI-01..04`). Rather than waiting for a cloud polling loop to evaluate single-metric thresholds, `pmie` evaluates compound multi-metric expressions locally on the host and emits pre-computed verdicts so dashboards, tickets, and weekly audits never disagree.
 - **Dual-Privilege Accessibility**: Unlike legacy agents that fail outright without LocalSystem/Administrator rights, our MSI installer (`pcp-7.2.4-1.msi`) and PMDAs support both **Elevated System-Wide installation** (unlocking RFC 4898 TCP ESTATS and Security Event Log telemetry) and **Non-Admin Per-User installation** (automatically falling back to unprivileged `NtQuerySystemInformation`, `GetPerformanceInfo`, `CallNtPowerInformation`, `GetIfTable2`, and `GetExtendedTcpTable` APIs with zero configuration changes).
 
 ---
@@ -101,7 +101,7 @@ By introducing **`windows-derived.conf`** and **`sockets-derived.conf`** alongsi
 
 Default Splunk OC built-in host dashboards are organized by *component inventory* (a CPU tab, a Memory tab, a Disk tab, a Network tab) and dominated by raw utilization lines and single-value gauges. During a high-stress incident at 3:00 AM, an operator must click across multiple tabs and mentally translate resource utilization into customer impact.
 
-Our new **Grafana Health Dashboard ([`pcp_windows_host_and_socket_health_dashboard.json`](../grafana/pcp_windows_host_and_socket_health_dashboard.json))** and companion **[`host_stats`](../README.md)** monitor apply human-centered design principles (John O'Shea's operational visibility framework and Lachlan Ness's *Host and Platform Health Dashboards: Design and Layout Guide*):
+Our new **Grafana Health Dashboard ([`pcp_windows_host_and_socket_health_dashboard.json`](../grafana/pcp_windows_host_and_socket_health_dashboard.json))** and companion **[`pmhost`](../README.md)** monitor apply human-centered design principles (John O'Shea's operational visibility framework and Lachlan Ness's *Host and Platform Health Dashboards: Design and Layout Guide*):
 
 1. **Customer-Centric `% of Good Minutes` SLOs Sit Above Everything Else (Band 1)**:
    - Instead of leading with CPU %, Band 1 measures whether the system met user expectations for the **entire minute** across a rolling 28-day (`40,320`-minute) window, showing integer minutes of remaining error budget (`201m` at `99.5%`) and `Bad Minutes per 5m` bars aligned vertically with the subsystem impact graphs below.
@@ -117,9 +117,9 @@ Our new **Grafana Health Dashboard ([`pcp_windows_host_and_socket_health_dashboa
 
 ---
 
-## 6. Side-by-Side Capability Summary: Default Splunk OC vs. Uplifted PCP + `host_stats`
+## 6. Side-by-Side Capability Summary: Default Splunk OC vs. Uplifted PCP + `pmhost`
 
-| Capability Dimension | Default Splunk Observability Cloud (`OTel hostmetrics`) | Uplifted PCP (`pmda_windows` + `pmda_sockets`) + `host_stats` + Good-Minute SLO Dashboard |
+| Capability Dimension | Default Splunk Observability Cloud (`OTel hostmetrics`) | Uplifted PCP (`pmda_windows` + `pmda_sockets`) + `pmhost` + Good-Minute SLO Dashboard |
 | :--- | :--- | :--- |
 | **Primary Triage Signal** | Elastic resource utilization (% CPU busy, % RAM used, Disk IOPS, NIC bytes). | **Workload stall impact (PSI `some` & `full` % of wall time)** + **Hard-Limit Headroom** (`Commit %`, `filesys.full`, `Free PTEs`, `Handles`). |
 | **SLO Model & First Screen** | Host infrastructure navigator shows utilization heatmaps; SLOs (if any) live in separate APM views. | **Band 1 Good-Minute SLOs (`% of judged minutes where expectations held for the entire minute`)** across **Lens A (Availability)** & **Lens B (Functional Intent)**, with integer-minute error budgets and `Unknown %` confidence gates. |

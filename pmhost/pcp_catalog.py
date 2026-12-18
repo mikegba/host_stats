@@ -1516,7 +1516,7 @@ LINUX_CATALOG_OVERRIDES: Dict[str, Dict[str, str]] = {
         "total user CPU time from /proc/stat for all CPUs, including guest CPU time", sem="PM_SEM_COUNTER"),
     "kernel.all.cpu.sys": _linux(
         "60.0.22", "millisec", "Total sys CPU time for all CPUs",
-        "total sys CPU time from /proc/stat for all CPUs. host_stats adds hardirq and softirq time "
+        "total sys CPU time from /proc/stat for all CPUs. pmhost adds hardirq and softirq time "
         "to its sys share, so sys covers all kernel-mode time.", sem="PM_SEM_COUNTER"),
     "kernel.all.cpu.dpc": _linux(
         "60.0.53", "millisec", "Total soft interrupt (softirq) CPU time",
@@ -1546,7 +1546,7 @@ LINUX_CATALOG_OVERRIDES: Dict[str, Dict[str, str]] = {
     "mem.physmem": _linux("60.1.0", "Kbyte", "Total system memory", "MemTotal from /proc/meminfo."),
     "mem.util.used": _linux(
         "60.1.1", "Kbyte", "Memory in use (MemTotal - MemAvailable)",
-        "host_stats reports used memory as MemTotal - MemAvailable, so reclaimable page cache "
+        "pmhost reports used memory as MemTotal - MemAvailable, so reclaimable page cache "
         "counts as available, not used."),
     "mem.util.available": _linux(
         "60.1.58", "Kbyte", "Memory available for a new workload without swapping",
@@ -1555,13 +1555,13 @@ LINUX_CATALOG_OVERRIDES: Dict[str, Dict[str, str]] = {
         "\"low\" watermarks from /proc/zoneinfo."),
     "mem.util.cached": _linux(
         "60.1.5", "Kbyte", "Page cache (Buffers + Cached - Shmem)",
-        "Memory used by the page cache, including buffered file data. host_stats subtracts Shmem "
+        "Memory used by the page cache, including buffered file data. pmhost subtracts Shmem "
         "(tmpfs/shared memory), which sits in Cached but cannot be reclaimed."),
     "mem.util.commit_pct": _linux(
         "derived (/proc/meminfo)", "% (0..100)", "Memory backing-store pressure",
         "With vm.overcommit_memory=2 (strict): 100 * Committed_AS / CommitLimit, which the kernel "
         "enforces. Otherwise (default heuristic mode) CommitLimit is not enforced and Committed_AS "
-        "routinely exceeds it, so host_stats reports (RAM in use + swap in use) / (RAM + swap): "
+        "routinely exceeds it, so pmhost reports (RAM in use + swap in use) / (RAM + swap): "
         "the demand whose exhaustion invokes the OOM killer.", display_name="mem.util.backing_pct",
         type_="DOUBLE"),
     "mem.pool.nonpaged_bytes": _linux(
@@ -1576,14 +1576,14 @@ LINUX_CATALOG_OVERRIDES: Dict[str, Dict[str, str]] = {
         display_name="vfs.files.count", type_="32"),
     "disk.all.read_bytes": _linux(
         "60.0.41", "Kbyte", "Bytes read for all disk devices",
-        "count of bytes read for all disk devices. host_stats sums physical devices only "
+        "count of bytes read for all disk devices. pmhost sums physical devices only "
         "(loop, ram, zram and dm/md stacks excluded to avoid double counting).", sem="PM_SEM_COUNTER"),
     "disk.all.write_bytes": _linux(
         "60.0.42", "Kbyte", "Bytes written for all disk devices",
         "count of bytes written for all disk devices (physical devices only).", sem="PM_SEM_COUNTER"),
     "filesys.full": _linux(
         "60.5.8", "% ( InDom 60.5: mounted filesystems )", "Percentage of filesystem in use",
-        "Percentage of filesystem in use. host_stats uses df semantics (root-reserved blocks are not "
+        "Percentage of filesystem in use. pmhost uses df semantics (root-reserved blocks are not "
         "counted as free) and only local block filesystems.", type_="DOUBLE"),
     "network.interface.in.bytes": _linux(
         "60.3.0", "byte", "Network receive bytes", "rx_bytes from /proc/net/dev.", sem="PM_SEM_COUNTER"),
@@ -1621,7 +1621,7 @@ LINUX_CATALOG_OVERRIDES: Dict[str, Dict[str, str]] = {
         "60.93.0", "% stall ( InDom 60.37: 10s, 1m, 5m )",
         "Time in which all tasks stalled on IRQ resources",
         _PSI_HELP.format(res="irq") + " Requires CONFIG_IRQ_TIME_ACCOUNTING; where /proc/pressure/irq "
-        "is absent host_stats substitutes the softirq+hardirq share of CPU time (see platform.provenance).",
+        "is absent pmhost substitutes the softirq+hardirq share of CPU time (see platform.provenance).",
         type_="FLOAT"),
 }
 

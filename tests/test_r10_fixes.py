@@ -20,9 +20,9 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(REPO_ROOT / "tests"))
 
-from host_stats import collector as collector_mod  # noqa: E402
-from host_stats import windows_collector as wc  # noqa: E402  (ctypes only; imports on every OS)
-from host_stats.pcp_catalog import compute_psi_impact_themes, evaluate_sli_sample  # noqa: E402
+from pmhost import collector as collector_mod  # noqa: E402
+from pmhost import windows_collector as wc  # noqa: E402  (ctypes only; imports on every OS)
+from pmhost.pcp_catalog import compute_psi_impact_themes, evaluate_sli_sample  # noqa: E402
 from test_linux_collector import _minimal_snapshot  # noqa: E402
 
 LINUX = sys.platform.startswith("linux")
@@ -41,7 +41,7 @@ class WindowedRetransTest(unittest.TestCase):
     """windowed_retrans: (RetransSegs, OutSegs) readings rated over up to the last 60 s."""
 
     def setUp(self) -> None:
-        from host_stats.linux_collector import windowed_retrans
+        from pmhost.linux_collector import windowed_retrans
 
         self.rate = windowed_retrans
         self.window: deque = deque()
@@ -223,7 +223,7 @@ class PopoverBadgeWidthTest(unittest.TestCase):
         self.assertIn("MODEL PSI CONTENTION", self.LABELS)
 
     def test_the_box_keeps_its_width_for_short_labels_and_grows_for_long_ones(self) -> None:
-        from host_stats.app import popover_badge_width
+        from pmhost.app import popover_badge_width
 
         self.assertEqual(popover_badge_width("NOMINAL"), 104)
         self.assertGreater(popover_badge_width("MODEL PSI CONTENTION"), 104)
@@ -231,7 +231,7 @@ class PopoverBadgeWidthTest(unittest.TestCase):
     def test_every_label_fits_its_box_in_the_badge_font(self) -> None:
         from tkinter import font as tkfont
 
-        from host_stats.app import POPOVER_BADGE_FONT, popover_badge_width
+        from pmhost.app import POPOVER_BADGE_FONT, popover_badge_width
 
         try:
             root = tkinter.Tk()

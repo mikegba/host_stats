@@ -14,8 +14,8 @@ sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(REPO_ROOT / "tests"))
 
 from _http_harness import is_connection_failure  # noqa: E402
-from host_stats import pcp_bridge  # noqa: E402
-from host_stats.pcp_bridge import BridgeError, PmproxyBridge, classify_identity  # noqa: E402
+from pmhost import pcp_bridge  # noqa: E402
+from pmhost.pcp_bridge import BridgeError, PmproxyBridge, classify_identity  # noqa: E402
 
 MID = "0123456789abcdef0123456789abcdef"
 LABELS = {"hostname": "testhost", "machineid": MID}
@@ -195,7 +195,7 @@ class DescribeTest(unittest.TestCase):
             pcp_bridge.describe({"status": "foreign", "error": "pmproxy reports winhost, not this host"}),
             "PCP pmproxy: foreign — pmproxy reports winhost, not this host",
         )
-        self.assertEqual(pcp_bridge.describe({"status": "disabled"}), "PCP pmproxy bridge: off (HOST_STATS_PMPROXY=off)")
+        self.assertEqual(pcp_bridge.describe({"status": "disabled"}), "PCP pmproxy bridge: off (PMHOST_PMPROXY=off)")
 
     def test_no_pmie_is_stated_not_hidden(self) -> None:
         line = pcp_bridge.describe({"status": "connected", "pmie": [], "agents_total": 5, "agents_failed": []})
@@ -228,7 +228,7 @@ class LivePmproxyTest(unittest.TestCase):
         bridge.poll_once()
         snap = bridge.snapshot()
         if snap["status"] == "disabled":
-            self.skipTest("bridge disabled (HOST_STATS_PMPROXY=off)")
+            self.skipTest("bridge disabled (PMHOST_PMPROXY=off)")
         if snap["status"] == "unreachable":
             if is_connection_failure(snap.get("error")):
                 self.skipTest(f"no pmproxy reachable: {snap['error']}")
@@ -265,7 +265,7 @@ class LiveGuardClassificationTest(unittest.TestCase):
                 case.test_bridge_against_the_local_pmproxy()
 
     def test_persocket_metrics_summarised_and_merged_into_snapshot(self) -> None:
-        from host_stats.collector import create_collector
+        from pmhost.collector import create_collector
         from test_linux_collector import _minimal_snapshot
 
         values = {
@@ -304,13 +304,13 @@ class LiveGuardClassificationTest(unittest.TestCase):
         self.assertIn("pmdasockets", snap["platform"]["provenance"]["network.rtt"])
 
     def test_slice_s10_vocabulary_hidepid_and_biolatency(self) -> None:
-        from host_stats.collector import create_collector
-        from host_stats.linux_collector import (
+        from pmhost.collector import create_collector
+        from pmhost.linux_collector import (
             parse_proc_mount_options,
             proc_hides_pids,
             socket_owner_hidden,
         )
-        from host_stats.pcp_catalog import OS_VOCABULARY, vocabulary_for_os
+        from pmhost.pcp_catalog import OS_VOCABULARY, vocabulary_for_os
         from test_linux_collector import _minimal_snapshot
 
         # NIT-001: canonical OS vocabulary table
