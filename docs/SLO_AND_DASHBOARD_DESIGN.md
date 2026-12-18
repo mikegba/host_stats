@@ -118,3 +118,104 @@ The Grafana dashboard ([`grafana/pcp_windows_host_and_socket_health_dashboard.js
 | **`CRITICAL` (Crimson `#dc2626`)** | Impaired / Failing: severe workload stall or imminent hard-limit exhaustion (`Memory full PSI > 10%`, `CPU PSI > 25%`, `Commit >= 92%`, `Volume >= 90%`, `Socket backoff >= 3`). |
 | **Good / Bad / Unknown Minute** | A 60-second clock bucket judged against per-minute SLI criteria; `GOOD` only if expectations were met for the entire 60 seconds. |
 | **Error Budget (Minutes)** | Integer bad minutes allowed in a rolling 28-day ($40,320\text{m}$) window: `201 minutes` at `99.5%`, `40 minutes` at `99.9%`. |
+
+---
+
+## 6. Product Backlog: Holistic "Now and Future Risk" Health (Lenses 2–6 Exposure & Posture Assessment)
+
+* **Reference:** Mike Gigante, *"Host and Platform Health: Impact, not utilisation — Part 1: A multi-lens assessment · Part 2: Dashboard design and layout"* (`Host_and_Platform_Health.pptx`, Nov 2026).
+
+While `host_stats` currently measures **what hurts workloads right now** (**Lens 1: Resource Impact**, plus live observability contract checks in `SLI-B1..B3`), holistic host and platform health requires combining **current workload impact ("Now")** with **five leading Exposure & Posture lenses ("Future Risk")** that determine *how badly the next fault will hurt, whether damage stays contained, and how fast operators can diagnose it*.
+
+### 6.1 The Six-Lens Holistic Health Model: *"One Says What Hurts Now, Five Say What Hurts Next"*
+
+```text
++--------------------------------------------+  +--------------------------------------------+  +--------------------------------------------+
+| [1. RESOURCE IMPACT]  (Hurts Now — Teal)   |  | [2. SOFTWARE CURRENCY]  (Hurts Next)       |  | [3. PATCH & SECURITY CURRENCY] (Hurts Next)|
+| Are workloads losing time, throughput      |  | Is every layer on a line its maintainer    |  | Are known fixes installed, and actually    |
+| or correctness?                            |  | still fixes?                               |  | running?                                   |
+|                                            |  |                                            |  |                                            |
+| Unimpaired · Degraded · Impaired · Failing |  | Current · Lagging · End of life            |  | Patched · Exposed · Critically exposed     |
++--------------------------------------------+  +--------------------------------------------+  +--------------------------------------------+
++--------------------------------------------+  +--------------------------------------------+  +--------------------------------------------+
+| [4. CONFIGURATION POSTURE]  (Hurts Next)   |  | [5. SECURITY & DEFENSIVENESS] (Hurts Next) |  | [6. OBSERVABILITY POSTURE]  (Hurts Next)   |
+| Will configuration make the next fault     |  | Hard to compromise? Does it contain        |  | Would we detect, attribute and explain     |
+| worse?                                     |  | damage?                                    |  | an impact?                                 |
+|                                            |  |                                            |  |                                            |
+| Sound · Fragile · Hazardous                |  | Hardened · Baseline · Weak                 |  | Diagnosable · Partial · Blind              |
++--------------------------------------------+  +--------------------------------------------+  +--------------------------------------------+
+```
+
+| Lens | Core Operational Question | Named Posture Ladder (Best $\to$ Middle $\to$ Worst) | Cadence & Role in Holistic Health |
+| :--- | :--- | :--- | :--- |
+| **1. Resource Impact** *(Live — Implemented)* | *"Are workloads losing time, throughput or correctness right now?"* | `Unimpaired` · `Degraded` · `Impaired` · `Failing` | `1.0s` live sampling (`60s` Good-Minute evaluation). Decides whether workloads are hurting **now**. |
+| **2. Software Currency** *(Backlog)* | *"Is every software layer on a release line its maintainer still fixes?"* | `Current` · `Lagging` · `End of life` | Low-frequency posture scan (`1h–24h`). Tracks days to End of Support (EOS/EOL) across OS, kernel, runtime, and statically linked/vendored binaries. |
+| **3. Patch & Security Currency** *(Backlog)* | *"Are known fixes installed, and actually loaded/running in memory?"* | `Patched` · `Exposed` · `Critically exposed` | Low-frequency posture scan (`15m–6h`). Checks pending patches, reboot-pending / deleted mapped libraries (`needrestart`), CISA KEV catalog, and ASD Essential Eight patch latency. |
+| **4. Configuration Posture** *(Backlog)* | *"Will host or service configuration make the next fault worse?"* | `Sound` · `Fragile` · `Hazardous` | Low-frequency posture scan (`15m–1h`). Every finding names the exact **Lens 1 impact signal** it will produce under stress. |
+| **5. Security & Defensiveness** *(Backlog)* | *"Is the host hard to compromise, and does it contain blast-radius damage?"* | `Hardened` · `Baseline` · `Weak` | Low-frequency posture scan (`1h–24h`). CIS/STIG baseline, MAC (`SELinux`/`AppArmor`/VBS), firewall, EDR health, and per-service cgroup/Job Object limits. |
+| **6. Observability Posture** *(Partially Implemented via `SLI-B1..B3`, Backlog to Complete)* | *"Would we detect, attribute, and explain an impact on a unified timeline?"* | `Diagnosable` · `Partial` · `Blind` | Continuous + config check. Requires **Detected** (all impact signals & `psi=1`), **Attributed** (per-cgroup/PID/socket), and **Explained** (journal/Event Log + local `pmlogger` archive). |
+
+---
+
+### 6.2 Detailed Backlog Requirements by Exposure Lens (`host_stats`)
+
+1. **BL-POSTURE-1 (Lens 2 — Software Version Currency & End-of-Support Horizon):**
+   - **OS, Kernel & Platform Lifecycle Matrix:** Compare running OS release, minor release/service pack, and kernel track (e.g., Ubuntu HWE kernel `6.17`, Windows Server `2016`/`2019`/`2022`/`2025`, RHEL `8`/`9` full vs. maintenance support, Debian LTS, macOS release, Kubernetes node version) against an offline-bundled, updatable lifecycle catalog (`host_stats/posture_catalog.py`).
+   - **Days-to-EOL Countdown & Classification:**
+     - `Current`: On an actively maintained release line with $> 180$ days to EOL/EOS and within supported minor/service-pack distance.
+     - `Lagging`: Within $1–180$ days of EOL/EOS, or running a superseded minor release/service pack where vendor patches only land on the latest minor.
+     - `End of life`: Past vendor End of Support (or requiring missing Extended Security Updates).
+   - **Non-Package-Manager Binary Inventory:** Detect stale statically linked binaries, container base images, and vendored language runtimes (Python, Node.js, OpenJDK, Go, .NET) mapped by active processes in `/proc/<pid>/exe` or Windows process image headers.
+
+2. **BL-POSTURE-2 (Lens 3 — Patch & Security Currency: *"A Patch Counts Only When It Is Running"*):**
+   - **Three-Stage Patch Gap Detection:**
+     1. *Not Installed:* Query OS package/update metadata (`apt-check` / `dnf updateinfo` / `zypper list-patches` on Linux; Windows Update Agent COM/WUA cached state or registry on Windows; `softwareupdate` metadata on macOS) off the 1.0s hot path.
+     2. *Installed, Not Loaded in Memory:*
+        - **Kernel / OS Reboot Pending:** Check `/var/run/reboot-required`, compare `uname -r` against newest installed `/boot/vmlinuz-*` (and check `kpatch`/`ksplice` live-patch state), or inspect Windows `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending` and `PendingFileRenameOperations`.
+        - **Stale Shared Libraries Mapped by Running Processes:** Scan `/proc/<pid>/maps` for `(deleted)` shared libraries (`libssl`, `glibc`, `libcrypto`, etc.) on Linux, or compare loaded DLL image timestamps/versions in running Windows services against updated on-disk binaries.
+     3. *Known-Exploited Vulnerabilities (CISA KEV) & ASD Essential Eight SLA Tracking:*
+        - Match installed/running package and OS build versions against a local snapshot of the **CISA Known Exploited Vulnerabilities (KEV)** catalog.
+        - Compute **Patch Latency** (elapsed time from advisory/patch release to the fix *actually running in memory*) against **ASD Essential Eight** OS patching SLAs:
+          - **`48 hours`:** Internet-facing servers, or any server with a KEV / working exploit (Maturity Levels 1–3).
+          - **`2 weeks`:** Internet-facing servers for non-KEV security patches.
+          - **`1 month`:** Internal servers at Maturity Levels 1–2.
+        - Any open KEV or breached critical patch SLA sets Lens 3 to `Critically exposed`; installed-but-not-loaded security patches or habitual patch-latency breaches set Lens 3 to `Exposed`.
+
+3. **BL-POSTURE-3 (Lens 4 — Configuration Posture & Fault-Amplification Rules):**
+   - Every configuration check must explicitly report **(a) the current setting**, **(b) the `Sound` / `Fragile` / `Hazardous` rating**, and **(c) the exact Lens 1 impact signal it will amplify**:
+     - **Large-RAM Dirty Page Ratio (`vm.dirty_ratio` / `vm.dirty_background_ratio` vs. `dirty_bytes`):** Percentage limits on hosts with $\ge 64\text{ GB}$ RAM allow multi-GB dirty backlogs that flush in a single burst $\to$ amplifies **Lens 1 I/O pressure (`io.full`) and disk flush latency (`f_await`)**.
+     - **Transparent Huge Pages (`THP = always` with synchronous defrag):** Causes synchronous memory compaction stalls on allocation path $\to$ amplifies **Lens 1 Memory PSI and `mem.vmstat.compact_stall`**.
+     - **Hard Cgroup CPU Quotas (`cpu.max` / `cpu.cfs_quota_us`) on Latency-Sensitive Services:** Pauses multi-threaded services even when host CPUs are idle $\to$ produces **Lens 1 `cgroup.cpusched.throttled` p99 latency spikes**.
+     - **Small Socket Listen Backlogs (`net.core.somaxconn`, `net.ipv4.tcp_max_syn_backlog`):** Drops burst connections silently $\to$ produces **Lens 1 `network.tcp.listenoverflows` (`1s`/`3s` client connect stalls)**.
+     - **Small NIC Ring Buffers (`ethtool -g` RX/TX current vs. max hardware ring) / Windows RSS Queue Count:** Causes burst overruns before softirq/DPC drainage $\to$ produces **Lens 1 NIC FIFO/ring drops**.
+     - **Swap, Overcommit & OOM Policy (`vm.overcommit_memory`, missing swap, unconfigured `oom_score_adj`, or fixed/disabled Windows pagefile):** Leaves the kernel no reclaim buffer or causes critical daemons to be killed first $\to$ produces **Lens 1 `mem.vmstat.oom_kill` / Windows Event `2004`**.
+     - **Linux Booted with `psi=0` (`CONFIG_PSI_DEFAULT_DISABLED` on RHEL 8/9):** Degrades both Configuration Posture and Observability Posture (`Partial`).
+
+4. **BL-POSTURE-4 (Lens 5 — Security & Defensiveness Baseline):**
+   - Score host defensiveness against published baselines (**CIS Benchmark / DISA STIG** via OpenSCAP reports or built-in lightweight read-only checks):
+     - **Attack Surface & Listener Hygiene:** Cross-check `host_stats` live listening sockets (`LISTEN`) against an approved listener policy and verify a default-deny host firewall is active (`nftables`/`iptables`/`ufw`, Windows Defender Firewall profiles, macOS `pf`).
+     - **Remote Access & Privilege:** SSH key-only authentication (`PasswordAuthentication no`, `PermitRootLogin no`), bastion source restrictions.
+     - **Mandatory Access Control & Kernel Hardening:** Verify `SELinux` (`Enforcing`) or `AppArmor` on Linux, Virtualization-Based Security (`VBS` / `HVCI` / Credential Guard) on Windows, `SIP` on macOS, UEFI Secure Boot, and baseline kernel hardening `sysctl`s (`kernel.kptr_restrict`, `kernel.dmesg_restrict`, `kernel.yama.ptrace_scope`, `net.ipv4.conf.all.rp_filter`).
+     - **Service Sandboxing & Blast-Radius Limits (Link to Lens 1):** Check `systemd` unit exposure/sandboxing and verify that services have explicit `MemoryMax`, `CPUWeight`, and `TasksMax` (or Windows Job Object limits). *Without per-service blast-radius limits, one service's runaway workload becomes host-wide Lens 1 impact (`Weak` / `Fragile`).*
+     - **Audit & EDR Liveness:** Verify `auditd` / Windows Security Event Log forwarding and EDR sensor process/service health (while correlating EDR CPU/DPC/minifilter overhead in Lens 1).
+
+5. **BL-POSTURE-5 (Lens 6 — Complete Observability Posture & Unified Event Timeline):**
+   - Upgrade `host_stats`'s existing `SLI-B1..B3` into the explicit **Lens 6 (`Diagnosable` · `Partial` · `Blind`)** ladder:
+     - **Detected:** All Lens 1 impact signals are measured natively (including kernel PSI `psi=1`, OOM/refaults/NUMA misses, listen overflows, TCP timeouts, and optional `bpf`/`bcc` biolatency histograms).
+     - **Attributed:** Per-service/cgroup pressure & throttling (`cgroup.pressure.*`, `cgroup.cpusched.*`), per-process faults/run-delay/I/O, and per-socket peer RTT/retransmits (`pmdasockets` / elevated RFC 4898 ESTATS).
+     - **Explained:** High-signal OS/kernel/package/deploy events ingested onto the **same timeline** as resource metrics (Linux `systemd` journal OOM/driver/service events; Windows Event Log IDs `2004` Resource-Exhaustion-Detector, `129`/`153` StorPort reset/timeout, `4231` Tcpip port exhaustion, `1000`/`1002` Application crash/hang, `6008` unexpected shutdown) backed by local `pmlogger` archive retention.
+
+6. **BL-POSTURE-6 (Holistic Host Verdict Composition, Three Adjustment Rules & UI Strip):**
+   - **Deterministic 5-Tier Host Verdict Ladder (First matching rule wins, top to bottom — Slide 24):**
+     1. **`Unknown` (Grey):** Verdict is stale (`> 30s`) or Lens 1 data is missing.
+     2. **`Unhealthy` (Red):** Lens 1 is `Impaired` or `Failing`.
+     3. **`At risk` (Amber-Red):** Lens 1 is no worse than `Degraded`, **and any Exposure Lens (2–6) is at its worst level** (`End of life`, `Critically exposed`, `Hazardous`, `Weak`, or `Blind`).
+     4. **`Watch` (Amber/Blue):** Lens 1 is `Degraded`, **or any Exposure Lens (2–6) is at its middle level** (`Lagging`, `Exposed`, `Fragile`, `Baseline`, or `Partial`).
+     5. **`Healthy` (Green):** Lens 1 is `Unimpaired` and all Exposure Lenses (2–6) are at their best level (`Current`, `Patched`, `Sound`, `Hardened`, `Diagnosable`).
+   - **Three Verdict Adjustment Rules:**
+     1. *Duration Counts:* A signal must be sustained for $\ge 5\text{ minutes}$ (or recur on $\ge 3$ days) before setting the host verdict.
+     2. *Configuration Amplifies:* A `Hazardous` Lens 4 setting in the same subsystem raises a Lens 1 `Degraded` state to `Impaired` (and thus `Unhealthy`).
+     3. *Blindness Caps Confidence:* Missing data is always `Unknown` (never `Unimpaired`), and `Partial` observability (Lens 6) caps the Band 2 Cause Hypothesis confidence badge (`Medium`/`Low`).
+   - **UI Integration in `host_stats` (`/` Pill Bar, `/slo` Band 2 Verdict Strip, & Grafana):**
+     - Render the compact 6-Lens Posture Strip (`[Host Verdict]` | `[1. Impact]` `[2. Software]` `[3. Patch]` `[4. Config]` `[5. Security]` `[6. Observe]`) in Band 2 of `/slo` and the Grafana dashboard, plus a dedicated Posture Flyout in App 1 (`/`), evaluated on a low-frequency background timer (`15m–60m`) persisted in `--state-file` so the `1.0s` collector loop incurs zero extra overhead.
+

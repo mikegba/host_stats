@@ -1,5 +1,7 @@
 # host_stats — Glanceable Windows System & Socket Telemetry
 
+## Overview
+
 `host_stats` is a lightweight, high-density system monitor for Windows 10/11 inspired by the visual philosophy of glanceable menu-bar micro-widgets and click-to-expand diagnostic popovers—purpose-built from scratch for the Windows NT kernel and Performance Co-Pilot (PCP).
 
 > **Clean-Room Implementation:** `host_stats` is 100% original code written specifically for Windows (`ntdll`, `iphlpapi`, `psapi`, `powrprof`, `pdh`, and optional PCP `pmproxy` integration). It shares zero code with `exelban/stats`.
@@ -125,3 +127,42 @@ SLO compliance is the percentage of judged minutes in which **no judged sample**
 ```powershell
 python grafana/generate_dashboard.py
 ```
+
+### 4. Product Backlog — Holistic "Now and Future Risk" Health (Lenses 2–6 Exposure & Posture)
+
+In addition to live **Lens 1 (Resource Impact: "What hurts now")** telemetry, `host_stats` tracks a structured backlog (`BL-POSTURE-1..6`) implementing the five non-live **Exposure & Posture Lenses ("What hurts next / Future Risk")** from *"Host and Platform Health: Impact, not utilisation"*:
+- **Lens 2 — Software Version Currency (`Current` · `Lagging` · `End of life`):** OS, kernel, and vendored/static runtime days-to-EOS/EOL countdowns.
+- **Lens 3 — Patch & Security Currency (`Patched` · `Exposed` · `Critically exposed`):** Pending patches, installed-but-not-loaded fixes (pending reboot or daemons mapping old libraries), CISA KEV matching, and ASD Essential Eight patch-latency SLAs (`48h` / `2w` / `1m`).
+- **Lens 4 — Configuration Posture (`Sound` · `Fragile` · `Hazardous`):** Fault-amplifying settings (large-RAM dirty %, THP sync defrag, hard cgroup CPU quotas, small listen backlogs/NIC rings, missing swap/OOM policy) mapped directly to the Lens 1 impact signals they trigger.
+- **Lens 5 — Security & Defensiveness (`Hardened` · `Baseline` · `Weak`):** CIS/STIG controls, approved listeners, MAC (`SELinux`/`AppArmor`/VBS), EDR health, and per-service cgroup/Job Object blast-radius containment.
+- **Lens 6 — Observability Posture (`Diagnosable` · `Partial` · `Blind`):** Unified detection, service/socket attribution, and kernel/OS event timeline (`systemd` journal / Windows Event IDs `2004, 129, 153, 4231, 1000, 1002, 6008`).
+- **Holistic Host Verdict Ladder:** Combines Lens 1 with Lenses 2–6 (`Unknown` $\to$ `Unhealthy` $\to$ `At risk` $\to$ `Watch` $\to$ `Healthy`) so a host with zero impact today is still surfaced as **`At risk`** if it is end-of-life, critically unpatched, hazardous, weak, or blind. See [`docs/SLO_AND_DASHBOARD_DESIGN.md` §6](docs/SLO_AND_DASHBOARD_DESIGN.md#6-product-backlog-holistic-now-and-future-risk-health-lenses-26-exposure--posture-assessment) and the [`docs/LINUX_PORT.md` Deferred Work Register](docs/LINUX_PORT.md#deferred-work-register).
+
+---
+
+## Subdirectories & Boundaries
+
+- **host_stats**: [`./host_stats/README.md`](./host_stats/README.md) — Core Python telemetry package containing the OS-independent collector and Good-Minute SLO engine (`[host_stats/collector.py:HostTelemetryCollector]`, `[host_stats/collector.py:create_collector]`), native Windows (`[host_stats/windows_collector.py:WindowsHostTelemetryCollector]`) and Linux (`[host_stats/linux_collector.py:LinuxHostTelemetryCollector]`) backends, `pmproxy` enrichment bridge (`[host_stats/pcp_bridge.py:PmproxyBridge]`), PCP metric and `pmie`/SLI rule catalog (`[host_stats/pcp_catalog.py:PCP_METRIC_CATALOG]`, `[host_stats/pcp_catalog.py:evaluate_pmie_rules]`, `[host_stats/pcp_catalog.py:evaluate_sli_sample]`), atomic SLO state store (`[host_stats/slo_store.py:save_slo_state_file]`, `[host_stats/slo_store.py:load_slo_state_file]`), dual-app HTTP server (`[host_stats/web_server.py:ResilientThreadingHTTPServer]`, `[host_stats/web_server.py:StatsHandler]`, `[host_stats/slo_app.py:main]`), and native `tkinter` desktop pill (`[host_stats/app.py:HostStatsDesktopApp]`).
+- **grafana**: [`./grafana/README.md`](./grafana/README.md) — Dashboards-as-Code generator, linter, and Prometheus/VictoriaMetrics Good-Minute SLO recording and burn-rate alert rule compiler (`[grafana/generate_dashboard.py:build_dashboard]`, `[grafana/generate_dashboard.py:lint_dashboard]`, `[grafana/linux_dashboard.py:build_linux_dashboard]`, `[grafana/linux_dashboard.py:lint_linux_dashboard]`, `[grafana/slo_rules.py:build_rules_yaml]`, `[grafana/windows_rules.py:WINDOWS]`, `[grafana/linux_rules.py:LINUX]`).
+- **deploy**: [`./deploy/README.md`](./deploy/README.md) — OS service and task registration manifests for running `host_stats.web_server` from an isolated checkout on Windows ([`./deploy/windows/README.md`](./deploy/windows/README.md), `[deploy/windows/Register-HostStatsTask.ps1:$TaskName]`) and Linux ([`./deploy/linux/README.md`](./deploy/linux/README.md), `[deploy/linux/host-stats.service:ExecStart]`).
+
+## Invariants
+
+- **Honest History & Three-State Minute Accounting**: Unmeasured intervals before the first sample or across downtime remain `None` (gaps) in `[host_stats/collector.py:HostTelemetryCollector]` and `spanNulls: False` in `[grafana/generate_dashboard.py:_timeseries_panel]`. In both the in-process collector (`[host_stats/collector.py:fold_minute]`, `[host_stats/collector.py:minute_compliance_pct]`) and the Prometheus recording rules (`[grafana/slo_rules.py:_sli_rules]`), every minute is partitioned into `good`, `bad`, or `unknown`, and `unknown` minutes are excluded from compliance denominators rather than counted as good.
+- **Provenance & Optional Source Neutrality**: Signals synthesized when kernel counters or PMDAs are absent (`[host_stats/windows_collector.py:WindowsHostTelemetryCollector.platform_info]`, `[host_stats/linux_collector.py:LinuxHostTelemetryCollector.platform_info]`) are skipped during SLI evaluation (`[host_stats/pcp_catalog.py:_modelled_term]`, `[grafana/slo_rules.py:optional_term]`) and explicitly labeled as modelled (`[host_stats/pcp_catalog.py:is_modelled]`).
+- **Host Identity & Loopback Boundary**: `[host_stats/pcp_bridge.py:classify_identity]` verifies `machineid` / `hostname` before consuming `pmproxy` responses; `[host_stats/web_server.py:StatsHandler._host_allowed]` enforces a strict `Host`-header allowlist (`[host_stats/web_server.py:allowed_hosts]`), omits CORS headers, and serves all HTML with `[host_stats/web_server.py:_HTML_CSP]`.
+- **Dashboard-as-Code Parity**: Generated Grafana dashboards and rule files in `grafana/` must pass `[grafana/generate_dashboard.py:lint_dashboard]` and `[grafana/linux_dashboard.py:lint_linux_dashboard]` with zero uncommitted drift (`git diff --exit-code -- grafana/`).
+
+## Side Effects
+
+- Queries local OS kernel telemetry (`ntdll`, `kernel32`, `psapi`, `iphlpapi`, `powrprof` via `ctypes` in `[host_stats/windows_collector.py:WindowsHostTelemetryCollector]`; `/proc`, `/sys`, `statvfs`, and `NETLINK_SOCK_DIAG` in `[host_stats/linux_collector.py:LinuxHostTelemetryCollector]`).
+- Polls local `pmproxy` (`HOST_STATS_PMPROXY`, default `http://127.0.0.1:44322`) on a background daemon thread (`[host_stats/pcp_bridge.py:PmproxyBridge]`) and samples host metrics every `1.0 s` (`[host_stats/collector.py:HostTelemetryCollector.start_sampler]`).
+- Atomically persists rolling SLO minute state to `%LOCALAPPDATA%\host_stats\slo_state.json` on Windows or `~/.local/state/host_stats/slo_state.json` on Linux (`[host_stats/slo_store.py:save_slo_state_file]`).
+- Serves HTTP routes (`/`, `/slo`, `/api/stats`, `/static/tailwind.css`) on `127.0.0.1:8765` (`[host_stats/web_server.py:main]`, `[host_stats/slo_app.py:main]`), writes generated Grafana JSON/YAML artifacts (`[grafana/generate_dashboard.py:__main__]`), and registers OS startup tasks when invoked via `[deploy/windows/Register-HostStatsTask.ps1:$TaskName]`.
+
+## Verification
+
+- Run: `python grafana/generate_dashboard.py`
+- Run: `python -m unittest discover -s tests -p "test_*.py" -v`
+- Run: `python tests/validate_dashboards.py`
+

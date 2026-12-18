@@ -426,6 +426,30 @@ def main() -> None:
             )
             assert dim1["w"] > dim1["h"], f"App 1 (/) must be landscape (width > height), got {dim1}"
 
+            # Verify horizontal grid spans are not squashed in App 1 (/)
+            app1_geom = page1.evaluate("""() => {
+                const sloBand = document.getElementById('slo-band').getBoundingClientRect();
+                const pillCard = document.getElementById('pill-bar').parentElement.getBoundingClientRect();
+                const popCard = document.getElementById('popover-card').getBoundingClientRect();
+                const pills = Array.from(document.querySelectorAll('#pill-bar > button')).map(b => b.getBoundingClientRect());
+                return {
+                    vw: window.innerWidth,
+                    sloW: sloBand.width,
+                    pillCardW: pillCard.width,
+                    popW: popCard.width,
+                    pillTops: pills.map(p => Math.round(p.top))
+                };
+            }""")
+            assert app1_geom["sloW"] + app1_geom["pillCardW"] > app1_geom["vw"] * 0.90, (
+                f"App 1 Tier 1 horizontally squashed: {app1_geom}"
+            )
+            assert app1_geom["popW"] > app1_geom["vw"] * 0.60, (
+                f"App 1 popover-card horizontally squashed: {app1_geom}"
+            )
+            assert len(set(app1_geom["pillTops"])) == 1, (
+                f"App 1 7-module pill-bar did not render in a single horizontal row (sm:grid-cols-7): {app1_geom['pillTops']}"
+            )
+
             # =================================================================
             # Validate App 2: /slo (4K 16:9 Widescreen)
             # =================================================================
@@ -503,6 +527,35 @@ def main() -> None:
                 f"(Landscape ratio: {dim2['w']/dim2['h']:.2f}:1)"
             )
             assert dim2["w"] > dim2["h"], f"App 2 (/slo) must be landscape (width > height), got {dim2}"
+
+            # Verify horizontal grid spans are not squashed in App 2 (/slo)
+            app2_geom = page2.evaluate("""() => {
+                const b1 = document.getElementById('band-1').getBoundingClientRect();
+                const b2 = document.getElementById('band-2').getBoundingClientRect();
+                const b6 = document.getElementById('band-6').getBoundingClientRect();
+                const b7 = document.getElementById('band-7').getBoundingClientRect();
+                const subRows = Array.from(document.querySelectorAll('#subsystem-rows > div')).map(el => el.getBoundingClientRect());
+                return {
+                    vw: window.innerWidth,
+                    b1W: b1.width,
+                    b2W: b2.width,
+                    b6W: b6.width,
+                    b7W: b7.width,
+                    subRowW0: subRows[0] ? subRows[0].width : 0,
+                    subRowW1: subRows[1] ? subRows[1].width : 0,
+                    subRowTop0: subRows[0] ? Math.round(subRows[0].top) : 0,
+                    subRowTop1: subRows[1] ? Math.round(subRows[1].top) : -1
+                };
+            }""")
+            assert app2_geom["b1W"] + app2_geom["b2W"] > app2_geom["vw"] * 0.90, (
+                f"App 2 Band 1 + Band 2 horizontally squashed: {app2_geom}"
+            )
+            assert app2_geom["b6W"] + app2_geom["b7W"] > app2_geom["vw"] * 0.90, (
+                f"App 2 Band 6 + Band 7 horizontally squashed: {app2_geom}"
+            )
+            assert app2_geom["subRowTop0"] == app2_geom["subRowTop1"], (
+                f"App 2 Band 4 subsystem-rows did not render 2-across (xl:grid-cols-2): {app2_geom}"
+            )
 
             _hostile_data_check(browser, base_url)
             _modelled_psi_check(browser, base_url)
